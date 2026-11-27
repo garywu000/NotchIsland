@@ -179,6 +179,9 @@ MainActor.assumeIsolated {
     case "keys": keys(swallowing: false)
     case "keys-swallow": keys(swallowing: true)
     case "focus": focus()
+    case "island":   // debug channel to a running NotchIsland (needs DebugCommands enabled)
+        DistributedNotificationCenter.default().postNotificationName(
+            Notification.Name("dev.notchisland.debug"), object: args.dropFirst().first ?? "", userInfo: nil, deliverImmediately: true)
     default: print("usage: SpikeLab <geometry|nowplaying|menubar|menubar-press <owner>|keys|keys-swallow|focus>")
     }
 }

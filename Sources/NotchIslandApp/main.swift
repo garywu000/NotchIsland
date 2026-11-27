@@ -1,24 +1,85 @@
 import AppKit
+import ApplicationServices
 import IslandCore
 import IslandPlatform
 
-/// Milestone 0 placeholder: an agent app (no Dock icon) with a small menu so it can be quit.
-/// The island panel itself arrives in Milestone 1.
+/// Agent app (no Dock icon). Milestone 1: the island panel plus a small debug menu.
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem?
+    private var island: IslandController?
+    private var debug: DebugBridge?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        syncWithDisplays()
+        // Create the island when a notched display appears (e.g. lid opened after launching in clamshell
+        // mode) and tear it down cleanly when it goes away (Codex review M1 #9).
+        NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
+                                               object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.syncWithDisplays() }
+        }
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         item.button?.image = NSImage(systemSymbolName: "capsule.fill", accessibilityDescription: "Notch Island")
         let menu = NSMenu()
-        let notch = NotchGeometry.builtIn.map { "Notch: \(Int($0.notchRect.width)) × \(Int($0.notchRect.height)) pt" } ?? "No notch found"
-        menu.addItem(withTitle: notch, action: nil, keyEquivalent: "")
-        menu.addItem(.separator())
-        menu.addItem(withTitle: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        menu.delegate = self
         item.menu = menu
         statusItem = item
     }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        debug?.invalidate()
+        island?.shutdown()
+    }
+
+    private func syncWithDisplays() {
+        if let g = NotchGeometry.builtIn, island == nil {
+            island = IslandController(geometry: g)
+            debug = island.flatMap(DebugBridge.init(island:))
+        } else if NotchGeometry.builtIn == nil, let old = island {
+            debug?.invalidate()
+            debug = nil
+            old.shutdown()
+            island = nil
+        }
+    }
+
+    /// Rebuilt each time it opens so titles and checkmarks reflect the current state.
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        let hasNotch = island != nil
+        let info = NotchGeometry.builtIn.map { "Notch: \(Int($0.notchRect.width)) × \(Int($0.notchRect.height)) pt" }
+            ?? "No notched display connected"
+        menu.addItem(withTitle: info, action: nil, keyEquivalent: "")
+        menu.addItem(.separator())
+        let live = island?.machine.hasLiveActivity ?? false
+        add(menu, live ? "End demo activity" : "Start demo activity", #selector(toggleDemo), "d", enabled: hasNotch)
+        add(menu, island?.presentation.isExpanded == true ? "Close island" : "Pin open", #selector(togglePinned), "p", enabled: hasNotch)
+        let chin = add(menu, "Preview chin layout", #selector(toggleChin), "", enabled: hasNotch)
+        chin.state = island?.previewChin == true ? .on : .off
+        if !AXIsProcessTrusted() {
+            menu.addItem(.separator())
+            add(menu, "Grant Accessibility…", #selector(grantAccessibility), "", enabled: true)
+        }
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Quit Notch Island", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+    }
+
+    @discardableResult
+    private func add(_ menu: NSMenu, _ title: String, _ action: Selector, _ key: String, enabled: Bool) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: enabled ? action : nil, keyEquivalent: key)
+        item.target = self
+        menu.addItem(item)
+        return item
+    }
+
+    /// Wing clearance (reading menu bar icon positions) and Esc-to-close need Accessibility.
+    @objc private func grantAccessibility() {
+        _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
+    }
+
+    @objc private func toggleDemo() { island.map { $0.setDemoActivity(!$0.machine.hasLiveActivity) } }
+    @objc private func togglePinned() { island?.togglePinned() }
+    @objc private func toggleChin() { island.map { $0.previewChin.toggle() } }
 }
 
 let app = NSApplication.shared

@@ -1,0 +1,261 @@
+import IslandCore
+import SwiftUI
+
+/// Everything drawn inside the fixed panel: the menu bar blur, the black silhouette and its content.
+struct IslandRootView: View {
+    let controller: IslandController
+    /// Motion blur on content as it pours out of the notch (only when opening; iPhone frame 5).
+    @State private var contentBlur: CGFloat = 0
+
+    var body: some View {
+        let d = controller.spec   // target; the springs below carry the shape there, width and height separately
+        let geometry = controller.geometry
+        let presentation = controller.presentation
+        let shape = IslandSilhouette(bottomRadius: d.bottomRadius, earRadius: d.earRadius,
+                                     minBodyWidth: geometry.notchRect.width, minHeight: geometry.notchRect.height)
+        let lifted = presentation != .idle || controller.launchPulse   // rim + shadow only when not hiding as the notch
+        let offsetX = d.frame.midX - geometry.notchRect.midX           // panel is centred on the notch
+        let bodyInPanel = CGRect(x: IslandPanel.size.width / 2 + offsetX - d.frame.width / 2, y: 0,
+                                 width: d.frame.width, height: d.frame.height)
+        // Pressing a collapsed island: from idle it bulges out of the bezel (squeezing would hide behind it);
+        // from compact it squeezes in.
+        let press: CGSize = !controller.pressed || controller.reduceMotion ? CGSize(width: 1, height: 1)
+            : presentation == .idle ? CGSize(width: 1.04, height: 1.14) : CGSize(width: 0.95, height: 0.92)
+
+        ZStack(alignment: .topLeading) {
+            // Untinted, system-appearance blur over the real menu bar icons beside the island.
+            NeighbourVeil(islandFrameInPanel: bodyInPanel, menuBarHeight: geometry.menuBarHeight,
+                          panelWidth: IslandPanel.size.width, reach: controller.veilReach,
+                          intensity: controller.veilIntensity)
+                .animation(controller.motion.horizontal, value: bodyInPanel)
+                .animation(controller.motion.veil, value: controller.veilReach)
+                .animation(controller.motion.veil, value: controller.veilIntensity)
+
+            shape
+                .fill(.black)
+                .overlay {
+                    // Inner rim (1 pt after clipping) so the card doesn't dissolve into dark apps; fades near the ears.
+                    shape.stroke(LinearGradient(stops: [.init(color: .white.opacity(0), location: 0),
+                                                        .init(color: .white.opacity(0.10), location: 0.14),
+                                                        .init(color: .white.opacity(0.14), location: 1)],
+                                                startPoint: .top, endPoint: .bottom), lineWidth: 2)
+                        .opacity(lifted ? 1 : 0)
+                }
+                .overlay(alignment: .top) {
+                    IslandContent(controller: controller)
+                        .blur(radius: contentBlur)
+                }
+                .clipShape(shape)
+                .shadow(color: .black.opacity(presentation.isExpanded ? 0.45 : 0), radius: 18, y: 8)
+                // Height (and corner radii) on the vertical spring…
+                .frame(height: d.frame.height)
+                .animation(controller.motion.vertical, value: d.frame.height)
+                // …width and position on the horizontal one, so the aspect ratio flexes like liquid.
+                .frame(width: d.frame.width + 2 * d.earRadius)
+                .scaleEffect(x: press.width, y: press.height, anchor: .top)
+                .frame(width: IslandPanel.size.width, alignment: .top)
+                .offset(x: offsetX)
+                .animation(controller.motion.horizontal, value: d.frame.width)
+                .animation(controller.motion.horizontal, value: offsetX)
+                .environment(\.colorScheme, .dark)
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("Notch Island")
+        }
+        .frame(width: IslandPanel.size.width, height: IslandPanel.size.height, alignment: .topLeading)
+        .onChange(of: presentation.isExpanded) { was, now in
+            // Blur only when content pours *out*; never on collapse, tab switches or hover→pinned.
+            guard now, !was, !controller.reduceMotion else { return }
+            var t = Transaction(); t.disablesAnimations = true
+            withTransaction(t) { contentBlur = 11 }
+            withAnimation(.easeOut(duration: 0.24).delay(0.03)) { contentBlur = 0 }
+        }
+    }
+}
+
+private struct IslandContent: View {
+    let controller: IslandController
+
+    var body: some View {
+        let target = controller.machine.currentSpec.frame
+        switch controller.presentation {
+        case let .expanded(mode, tab):
+            // Fixed size: content never reflows or gets squeezed while the shape animates around it.
+            ExpandedView(controller: controller, mode: mode, tab: tab)
+                .frame(width: 480, height: 170)
+                .transition(controller.reduceMotion
+                    ? AnyTransition.opacity.animation(.easeOut(duration: 0.18))   // opacity only (Codex review M1 #13)
+                    : AnyTransition.asymmetric(
+                        insertion: AnyTransition.opacity.combined(with: .scale(scale: 0.84, anchor: .top))
+                            .combined(with: .offset(y: -8))
+                            .animation(.easeOut(duration: 0.24).delay(0.06)),
+                        removal: AnyTransition.opacity.combined(with: .scale(scale: 0.90, anchor: .top))
+                            .animation(.easeOut(duration: 0.08))))
+        case .compact:
+            CompactView(controller: controller)
+                .frame(width: target.width, height: target.height)
+                .transition(AnyTransition.opacity.animation(.easeOut(duration: 0.15).delay(0.08)))
+        case .idle, .anticipation:
+            Color.clear.frame(width: 1, height: 1)
+        }
+    }
+}
+
+// MARK: Expanded
+
+private struct ExpandedView: View {
+    let controller: IslandController
+    let mode: OpenMode
+    let tab: ExpandedTab
+
+    var body: some View {
+        let notchWidth = controller.geometry.notchRect.width
+        VStack(spacing: 10) {
+            // Header beside the notch: date left, time right; the notch area itself collapses a pinned island.
+            HStack(spacing: 0) {
+                TimelineView(.everyMinute) { ctx in
+                    HStack(spacing: 0) {
+                        Text(ctx.date, format: .dateTime.weekday(.abbreviated).day().month(.abbreviated))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Color.clear
+                            .frame(width: notchWidth)
+                            .contentShape(Rectangle())
+                            .onTapGesture { controller.send(.collapseTapped) }
+                            .accessibilityAddTraits(.isButton)
+                            .accessibilityLabel("Close island")
+                        Text(ctx.date, format: .dateTime.hour().minute())
+                            .monospacedDigit()
+                            .frame(maxWidth: .infinity, alignment: .trailing)
+                    }
+                }
+            }
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(.white.opacity(0.85))
+            .padding(.horizontal, 22)
+            .frame(height: controller.geometry.menuBarHeight)
+
+            HStack(spacing: 6) {
+                ForEach(ExpandedTab.allCases, id: \.self) { t in
+                    Button { controller.send(.selectTab(t)) } label: {
+                        Text(t.title)
+                            .font(.system(size: 12, weight: .medium))
+                            .padding(.horizontal, 12).padding(.vertical, 5)
+                            .background(Capsule().fill(.white.opacity(t == tab ? 0.16 : 0)))
+                            .foregroundStyle(.white.opacity(t == tab ? 1 : 0.6))
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(t == tab ? [.isSelected] : [])
+                }
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Sections")
+
+            EmptyStateView(tab: tab)
+                .id(tab)
+                .transition(controller.reduceMotion ? AnyTransition.opacity : AnyTransition.opacity.combined(with: .offset(y: 4)))
+                .padding(.top, 8)
+                .frame(maxHeight: .infinity, alignment: .top)
+
+            // Pinned cue + close target (design review #3).
+            Capsule()
+                .fill(.white.opacity(0.35))
+                .frame(width: 28, height: 4)
+                .padding(.vertical, 4).padding(.horizontal, 20)
+                .contentShape(Rectangle())
+                .onTapGesture { controller.send(.collapseTapped) }
+                .opacity(mode == .pinned ? 1 : 0)
+                .allowsHitTesting(mode == .pinned)
+                .accessibilityLabel("Close island")
+                .accessibilityAddTraits(.isButton)
+        }
+        .padding(.bottom, 4)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background {
+            // Clicking the card's background pins a hover-opened island.
+            Color.black.opacity(0.001).onTapGesture { controller.send(.backgroundTapped) }
+        }
+        .animation(controller.reduceMotion ? .easeOut(duration: 0.18) : .spring(response: 0.28, dampingFraction: 0.86), value: tab)
+        .animation(.easeOut(duration: 0.2), value: mode)
+    }
+}
+
+private struct EmptyStateView: View {
+    let tab: ExpandedTab
+
+    var body: some View {
+        let (symbol, title, body) = tab.emptyState
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: symbol)
+                .font(.system(size: 22, weight: .regular))
+                .foregroundStyle(.white.opacity(0.5))
+                .frame(width: 30)
+                .padding(.top, 2)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(.system(size: 14, weight: .semibold)).foregroundStyle(.white)
+                Text(body).font(.system(size: 12)).foregroundStyle(.white.opacity(0.65))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 26)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+extension ExpandedTab {
+    var title: String {
+        switch self { case .now: "Now"; case .menuBar: "Menu Bar"; case .shelf: "Shelf" }
+    }
+    /// Milestone 1 placeholders: honest about what isn't built yet (design review #5).
+    var emptyState: (symbol: String, title: String, body: String) {
+        switch self {
+        case .now: ("music.note", "Now Playing", "Media controls and live activities arrive in the next update.")
+        case .menuBar: ("menubar.rectangle", "Menu Bar", "Icons macOS hides beside the notch will appear here in a later update.")
+        case .shelf: ("tray.and.arrow.down", "File Shelf", "Drag-and-drop file holding arrives in a later update.")
+        }
+    }
+}
+
+// MARK: Compact (demo activity, Milestone 1 only)
+
+private struct CompactView: View {
+    let controller: IslandController
+    @State private var pulse = false
+
+    var body: some View {
+        let notchWidth = controller.geometry.notchRect.width
+        Group {
+            switch controller.machine.compactStyle {
+            case let .wings(leading, trailing):
+                HStack(spacing: 0) {
+                    dot(size: 8).frame(width: leading).opacity(leading > 0 ? 1 : 0)
+                    Color.clear.frame(width: notchWidth)
+                    Text("Demo").font(.system(size: 11, weight: .semibold)).foregroundStyle(.white)
+                        .lineLimit(1).minimumScaleFactor(0.7)
+                        .frame(width: trailing).opacity(trailing > 0 ? 1 : 0)
+                }
+                .frame(maxHeight: .infinity)
+            case .chin:
+                // 22 pt visible strip below the camera: glyph + short label.
+                HStack(spacing: 6) {
+                    dot(size: 7)
+                    Text("Demo").font(.system(size: 11, weight: .semibold)).foregroundStyle(.white)
+                }
+                .frame(maxHeight: .infinity, alignment: .bottom)
+                .padding(.bottom, 4)
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Demo activity")
+        .onAppear {
+            guard !controller.reduceMotion else { pulse = true; return }
+            withAnimation(.easeInOut(duration: 0.9).repeatForever()) { pulse = true }
+        }
+    }
+
+    private func dot(size: CGFloat) -> some View {
+        Circle().fill(.green).frame(width: size, height: size)
+            .scaleEffect(pulse ? 1 : 0.6).opacity(pulse ? 1 : 0.5)
+    }
+}

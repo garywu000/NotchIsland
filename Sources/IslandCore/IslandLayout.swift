@@ -1,0 +1,91 @@
+import CoreGraphics
+
+public enum OpenMode: Sendable, Equatable { case hover, pinned }
+
+public enum ExpandedTab: String, Sendable, CaseIterable { case now, menuBar, shelf }
+
+public enum IslandPresentation: Sendable, Equatable {
+    case idle
+    case anticipation(compactUnderneath: Bool)
+    case compact
+    case expanded(OpenMode, ExpandedTab)
+}
+
+public enum CompactStyle: Sendable, Equatable {
+    case wings(leading: CGFloat, trailing: CGFloat)
+    case chin
+}
+
+public struct IslandShapeSpec: Sendable, Equatable {
+    public var frame: CGRect
+    public var bottomRadius: CGFloat
+    public var earRadius: CGFloat
+
+    public init(frame: CGRect, bottomRadius: CGFloat, earRadius: CGFloat) {
+        self.frame = frame
+        self.bottomRadius = bottomRadius
+        self.earRadius = earRadius
+    }
+}
+
+public enum IslandLayout {
+    /// Target shape in screen coordinates, with its top edge at the screen top.
+    public static func spec(for p: IslandPresentation, geometry: NotchGeometry,
+                            compactStyle: CompactStyle, stretch: CGFloat = 0) -> IslandShapeSpec {
+        let notch = geometry.notchRect
+        let screen = geometry.screenFrame
+        var shape = IslandShapeSpec(frame: notch, bottomRadius: 10, earRadius: 0)
+
+        switch p {
+        case .idle:
+            break
+        case .compact:
+            shape.earRadius = 8
+            switch compactStyle {
+            case let .wings(leading, trailing):
+                shape.frame = CGRect(x: notch.minX - leading, y: notch.minY,
+                                     width: notch.width + leading + trailing, height: notch.height)
+            case .chin:
+                shape.frame.size.height += 22
+                shape.bottomRadius = 16
+            }
+        case let .anticipation(compactUnderneath):
+            shape = spec(for: compactUnderneath ? .compact : .idle, geometry: geometry,
+                         compactStyle: compactStyle)
+            shape.frame.origin.x -= 8
+            shape.frame.size.width += 16
+            shape.frame.size.height += 7
+            shape.earRadius = 8
+        case .expanded:
+            shape = IslandShapeSpec(frame: CGRect(x: notch.midX - 240, y: screen.maxY - 170,
+                                                   width: 480, height: 170),
+                                    bottomRadius: 28, earRadius: 8)
+        }
+
+        if shape.frame.width > screen.width {
+            shape.frame.origin.x = screen.minX
+            shape.frame.size.width = screen.width
+        }
+        shape.frame.size.height += stretch
+        shape.frame.origin.y = screen.maxY - shape.frame.height
+        return shape
+    }
+}
+
+public extension NotchGeometry {
+    /// Room for compact wings between the notch and the neighbouring menu bar items.
+    func compactStyle(leftMaxX: CGFloat?, rightMinX: CGFloat?, padding: CGFloat = 12,
+                      preferredWing: CGFloat = 67.5, minimumWing: CGFloat = 36) -> CompactStyle {
+        let leftRoom = leftMaxX.map { notchRect.minX - $0 - padding } ?? preferredWing
+        let rightRoom = rightMinX.map { $0 - notchRect.maxX - padding } ?? preferredWing
+
+        func wingWidth(_ room: CGFloat) -> CGFloat {
+            let width = min(preferredWing, room)
+            return width >= minimumWing ? width : 0
+        }
+
+        let leading = wingWidth(leftRoom)
+        let trailing = wingWidth(rightRoom)
+        return leading == 0 && trailing == 0 ? .chin : .wings(leading: leading, trailing: trailing)
+    }
+}

@@ -13,3 +13,7 @@ docs/spikes/out/
 
 # Raw model transcripts (may hold local paths and session ids); summaries stay tracked
 .multimodel/**/*.log
+
+# Screenshots can contain the user's screen; only curated QA captures are added explicitly
+.multimodel/**/screenshots/raw/
+.multimodel/**/screenshots/*reference*
