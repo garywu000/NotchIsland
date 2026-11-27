@@ -81,7 +81,7 @@ private struct IslandContent: View {
         case let .expanded(mode, tab):
             // Fixed size: content never reflows or gets squeezed while the shape animates around it.
             ExpandedView(controller: controller, mode: mode, tab: tab)
-                .frame(width: 480, height: 170)
+                .frame(width: 480, height: controller.machine.expandedHeight)
                 .transition(controller.reduceMotion
                     ? AnyTransition.opacity.animation(.easeOut(duration: 0.18))   // opacity only (Codex review M1 #13)
                     : AnyTransition.asymmetric(
@@ -91,9 +91,25 @@ private struct IslandContent: View {
                         removal: AnyTransition.opacity.combined(with: .scale(scale: 0.90, anchor: .top))
                             .animation(.easeOut(duration: 0.08))))
         case .compact:
-            CompactView(controller: controller)
+            CompactActivity(controller: controller)
                 .frame(width: target.width, height: target.height)
                 .transition(AnyTransition.opacity.animation(.easeOut(duration: 0.15).delay(0.08)))
+        case .transient:
+            if let event = controller.machine.currentTransient {
+                Group {
+                    if case let .bluetoothConnected(name, symbol, battery) = event {
+                        DeviceConnectedView(name: name, symbol: symbol, batteryPercent: battery,
+                                            notchWidth: controller.geometry.notchRect.width)
+                    } else {
+                        TransientView(event: event)
+                    }
+                }
+                    .frame(width: target.width, height: target.height)
+                    .id(event.kind)   // same kind updates in place; a new kind cross-fades
+                    .transition(controller.reduceMotion ? AnyTransition.opacity
+                        : AnyTransition.opacity.combined(with: AnyTransition(.blurReplace))
+                            .animation(.easeOut(duration: 0.2).delay(0.06)))
+            }
         case .idle, .anticipation:
             Color.clear.frame(width: 1, height: 1)
         }
@@ -109,7 +125,7 @@ private struct ExpandedView: View {
 
     var body: some View {
         let notchWidth = controller.geometry.notchRect.width
-        VStack(spacing: 10) {
+        VStack(spacing: 8) {
             // Header beside the notch: date left, time right; the notch area itself collapses a pinned island.
             HStack(spacing: 0) {
                 TimelineView(.everyMinute) { ctx in
@@ -149,11 +165,26 @@ private struct ExpandedView: View {
             }
             .accessibilityElement(children: .contain)
             .accessibilityLabel("Sections")
+            .frame(maxWidth: .infinity)   // so the banner overlay spans the card, not just the pills (QA #1)
+            // Pop-ups while expanded: a banner over the tab row, so nothing below moves (design review #7).
+            .opacity(controller.machine.currentTransient == nil ? 1 : 0)
+            .overlay {
+                if let event = controller.machine.currentTransient {
+                    TransientBanner(event: event).transition(.opacity)
+                }
+            }
+            .animation(.easeOut(duration: 0.18), value: controller.machine.currentTransient)
 
-            EmptyStateView(tab: tab)
+            tabContent
                 .id(tab)
                 .transition(controller.reduceMotion ? AnyTransition.opacity : AnyTransition.opacity.combined(with: .offset(y: 4)))
-                .padding(.top, 8)
+                .padding(.top, 2)
+                // Measure the content's natural height; the card grows/shrinks to fit (no clipping, no guessing).
+                .fixedSize(horizontal: false, vertical: true)
+                .background(GeometryReader { g in
+                    Color.clear.onAppear { controller.contentHeightChanged(g.size.height, tab: tab) }
+                        .onChange(of: g.size.height) { _, h in controller.contentHeightChanged(h, tab: tab) }
+                })
                 .frame(maxHeight: .infinity, alignment: .top)
 
             // Pinned cue + close target (design review #3).
@@ -176,6 +207,43 @@ private struct ExpandedView: View {
         }
         .animation(controller.reduceMotion ? .easeOut(duration: 0.18) : .spring(response: 0.28, dampingFraction: 0.86), value: tab)
         .animation(.easeOut(duration: 0.2), value: mode)
+    }
+}
+
+extension ExpandedView {
+    @ViewBuilder var tabContent: some View {
+        if tab == .now {
+            let hub = controller.hub
+            NowTabView(activities: hub.ordered, showCalendarConnect: hub.showCalendarConnect, actions: NowTabActions(
+                send: { hub.send($0) },
+                openApp: { hub.openApp($0) },
+                startTimer: { hub.startTimer($0) },
+                cancelTimer: { hub.cancelTimer() },
+                join: { hub.join($0) },
+                openCalendar: { hub.openCalendar() },
+                connectCalendar: { hub.connectCalendar() },
+                dismissCalendarConnect: { hub.dismissCalendarPrompt() },
+                interacted: { controller.send(.backgroundTapped) }))   // using a control pins a hover-opened island
+            .padding(.horizontal, 22)   // one grid with the header (QA #2)
+        } else {
+            EmptyStateView(tab: tab)
+        }
+    }
+}
+
+/// The compact island shows the highest-priority live activity (ActivityCenter rules).
+private struct CompactActivity: View {
+    let controller: IslandController
+
+    var body: some View {
+        let style = controller.machine.compactStyle
+        let notchWidth = controller.geometry.notchRect.width
+        switch controller.hub.primary {
+        case let .nowPlaying(info)?: NowPlayingCompactView(info: info, style: style, notchWidth: notchWidth)
+        case let .timer(info)?: TimerCompactView(info: info, style: style, notchWidth: notchWidth)
+        case let .upcomingEvent(info)?: EventCompactView(info: info, style: style, notchWidth: notchWidth)
+        case nil: Color.clear
+        }
     }
 }
 

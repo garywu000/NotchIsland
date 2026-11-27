@@ -1,0 +1,102 @@
+import AppKit
+import EventKit
+import IslandCore
+
+@MainActor
+public final class CalendarService {
+    private let store = EKEventStore()
+    private let stream = AsyncStream<CalendarEventInfo?>.makeStream(bufferingPolicy: .bufferingNewest(1))
+    public var updates: AsyncStream<CalendarEventInfo?> { stream.stream }
+    private var observer: NSObjectProtocol?
+    private var timer: Timer?
+
+    public init() {}
+
+    public func requestAccess() async -> Bool {
+        switch EKEventStore.authorizationStatus(for: .event) {
+        case .fullAccess: return true
+        case .notDetermined, .writeOnly:
+            guard Bundle.main.object(forInfoDictionaryKey: "NSCalendarsFullAccessUsageDescription") as? String != nil else { return false }
+            let granted = (try? await store.requestFullAccessToEvents()) == true
+            if observer != nil { refresh() }
+            return granted
+        default: return false
+        }
+    }
+
+    public func start() {
+        guard observer == nil else { return }
+        observer = NotificationCenter.default.addObserver(forName: .EKEventStoreChanged, object: store, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refresh() }
+        }
+        let timer = Timer(fire: Date.now.addingTimeInterval(60), interval: 60, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refresh() }
+        }
+        self.timer = timer
+        RunLoop.main.add(timer, forMode: .common)
+        refresh()
+    }
+
+    public func stop() {
+        timer?.invalidate()
+        timer = nil
+        if let observer { NotificationCenter.default.removeObserver(observer) }
+        observer = nil
+    }
+
+    isolated deinit { stop(); stream.continuation.finish() }
+
+    private func refresh() {
+        guard observer != nil else { return }
+        guard EKEventStore.authorizationStatus(for: .event) == .fullAccess else {
+            stream.continuation.yield(nil)
+            return
+        }
+        let now = Date.now
+        guard let endOfToday = Calendar.current.dateInterval(of: .day, for: now)?.end else { return }
+        let window = store.predicateForEvents(withStart: now.addingTimeInterval(-300), end: endOfToday, calendars: nil)
+        let next = store.events(matching: window).filter {
+            Self.isEligible(isAllDay: $0.isAllDay, status: $0.status,
+                            attendees: ($0.attendees ?? []).map { ($0.isCurrentUser, $0.participantStatus) }) &&
+            Self.isInWindow(start: $0.startDate, end: $0.endDate, now: now)
+        }.min { $0.startDate < $1.startDate }
+
+        stream.continuation.yield(next.map { event in
+            let color = event.calendar?.color?.usingColorSpace(.sRGB).map {
+                RGB(r: $0.redComponent, g: $0.greenComponent, b: $0.blueComponent)
+            } ?? RGB(r: 1, g: 1, b: 1)
+            return CalendarEventInfo(id: event.eventIdentifier ?? event.calendarItemIdentifier, title: event.title ?? "",
+                                     start: event.startDate, end: event.endDate,
+                                     calendarColor: color,
+                                     joinURL: Self.joinURL(url: event.url, location: event.location, notes: event.notes))
+        })
+    }
+
+    nonisolated static func isEligible(isAllDay: Bool, status: EKEventStatus,
+                                      attendees: [(isCurrentUser: Bool, status: EKParticipantStatus)]) -> Bool {
+        !isAllDay && status != .canceled && !attendees.contains { $0.isCurrentUser && $0.status == .declined }
+    }
+
+    nonisolated static func isInWindow(start: Date, end: Date, now: Date, calendar: Calendar = .current) -> Bool {
+        guard let endOfToday = calendar.dateInterval(of: .day, for: now)?.end else { return false }
+        return end > now && start > now.addingTimeInterval(-300) && start < endOfToday
+    }
+
+    private nonisolated static let linkDetector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
+
+    nonisolated static func joinURL(url: URL?, location: String?, notes: String?) -> URL? {
+        func isMeeting(_ url: URL) -> Bool {
+            guard url.scheme?.lowercased() == "https", let host = url.host?.lowercased() else { return false }
+            return ["zoom.us", "zoom.com", "meet.google.com", "teams.microsoft.com", "teams.live.com", "webex.com"]
+                .contains { host == $0 || host.hasSuffix("." + $0) }
+        }
+        if let url, isMeeting(url) { return url }
+        for field in [location, notes].compactMap({ $0 }) {
+            let range = NSRange(field.startIndex..., in: field)
+            for match in linkDetector?.matches(in: field, range: range) ?? [] {
+                if let url = match.url, isMeeting(url) { return url }
+            }
+        }
+        return nil
+    }
+}

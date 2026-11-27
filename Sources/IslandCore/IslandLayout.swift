@@ -8,6 +8,7 @@ public enum IslandPresentation: Sendable, Equatable {
     case idle
     case anticipation(compactUnderneath: Bool)
     case compact
+    case transient(TransientKind)
     case expanded(OpenMode, ExpandedTab)
 }
 
@@ -31,7 +32,8 @@ public struct IslandShapeSpec: Sendable, Equatable {
 public enum IslandLayout {
     /// Target shape in screen coordinates, with its top edge at the screen top.
     public static func spec(for p: IslandPresentation, geometry: NotchGeometry,
-                            compactStyle: CompactStyle, stretch: CGFloat = 0) -> IslandShapeSpec {
+                            compactStyle: CompactStyle, stretch: CGFloat = 0,
+                            expandedHeight: CGFloat = 170) -> IslandShapeSpec {
         let notch = geometry.notchRect
         let screen = geometry.screenFrame
         var shape = IslandShapeSpec(frame: notch, bottomRadius: 10, earRadius: 0)
@@ -56,9 +58,16 @@ public enum IslandLayout {
             shape.frame.size.width += 16
             shape.frame.size.height += 7
             shape.earRadius = 8
+        case let .transient(kind):
+            // Width per kind (design review #3): 224 for volume/brightness/input source, 272 otherwise.
+            shape.frame.origin.x = notch.midX - kind.islandWidth / 2
+            shape.frame.size = CGSize(width: kind.islandWidth, height: notch.height + kind.extraHeight)
+            shape.bottomRadius = kind.bottomRadius
+            shape.earRadius = 8
         case .expanded:
-            shape = IslandShapeSpec(frame: CGRect(x: notch.midX - 240, y: screen.maxY - 170,
-                                                   width: 480, height: 170),
+            // Height is content-driven in M2 (176–272 pt, Gemini design review #1); the app sets it.
+            shape = IslandShapeSpec(frame: CGRect(x: notch.midX - 240, y: screen.maxY - expandedHeight,
+                                                   width: 480, height: expandedHeight),
                                     bottomRadius: 28, earRadius: 8)
         }
 

@@ -8,9 +8,12 @@ import IslandPlatform
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem?
     private var island: IslandController?
+    /// Activities and services live as long as the app, independent of the notched display.
+    private let hub = ActivityHub()
     private var debug: DebugBridge?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        hub.start()
         syncWithDisplays()
         // Create the island when a notched display appears (e.g. lid opened after launching in clamshell
         // mode) and tear it down cleanly when it goes away (Codex review M1 #9).
@@ -29,11 +32,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         debug?.invalidate()
         island?.shutdown()
+        hub.stop()
     }
 
     private func syncWithDisplays() {
         if let g = NotchGeometry.builtIn, island == nil {
-            island = IslandController(geometry: g)
+            island = IslandController(geometry: g, hub: hub)
             debug = island.flatMap(DebugBridge.init(island:))
         } else if NotchGeometry.builtIn == nil, let old = island {
             debug?.invalidate()
@@ -56,6 +60,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         add(menu, island?.presentation.isExpanded == true ? "Close island" : "Pin open", #selector(togglePinned), "p", enabled: hasNotch)
         let chin = add(menu, "Preview chin layout", #selector(toggleChin), "", enabled: hasNotch)
         chin.state = island?.previewChin == true ? .on : .off
+        switch hub.calendarAccess {
+        case .denied:
+            add(menu, "Calendar Access Off — Open Settings…", #selector(reconnectCalendar), "", enabled: true)
+        case .notAsked where hub.calendarPromptDismissed:
+            add(menu, "Show Upcoming Meetings…", #selector(reconnectCalendar), "", enabled: true)
+        default: break
+        }
         if !AXIsProcessTrusted() {
             menu.addItem(.separator())
             add(menu, "Grant Accessibility…", #selector(grantAccessibility), "", enabled: true)
@@ -77,11 +88,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
     }
 
+    @objc private func reconnectCalendar() { hub.reconnectCalendar() }
+
     @objc private func toggleDemo() { island.map { $0.setDemoActivity(!$0.machine.hasLiveActivity) } }
     @objc private func togglePinned() { island?.togglePinned() }
     @objc private func toggleChin() { island.map { $0.previewChin.toggle() } }
 }
 
+signal(SIGPIPE, SIG_IGN)   // a dead helper pipe must never kill the app (Codex review M2 #1)
 let app = NSApplication.shared
 let delegate = AppDelegate()
 app.delegate = delegate

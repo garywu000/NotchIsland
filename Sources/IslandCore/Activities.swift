@@ -1,0 +1,120 @@
+import CoreGraphics
+import Foundation
+
+// Milestone 2 shared data types (written by Claude; the contract for Codex's logic and Gemini's views).
+// Pure values: no AppKit/SwiftUI. Images travel as encoded bytes (PNG/JPEG) and are decoded in the app.
+
+/// What's playing system-wide (browsers, QQMusic, Spotify, Music, QuickTime…).
+public struct NowPlayingInfo: Sendable, Equatable {
+    public var title: String
+    public var artist: String
+    public var album: String
+    public var duration: TimeInterval?          // nil = live stream / unknown
+    public var elapsed: TimeInterval            // at `elapsedTimestamp`
+    public var elapsedTimestamp: Date
+    public var isPlaying: Bool
+    public var bundleID: String?                // the app playing (e.g. com.google.Chrome)
+    public var artwork: Data?                   // encoded image, if the app provides one
+    /// Average colour of the artwork (0…1 RGB), computed once per artwork; drives glow and waveform tint.
+    public var artworkTint: RGB?
+
+    public init(title: String, artist: String, album: String = "", duration: TimeInterval? = nil,
+                elapsed: TimeInterval = 0, elapsedTimestamp: Date = .now, isPlaying: Bool,
+                bundleID: String? = nil, artwork: Data? = nil, artworkTint: RGB? = nil) {
+        self.title = title; self.artist = artist; self.album = album; self.duration = duration
+        self.elapsed = elapsed; self.elapsedTimestamp = elapsedTimestamp; self.isPlaying = isPlaying
+        self.bundleID = bundleID; self.artwork = artwork; self.artworkTint = artworkTint
+    }
+
+    /// Elapsed time now, extrapolated while playing.
+    public func elapsed(at date: Date) -> TimeInterval {
+        let e = isPlaying ? elapsed + date.timeIntervalSince(elapsedTimestamp) : elapsed
+        return duration.map { min(max(0, e), $0) } ?? max(0, e)
+    }
+}
+
+public struct RGB: Sendable, Equatable { public var r, g, b: Double; public init(r: Double, g: Double, b: Double) { self.r = r; self.g = g; self.b = b } }
+
+public enum MediaCommand: Sendable, Equatable { case play, pause, togglePlayPause, next, previous, seek(TimeInterval) }
+
+public struct TimerInfo: Sendable, Equatable {
+    public var id: UUID
+    public var label: String                    // e.g. "Focus", or "" for a plain timer
+    public var endDate: Date
+    public var totalDuration: TimeInterval
+    public init(id: UUID = UUID(), label: String = "", endDate: Date, totalDuration: TimeInterval) {
+        self.id = id; self.label = label; self.endDate = endDate; self.totalDuration = totalDuration
+    }
+    public func remaining(at date: Date) -> TimeInterval { max(0, endDate.timeIntervalSince(date)) }
+}
+
+public struct CalendarEventInfo: Sendable, Equatable {
+    public var id: String
+    public var title: String
+    public var start: Date
+    public var end: Date
+    public var calendarColor: RGB
+    public var joinURL: URL?                    // Zoom / Meet / Teams / Webex link if found
+    public init(id: String, title: String, start: Date, end: Date, calendarColor: RGB, joinURL: URL? = nil) {
+        self.id = id; self.title = title; self.start = start; self.end = end
+        self.calendarColor = calendarColor; self.joinURL = joinURL
+    }
+}
+
+/// Something ongoing that lives in the compact island and the expanded "Now" tab.
+public enum LiveActivity: Sendable, Equatable {
+    case nowPlaying(NowPlayingInfo)
+    case timer(TimerInfo)
+    case upcomingEvent(CalendarEventInfo)
+
+    public var kind: LiveActivityKind {
+        switch self { case .nowPlaying: .nowPlaying; case .timer: .timer; case .upcomingEvent: .upcomingEvent }
+    }
+}
+
+public enum LiveActivityKind: String, Sendable, CaseIterable { case nowPlaying, timer, upcomingEvent }
+
+/// Something brief that blooms out of the notch and goes away by itself.
+public enum TransientEvent: Sendable, Equatable {
+    case volume(level: Double, muted: Bool)                 // 0…1
+    case brightness(level: Double)                          // 0…1
+    case charging(isCharging: Bool, percent: Int)           // plugged in / unplugged
+    case lowBattery(percent: Int)
+    case bluetoothConnected(name: String, symbol: String, batteryPercent: Int?)   // symbol = SF Symbol name
+    case inputSource(name: String, shortName: String)       // e.g. "Pinyin – Simplified", "拼"
+    case timerFinished(label: String)
+
+    public var kind: TransientKind {
+        switch self {
+        case .volume: .volume; case .brightness: .brightness; case .charging: .charging
+        case .lowBattery: .lowBattery; case .bluetoothConnected: .bluetooth
+        case .inputSource: .inputSource; case .timerFinished: .timerFinished
+        }
+    }
+}
+
+public enum TransientKind: String, Sendable, CaseIterable {
+    case volume, brightness, charging, lowBattery, bluetooth, inputSource, timerFinished
+}
+
+// Design review decisions #3/#4 (shared so layout and views agree).
+public extension TransientKind {
+    /// Width of the pop-up island (height is always notch + 32 = 64 pt).
+    var islandWidth: CGFloat {
+        switch self {
+        case .volume, .brightness, .inputSource: 224
+        case .bluetooth: 305                     // notch + 60 pt each side: iPhone-style AirPods bloom
+        default: 272
+        }
+    }
+    /// Height below the camera: drop-down pop-ups add a 32 pt band; the AirPods bloom grows sideways
+    /// (like the iPhone) and only 6 pt down.
+    var extraHeight: CGFloat { self == .bluetooth ? 6 : 32 }
+    var bottomRadius: CGFloat { self == .bluetooth ? 14 : 22 }
+    /// Only Timer Done takes clicks (to dismiss); every other pop-up lets clicks through to what's below.
+    var acceptsClicks: Bool { self == .timerFinished }
+    /// Higher tiers are never cut short by lower ones while still showing.
+    var tier: Int {
+        switch self { case .timerFinished, .lowBattery: 3; case .volume, .brightness, .inputSource: 2; case .charging, .bluetooth: 1 }
+    }
+}
