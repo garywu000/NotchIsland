@@ -1,0 +1,24 @@
+// swift-tools-version: 6.2
+import PackageDescription
+
+let package = Package(
+    name: "NotchIsland",
+    platforms: [.macOS("27.0")],
+    products: [
+        .library(name: "IslandCore", targets: ["IslandCore"]),
+        .executable(name: "NotchIslandApp", targets: ["NotchIslandApp"]),
+        .executable(name: "SpikeLab", targets: ["SpikeLab"]),
+    ],
+    targets: [
+        // Pure logic: geometry, state machine, intent, settings. No AppKit/SwiftUI.
+        .target(name: "IslandCore"),
+        // macOS integrations behind protocols.
+        .target(name: "IslandPlatform", dependencies: ["IslandCore"]),
+        // The agent app (LSUIElement), bundled by scripts/bundle.sh.
+        .executableTarget(name: "NotchIslandApp", dependencies: ["IslandCore", "IslandPlatform"]),
+        // Milestone 0 spikes: throwaway probes, each writes a verdict.
+        .executableTarget(name: "SpikeLab", dependencies: ["IslandCore"]),
+        .testTarget(name: "IslandCoreTests", dependencies: ["IslandCore"]),
+    ],
+    swiftLanguageModes: [.v6]
+)

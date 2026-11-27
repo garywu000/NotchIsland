@@ -10,3 +10,6 @@ docs/spikes/out/
 .env
 *.p12
 *.cer
+
+# Raw model transcripts (may hold local paths and session ids); summaries stay tracked
+.multimodel/**/*.log

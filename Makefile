@@ -1,0 +1,55 @@
+.PHONY: build test app run spike-rebuild spike-nowplaying spike-menubar spike-press spike-keys spike-keys-swallow spike-focus clean
+
+SPIKE_APP := dist/NotchIslandSpikeLab.app
+OUT := $(CURDIR)/docs/spikes/out
+# Runs the SpikeLab app as its own process (so the Accessibility grant belongs to it) and shows its output.
+define run_spike
+	mkdir -p "$(OUT)"; rm -f "$(OUT)/$(1).txt"
+	open -W --stdout "$(OUT)/$(1).txt" --stderr "$(OUT)/$(1).txt" $(SPIKE_APP) --args $(2)
+	cat "$(OUT)/$(1).txt"
+endef
+
+build:
+	swift build
+
+test:
+	swift test
+
+app:
+	scripts/bundle.sh NotchIslandApp NotchIsland dev.notchisland.app
+
+run: app
+	open dist/NotchIsland.app
+
+# The spike app is built once on purpose: rebuilding an ad-hoc signed app makes macOS
+# forget its Accessibility grant. Use `make spike-rebuild` after changing SpikeLab (then re-grant).
+$(SPIKE_APP):
+	CONFIG=debug scripts/bundle.sh SpikeLab NotchIslandSpikeLab dev.notchisland.spikelab
+
+spike-rebuild:
+	CONFIG=debug scripts/bundle.sh SpikeLab NotchIslandSpikeLab dev.notchisland.spikelab
+
+spike-nowplaying:
+	swift run SpikeLab nowplaying
+	spikes/mediaremote-perl/run.sh
+
+spike-menubar: $(SPIKE_APP)
+	$(call run_spike,menubar,menubar)
+
+# Opens the real menu of the one status item matching ITEM, e.g. make spike-press ITEM=WeChat
+# ITEM reaches the app through the environment as data, never as shell source.
+export ITEM
+spike-press: $(SPIKE_APP)
+	$(call run_spike,press,menubar-press "$$ITEM")
+
+spike-keys: $(SPIKE_APP)
+	$(call run_spike,keys,keys)
+
+spike-keys-swallow: $(SPIKE_APP)
+	$(call run_spike,keys-swallow,keys-swallow)
+
+spike-focus:
+	swift run SpikeLab focus
+
+clean:
+	rm -rf .build dist
