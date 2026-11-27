@@ -15,6 +15,11 @@ public final class NowPlayingService {
     private var backoff: TimeInterval = 1
     private var buffer = Data()
     private var current: NowPlayingInfo?
+    /// Each helper launch gets a generation; callbacks from an older process are ignored (Codex review M2 #2).
+    private var generation = 0
+    private var restartTask: Task<Void, Never>?
+    /// Writes go through a background queue so a stuck helper can never block the main actor (review #1).
+    private let writeQueue = DispatchQueue(label: "notchisland.nowplaying.commands")
 
     public init(helperURL: URL) {
         self.helperURL = helperURL
@@ -29,9 +34,28 @@ public final class NowPlayingService {
 
     public func stop() {
         running = false
-        stdinPipe?.fileHandleForWriting.closeFile()   // the helper exits when stdin closes
-        process?.terminate()
+        restartTask?.cancel()
+        teardownProcess(publishNil: false)
+    }
+
+    isolated deinit { stop(); continuation.finish() }
+
+    /// Detaches every handler from the current helper, ends it, and forgets its partial output.
+    private func teardownProcess(publishNil: Bool) {
+        generation += 1
+        if let p = process {
+            (p.standardOutput as? Pipe)?.fileHandleForReading.readabilityHandler = nil
+            p.terminationHandler = nil
+            if p.isRunning { p.terminate() }
+        }
+        if let input = stdinPipe { writeQueue.async { try? input.fileHandleForWriting.close() } }   // helper exits on EOF
         process = nil
+        stdinPipe = nil
+        buffer.removeAll()
+        if publishNil, current != nil {   // never keep showing a track the dead helper can't vouch for
+            current = nil
+            continuation.yield(nil)
+        }
     }
 
     public func send(_ command: MediaCommand) {
@@ -43,7 +67,10 @@ public final class NowPlayingService {
         case .previous: "previous"
         case let .seek(t): "seek \(max(0, t))"
         }
-        stdinPipe?.fileHandleForWriting.write(Data((line + "\n").utf8))
+        guard let handle = stdinPipe?.fileHandleForWriting else { return }
+        let data = Data((line + "\n").utf8)
+        // Throwing write (no Objective-C exception) on a background queue; SIGPIPE is ignored app-wide.
+        writeQueue.async { try? handle.write(contentsOf: data) }
     }
 
     // MARK: Helper process
@@ -63,37 +90,41 @@ public final class NowPlayingService {
         p.standardOutput = out
         p.standardInput = input
         p.standardError = FileHandle.nullDevice
+        generation += 1
+        let gen = generation
         out.fileHandleForReading.readabilityHandler = { [weak self] h in
             let chunk = h.availableData
-            Task { @MainActor in self?.consume(chunk) }
+            Task { @MainActor in self?.consume(chunk, generation: gen) }
         }
         p.terminationHandler = { [weak self] _ in
-            Task { @MainActor in self?.helperExited() }
+            Task { @MainActor in self?.helperExited(generation: gen) }
         }
         do {
             try p.run()
             process = p
             stdinPipe = input
         } catch {
-            helperExited()
+            helperExited(generation: gen)
         }
     }
 
-    private func helperExited() {
-        process = nil
-        stdinPipe = nil
+    private func helperExited(generation gen: Int) {
+        guard gen == generation else { return }   // an old process; already replaced
+        teardownProcess(publishNil: true)
         guard running else { return }
         // Restart with backoff (1, 2, 4 … 30 s).
         let delay = backoff
         backoff = min(30, backoff * 2)
-        Task { @MainActor [weak self] in
+        restartTask?.cancel()
+        restartTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled else { return }
             self?.launch()
         }
     }
 
-    private func consume(_ chunk: Data) {
-        guard !chunk.isEmpty else { return }
+    private func consume(_ chunk: Data, generation gen: Int) {
+        guard gen == generation, !chunk.isEmpty else { return }
         buffer.append(chunk)
         while let nl = buffer.firstIndex(of: 0x0A) {
             let line = buffer[buffer.startIndex..<nl]

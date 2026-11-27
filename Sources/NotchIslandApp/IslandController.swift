@@ -68,8 +68,9 @@ final class IslandController {
 
     var presentation: IslandPresentation { machine.presentation }
     private(set) var motion = Motion()
-    /// Live activities, pop-ups and the services behind them (M2).
-    let hub = ActivityHub()
+    /// Live activities, pop-ups and the services behind them (M2). Owned by the app delegate so a
+    /// running timer survives the notched display going away.
+    let hub: ActivityHub
 
     /// Menu bar blur beside the island: fully when expanded, a little while it notices the pointer or is pressed.
     var veilIntensity: CGFloat {
@@ -100,7 +101,8 @@ final class IslandController {
                                  stretch: reduceMotion ? 0 : machine.stretch, expandedHeight: machine.expandedHeight)
     }
 
-    init(geometry: NotchGeometry) {
+    init(geometry: NotchGeometry, hub: ActivityHub) {
+        self.hub = hub
         self.geometry = geometry
         var m = IslandStateMachine(geometry: geometry)
         _ = m.send(.compactStyleChanged(.chin))   // nothing measured yet: never start with wings (Codex r2 #2)
@@ -120,7 +122,8 @@ final class IslandController {
         refreshFullScreen()
         refreshMenuBarLayout()
         playLaunchPulse()
-        hub.start(island: self)
+        hub.island = self
+        activitiesChanged()
     }
 
     // MARK: Activities (M2)
@@ -140,6 +143,7 @@ final class IslandController {
     /// Pop-ups: shown by the state machine; announced for VoiceOver because they replace system HUDs.
     func showTransient(_ event: TransientEvent) {
         send(.transient(event))
+        guard machine.currentTransient == event else { return }   // rejected by priority: don't announce (review #12)
         NSAccessibility.post(element: panel, notification: .announcementRequested,
                              userInfo: [.announcement: TransientAnnouncement.text(for: event),
                                         .priority: NSAccessibilityPriorityLevel.high.rawValue])
@@ -304,6 +308,8 @@ final class IslandController {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.send(.pointerMoved(NSEvent.mouseLocation, time: uptime(), buttonsDown: true))
+                // Clicks that went *through* a passive pop-up belong to the app underneath (Codex review M2 #7).
+                if case let .transient(kind) = self.presentation, !kind.acceptsClicks { return }
                 self.send(.click(NSEvent.mouseLocation))
             }
         })
@@ -428,7 +434,7 @@ final class IslandController {
         scanGeneration += 1
         sticky?.invalidate()
         sticky = nil
-        hub.stop()
+        if hub.island === self { hub.island = nil }   // the hub (and its timers) keeps running
         panel.orderOut(nil)
         panel.contentView = nil
     }

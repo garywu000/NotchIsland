@@ -21,6 +21,7 @@ static NSUInteger lastArtworkHash = 0;
 static NSString *lastTrackKey = nil;
 static NSData *lastLine = nil;
 static BOOL refreshPending = NO;
+static NSUInteger refreshGeneration = 0;   // drops responses from an older refresh (Codex review M2 #9)
 
 static void emit(NSDictionary *obj) {
     NSData *json = [NSJSONSerialization dataWithJSONObject:obj options:NSJSONWritingSortedKeys error:nil];
@@ -34,12 +35,16 @@ static void emit(NSDictionary *obj) {
 static id orNull(id v) { return v ?: [NSNull null]; }
 
 static void refresh(void) {
-    mrGetInfo(dispatch_get_main_queue(), ^(CFDictionaryRef raw) {
+    NSUInteger generation = ++refreshGeneration;
+    mrGetInfo(dispatch_get_main_queue(), ^(CFDictionaryRef raw) { @autoreleasepool {
+        if (generation != refreshGeneration) return;
         NSDictionary *info = (__bridge NSDictionary *)raw;
         NSString *title = info[@"kMRMediaRemoteNowPlayingInfoTitle"];
         if (info.count == 0 || title.length == 0) { lastArtworkHash = 0; lastTrackKey = nil; emit(@{@"none": @YES}); return; }
         mrGetPID(dispatch_get_main_queue(), ^(int pid) {
-            mrGetPlaying(dispatch_get_main_queue(), ^(Boolean playing) {
+            if (generation != refreshGeneration) return;
+            mrGetPlaying(dispatch_get_main_queue(), ^(Boolean playing) { @autoreleasepool {
+                if (generation != refreshGeneration) return;
                 NSString *bundleID = [NSRunningApplication runningApplicationWithProcessIdentifier:pid].bundleIdentifier;
                 NSData *art = info[@"kMRMediaRemoteNowPlayingInfoArtworkData"];
                 NSString *trackKey = [NSString stringWithFormat:@"%@\n%@", title, info[@"kMRMediaRemoteNowPlayingInfoArtist"] ?: @""];
@@ -69,9 +74,9 @@ static void refresh(void) {
                     @"artwork": (changed && art) ? [art base64EncodedStringWithOptions:0] : [NSNull null],
                     @"artworkChanged": @(changed),
                 });
-            });
+            }});
         });
-    });
+    }});
 }
 
 /// Notifications arrive in bursts; coalesce them into one refresh.

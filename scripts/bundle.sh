@@ -9,7 +9,12 @@ PRODUCT="${1:?product name}"
 APP_NAME="${2:-NotchIsland}"            # the app's display name lives here until we pick one
 BUNDLE_ID="${3:-dev.notchisland.app}"
 CONFIG="${CONFIG:-release}"
-SIGN_IDENTITY="${SIGN_IDENTITY:--}"
+# Default: the first VALID "Apple Development" identity (stable, so macOS keeps Accessibility grants across
+# rebuilds); otherwise ad-hoc ("-"), which macOS treats as a new app on every build.
+if [[ -z "${SIGN_IDENTITY:-}" ]]; then
+  SIGN_IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Apple Development/ {print $2; exit}')"
+  SIGN_IDENTITY="${SIGN_IDENTITY:--}"
+fi
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 case "$APP_NAME" in ""|.|..|*/*) echo "bundle.sh: invalid app name '$APP_NAME'" >&2; exit 2;; esac
 [[ "$BUNDLE_ID" =~ ^[A-Za-z0-9.-]+$ ]] || { echo "bundle.sh: invalid bundle id '$BUNDLE_ID'" >&2; exit 2; }

@@ -18,7 +18,9 @@ let package = Package(
         .target(name: "IslandPlatform", dependencies: ["IslandCore"]),
         // The agent app (LSUIElement), bundled by scripts/bundle.sh.
         .executableTarget(name: "NotchIslandApp", dependencies: ["IslandCore", "IslandPlatform"]),
-        .target(name: "MediaRemoteHelper", linkerSettings: [.linkedFramework("AppKit")]),
+        .target(name: "MediaRemoteHelper",
+                cSettings: [.unsafeFlags(["-fobjc-arc"])],   // explicit ARC (Codex review M2 #3)
+                linkerSettings: [.linkedFramework("AppKit")]),
         // Milestone 0 spikes: throwaway probes, each writes a verdict.
         .executableTarget(name: "SpikeLab", dependencies: ["IslandCore"]),
         .testTarget(name: "IslandCoreTests", dependencies: ["IslandCore"]),

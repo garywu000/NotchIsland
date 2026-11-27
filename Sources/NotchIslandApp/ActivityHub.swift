@@ -23,8 +23,8 @@ final class ActivityHub {
     @ObservationIgnored private var tasks: [Task<Void, Never>] = []
     @ObservationIgnored private var timerFinish: DispatchWorkItem?
     @ObservationIgnored private var tick: Timer?
-    /// True once our event tap owns the volume/brightness keys (system HUD suppressed).
-    @ObservationIgnored private(set) var keysActive = false
+    /// True while our event tap owns the volume/brightness keys (system HUD suppressed).
+    var keysActive: Bool { keys.isActive }
 
     init() {
         let d = UserDefaults.standard
@@ -34,8 +34,9 @@ final class ActivityHub {
 
     // MARK: Lifecycle
 
-    func start(island: IslandController) {
-        self.island = island
+    /// Starts the services once for the app's lifetime (timers survive display changes — Codex review M2 #8).
+    /// The island attaches itself via `island` and may come and go with the notched display.
+    func start() {
         if let helper = Bundle.main.resourceURL?.appendingPathComponent("libMediaRemoteHelper.dylib") {
             let service = NowPlayingService(helperURL: helper)
             nowPlaying = service
@@ -44,9 +45,11 @@ final class ActivityHub {
         }
         // Volume/brightness keys: only taken over with Accessibility. Until then macOS shows its own HUD,
         // so ours stays quiet — never both at once (user: "eliminate the doubling up").
-        keysActive = keys.start()
-        listen(keys.events) { hub, e in
-            guard hub.keysActive else { return }
+        keys.start()
+        listen(keys.interceptedEvents) { hub, e in
+            // Only key presses we actually intercepted, and only while the tap really owns the keys
+            // (Accessibility can be revoked at any time — Codex review M2 #4).
+            guard hub.keys.isActive else { return }
             hub.island?.showTransient(e)
         }
         for watcher in [power.events, bluetooth.events, inputSource.events] {
@@ -59,7 +62,7 @@ final class ActivityHub {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 // Accessibility granted while running → take over the keys without a relaunch.
-                if !self.keysActive, AXIsProcessTrusted() { self.keysActive = self.keys.start() }
+                if !self.keys.isActive, AXIsProcessTrusted() { self.keys.start() }
                 self.changed()
             }
         }
@@ -168,6 +171,18 @@ final class ActivityHub {
             if granted { startCalendar() }
             changed()
         }
+    }
+
+    /// Status-menu recovery: show the Connect row again, or open System Settings if access was denied.
+    func reconnectCalendar() {
+        if calendarAccess == .denied {
+            NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars")!)
+            calendarAccess = .notAsked   // re-check on the next Connect
+            UserDefaults.standard.removeObject(forKey: "CalendarAccess")
+        }
+        calendarPromptDismissed = false
+        UserDefaults.standard.set(false, forKey: "CalendarPromptDismissed")
+        changed()
     }
 
     func dismissCalendarPrompt() {
