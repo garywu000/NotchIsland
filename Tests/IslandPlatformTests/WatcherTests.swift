@@ -1,4 +1,5 @@
 import Foundation
+import EventKit
 import IslandCore
 import Testing
 @testable import IslandPlatform
@@ -24,28 +25,48 @@ import Testing
     #expect(CalendarService.joinURL(url: nil, location: nil, notes: "備考： \(teams) or \(zoom)")?.absoluteString == teams)
 }
 
-@Test func calendarLinksRequireHTTPSAndProviderInHost() {
+@Test func calendarLinksRequireHTTPSAndApprovedHost() {
     #expect(CalendarService.joinURL(url: URL(string: "http://zoom.us/j/1"),
                                     location: "https://example.org/path/meet.google.com",
                                     notes: "http://teams.live.com/meet or mailto:someone@webex.com") == nil)
     #expect(CalendarService.joinURL(url: nil, location: nil, notes: nil) == nil)
-    for host in ["teams.live.com", "eu.webex.com"] {
+    for host in ["zoom.us", "school.zoom.us", "zoom.com", "school.zoom.com", "meet.google.com",
+                 "teams.microsoft.com", "teams.live.com", "eu.webex.com", "webex.com"] {
         let link = "https://\(host)/meeting"
         #expect(CalendarService.joinURL(url: nil, location: "Office", notes: link)?.absoluteString == link)
     }
+    for host in ["zoom.us.example.com", "evilzoom.us", "evilzoom.com", "meet.google.com.example.org",
+                 "evilteams.microsoft.com", "teams.live.com.example.org", "evilwebex.com"] {
+        let link = "https://\(host)/meeting"
+        #expect(CalendarService.joinURL(url: URL(string: link), location: link, notes: link) == nil)
+    }
+    #expect(CalendarService.joinURL(url: URL(string: "https://zoom.us.example.com/j/1"),
+                                    location: "https://evilzoom.us/j/2", notes: "https://zoom.com/j/3")?.absoluteString == "https://zoom.com/j/3")
 }
 
 @Test func calendarWindowChecksStartAndEndBoundaries() {
-    let now = Date(timeIntervalSinceReferenceDate: 0)
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+    let now = Date(timeIntervalSinceReferenceDate: 12 * 3600)
     func includes(_ start: TimeInterval, _ end: TimeInterval) -> Bool {
-        CalendarService.isInWindow(start: now.addingTimeInterval(start), end: now.addingTimeInterval(end), now: now)
+        CalendarService.isInWindow(start: now.addingTimeInterval(start), end: now.addingTimeInterval(end), now: now, calendar: calendar)
     }
     #expect(!includes(-300, 600))
     #expect(includes(-299, 1))
     #expect(!includes(-240, 0))
     #expect(includes(0, 100))
     #expect(includes(3600, 3660))
-    #expect(!includes(3601, 3700))
+    #expect(includes(3601, 3700))
+    #expect(includes(12 * 3600 - 1, 13 * 3600))
+    #expect(!includes(12 * 3600, 13 * 3600))
+}
+
+@Test func calendarExcludesAllDayCanceledAndCurrentUserDeclinedEvents() {
+    #expect(!CalendarService.isEligible(isAllDay: true, status: .confirmed, attendees: []))
+    #expect(!CalendarService.isEligible(isAllDay: false, status: .canceled, attendees: []))
+    #expect(!CalendarService.isEligible(isAllDay: false, status: .confirmed, attendees: [(true, .declined)]))
+    #expect(CalendarService.isEligible(isAllDay: false, status: .confirmed, attendees: [(false, .declined), (true, .accepted)]))
+    #expect(CalendarService.isEligible(isAllDay: false, status: .tentative, attendees: []))
 }
 
 @Test func volumeCoalescesBurstsAtOneHundredMilliseconds() {
@@ -83,6 +104,11 @@ import Testing
     #expect(low.changes(from: battery) == [.lowBattery(percent: 20)])
     #expect(PowerReading(onAC: false, percent: 19).changes(from: low).isEmpty)
     #expect(PowerReading(onAC: false, percent: 9).changes(from: low) == [.lowBattery(percent: 9)])
+    let critical = PowerReading(onAC: false, percent: 5)
+    #expect(critical.changes(from: PowerReading(onAC: false, percent: 6)) == [.lowBattery(percent: 5)])
+    #expect(PowerReading(onAC: false, percent: 4).changes(from: critical).isEmpty)
+    #expect(PowerReading(onAC: false, percent: 3).changes(from: low) == [.lowBattery(percent: 3)])
+    #expect(PowerReading(onAC: true, percent: 5).changes(from: PowerReading(onAC: true, percent: 6)).isEmpty)
     #expect(ac.changes(from: low) == [.charging(isCharging: true, percent: 22)])
     #expect(PowerReading(onAC: true, percent: 10).changes(from: ac).isEmpty)
 }

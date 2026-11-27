@@ -12,7 +12,7 @@ struct PowerReading {
         if onAC != previous.onAC {
             changes.append(.charging(isCharging: onAC, percent: percent))
         }
-        if !onAC && [20, 10].contains(where: { previous.percent > $0 && percent <= $0 }) {
+        if !onAC && [20, 10, 5].contains(where: { previous.percent > $0 && percent <= $0 }) {
             changes.append(.lowBattery(percent: percent))
         }
         return changes

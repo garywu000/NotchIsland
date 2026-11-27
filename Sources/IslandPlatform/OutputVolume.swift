@@ -66,9 +66,21 @@ struct OutputDevice: Equatable {
 
     func adjust(by step: Float) -> TransientEvent? {
         guard isSettable(Self.volume), let level else { return nil }
+        var muteProperty = Self.mute
+        let muted = self.muted
+        if AudioObjectHasProperty(id, &muteProperty), muted == nil { return nil }
+        return Self.adjustedVolume(level: level, muted: muted, step: step,
+                                   setVolume: { write($0, at: Self.volume) },
+                                   unmute: { isSettable(Self.mute) && write(UInt32(0), at: Self.mute) })
+    }
+
+    static func adjustedVolume(level: Float, muted: Bool?, step: Float,
+                               setVolume: (Float) -> Bool, unmute: () -> Bool) -> TransientEvent? {
         let next = min(1, max(0, level + step))
-        guard write(next, at: Self.volume) else { return nil }
-        return .volume(level: Double(next), muted: muted ?? false)
+        // Unmute first so native fallback cannot apply the volume step twice.
+        if muted == true, !unmute() { return nil }
+        guard setVolume(next) else { return nil }
+        return .volume(level: Double(next), muted: false)
     }
 
     func toggleMute() -> TransientEvent? {

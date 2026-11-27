@@ -53,10 +53,12 @@ public final class CalendarService {
             return
         }
         let now = Date.now
-        // Fetch past the upper boundary so a meeting starting exactly one hour out is eligible.
-        let window = store.predicateForEvents(withStart: now, end: now.addingTimeInterval(3601), calendars: nil)
+        guard let endOfToday = Calendar.current.dateInterval(of: .day, for: now)?.end else { return }
+        let window = store.predicateForEvents(withStart: now.addingTimeInterval(-300), end: endOfToday, calendars: nil)
         let next = store.events(matching: window).filter {
-            !$0.isAllDay && $0.status != .canceled && Self.isInWindow(start: $0.startDate, end: $0.endDate, now: now)
+            Self.isEligible(isAllDay: $0.isAllDay, status: $0.status,
+                            attendees: ($0.attendees ?? []).map { ($0.isCurrentUser, $0.participantStatus) }) &&
+            Self.isInWindow(start: $0.startDate, end: $0.endDate, now: now)
         }.min { $0.startDate < $1.startDate }
 
         stream.continuation.yield(next.map { event in
@@ -70,9 +72,14 @@ public final class CalendarService {
         })
     }
 
-    nonisolated static func isInWindow(start: Date, end: Date, now: Date) -> Bool {
-        let interval = start.timeIntervalSince(now)
-        return end > now && interval > -300 && interval <= 3600
+    nonisolated static func isEligible(isAllDay: Bool, status: EKEventStatus,
+                                      attendees: [(isCurrentUser: Bool, status: EKParticipantStatus)]) -> Bool {
+        !isAllDay && status != .canceled && !attendees.contains { $0.isCurrentUser && $0.status == .declined }
+    }
+
+    nonisolated static func isInWindow(start: Date, end: Date, now: Date, calendar: Calendar = .current) -> Bool {
+        guard let endOfToday = calendar.dateInterval(of: .day, for: now)?.end else { return false }
+        return end > now && start > now.addingTimeInterval(-300) && start < endOfToday
     }
 
     private nonisolated static let linkDetector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
@@ -80,7 +87,8 @@ public final class CalendarService {
     nonisolated static func joinURL(url: URL?, location: String?, notes: String?) -> URL? {
         func isMeeting(_ url: URL) -> Bool {
             guard url.scheme?.lowercased() == "https", let host = url.host?.lowercased() else { return false }
-            return ["zoom.us", "meet.google.com", "teams.microsoft.com", "teams.live.com", "webex.com"].contains(where: host.contains)
+            return ["zoom.us", "zoom.com", "meet.google.com", "teams.microsoft.com", "teams.live.com", "webex.com"]
+                .contains { host == $0 || host.hasSuffix("." + $0) }
         }
         if let url, isMeeting(url) { return url }
         for field in [location, notes].compactMap({ $0 }) {

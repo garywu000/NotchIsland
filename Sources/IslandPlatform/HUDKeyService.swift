@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import IslandCore
 
 /// The first external change is immediate. A burst gets a trailing read from the device,
@@ -26,13 +27,39 @@ struct VolumeCoalescer {
     }
 }
 
+struct HUDKeyEventStreams {
+    // Consumers may subscribe to just one stream; retain a bounded recent history.
+    let all = AsyncStream<TransientEvent>.makeStream(bufferingPolicy: .bufferingNewest(64))
+    let intercepted = AsyncStream<TransientEvent>.makeStream(bufferingPolicy: .bufferingNewest(64))
+
+    func emit(_ value: TransientEvent, interceptedKey: Bool) {
+        all.continuation.yield(value)
+        if interceptedKey { intercepted.continuation.yield(value) }
+    }
+
+    func finish() {
+        all.continuation.finish()
+        intercepted.continuation.finish()
+    }
+}
+
 @MainActor
 public final class HUDKeyService {
-    private let stream = AsyncStream<TransientEvent>.makeStream()
-    public var events: AsyncStream<TransientEvent> { stream.stream }
+    private let streams = HUDKeyEventStreams()
+    public var events: AsyncStream<TransientEvent> { streams.all.stream }
+    public var interceptedEvents: AsyncStream<TransientEvent> { streams.intercepted.stream }
+    private var tapActive = false
+    public private(set) var isActive: Bool {
+        get {
+            guard tapActive, let tap, CFMachPortIsValid(tap), AXIsProcessTrusted() else { return false }
+            return CGEvent.tapIsEnabled(tap: tap)
+        }
+        set { tapActive = newValue }
+    }
     private let brightness = DisplayBrightness()
     private var tap: CFMachPort?
     private var source: CFRunLoopSource?
+    private var statusTimer: Timer?
     private var handledKeys: Set<Key> = []
     private var routeListener: AudioPropertyListener?
     private var listeners: [AudioPropertyListener] = []
@@ -53,8 +80,19 @@ public final class HUDKeyService {
                 self?.followDefaultOutput()
             }
             followDefaultOutput()
+            let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.refreshTapStatus() }
+            }
+            statusTimer = timer
+            RunLoop.main.add(timer, forMode: .common)
         }
-        guard tap == nil else { return true }
+        refreshTapStatus()
+        guard AXIsProcessTrusted() else { return false }
+        if let tap {
+            if !isActive { CGEvent.tapEnable(tap: tap, enable: true) }
+            refreshTapStatus()
+            return isActive
+        }
         let callback: CGEventTapCallBack = { _, type, event, context in
             guard let context else { return Unmanaged.passUnretained(event) }
             let service = Unmanaged<HUDKeyService>.fromOpaque(context).takeUnretainedValue()
@@ -68,16 +106,33 @@ public final class HUDKeyService {
         self.source = source
         CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
         CGEvent.tapEnable(tap: tap, enable: true)
-        return true
+        refreshTapStatus()
+        return isActive
     }
 
-    public func stop() {
-        started = false
+    private func removeTap() {
+        isActive = false
         if let tap { CFMachPortInvalidate(tap) }
         if let source { CFRunLoopSourceInvalidate(source) }
         tap = nil
         source = nil
         handledKeys.removeAll()
+    }
+
+    private func refreshTapStatus() {
+        guard let tap, CFMachPortIsValid(tap), AXIsProcessTrusted() else {
+            removeTap()
+            return
+        }
+        isActive = CGEvent.tapIsEnabled(tap: tap)
+        if !isActive { handledKeys.removeAll() }
+    }
+
+    public func stop() {
+        started = false
+        statusTimer?.invalidate()
+        statusTimer = nil
+        removeTap()
         routeListener = nil
         listeners.removeAll()
         device = nil
@@ -86,7 +141,7 @@ public final class HUDKeyService {
         coalescer = VolumeCoalescer()
     }
 
-    isolated deinit { stop(); stream.continuation.finish() }
+    isolated deinit { stop(); streams.finish() }
 
     private func followDefaultOutput() {
         guard started else { return }
@@ -109,9 +164,10 @@ public final class HUDKeyService {
     }
 
     private func volumeChanged() {
+        refreshTapStatus()
         guard let value = device?.state else { return }
         switch coalescer.external(value, at: .now) {
-        case .emit: stream.continuation.yield(value)
+        case .emit: streams.emit(value, interceptedKey: false)
         case .ignore: break
         case .readAt(let deadline):
             guard trailingRead == nil else { return }
@@ -127,9 +183,13 @@ public final class HUDKeyService {
     private func handle(_ type: CGEventType, event: CGEvent) -> Bool {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             handledKeys.removeAll()
+            refreshTapStatus()
             if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
+            refreshTapStatus()
             return false
         }
+        refreshTapStatus()
+        guard isActive else { return false }
         guard type.rawValue == 14, let ns = NSEvent(cgEvent: event), ns.subtype.rawValue == 8,
               let key = Key(rawValue: (ns.data1 >> 16) & 0xffff) else { return false }
         let phase = (ns.data1 >> 8) & 0xff
@@ -152,7 +212,7 @@ public final class HUDKeyService {
         }
         if value.kind == .volume { coalescer.emitted(value, at: .now) }
         handledKeys.insert(key)
-        stream.continuation.yield(value)
+        streams.emit(value, interceptedKey: true)
         return true
     }
 }
