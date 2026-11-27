@@ -44,6 +44,7 @@ plutil -insert LSMinimumSystemVersion -string 27.0 "$P"
 plutil -insert LSUIElement -bool true "$P"
 plutil -insert NSHighResolutionCapable -bool true "$P"
 plutil -insert NSAppleEventsUsageDescription -string "Reads what Spotify, Music and QuickTime are playing so it can show it in the notch." "$P"
+plutil -insert NSBluetoothAlwaysUsageDescription -string "Shows a pop-up when your AirPods or headphones connect." "$P"
 plutil -insert NSCalendarsFullAccessUsageDescription -string "Shows your next event in the notch." "$P"
 plutil -lint "$P" >/dev/null
 codesign --force --sign "$SIGN_IDENTITY" --timestamp=none "$APP"
