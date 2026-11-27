@@ -127,6 +127,8 @@ final class IslandController {
 
     /// Called by the hub whenever activities change (and every few seconds for time windows).
     func activitiesChanged() {
+        let kind = hub.primary?.kind
+        if kind != lastPrimaryKind { lastPrimaryKind = kind; applyMeasuredStyle() }   // layout depends on the activity
         let live = hub.primary != nil
         if live != machine.hasLiveActivity {
             send(.activityChanged(isLive: live))
@@ -144,6 +146,8 @@ final class IslandController {
     }
 
     func close() { if presentation.isExpanded { send(.collapseTapped) } }
+
+    @ObservationIgnored private var lastPrimaryKind: LiveActivityKind?
 
     /// Natural height of each tab's content, measured by the view.
     @ObservationIgnored private var contentHeights: [ExpandedTab: CGFloat] = [:]
@@ -467,6 +471,31 @@ final class IslandController {
 
     /// Right-side occupancy from the last COMPLETE scan; nil until one exists.
     @ObservationIgnored private var measuredRightMinX: CGFloat??
+    /// Right edge of the frontmost app's menus (nil = unreadable → treated as touching the notch).
+    @ObservationIgnored private var measuredLeftMaxX: CGFloat?
+
+    /// Compact layout for what's actually showing. Now Playing gets the iPhone layout — cover on the
+    /// left, waveform on the right — in two equal wings that may be as narrow as 28 pt (the waveform is
+    /// 15 pt wide), so it still fits beside the « button on a crowded menu bar (user request).
+    /// Everything else uses the general rules (≥ 36 pt wings, single wing ≥ 56 pt, otherwise the chin).
+    private func measuredStyle() -> CompactStyle {
+        guard let right = measuredRightMinX else { return .chin }   // nothing measured yet: never cover icons
+        let g = geometry
+        let leftMaxX = measuredLeftMaxX ?? g.notchRect.minX
+        if hub.primary?.kind == .nowPlaying {
+            let leftRoom = g.notchRect.minX - leftMaxX - 12
+            let rightRoom = right.map { $0 - g.notchRect.maxX - 12 } ?? 44
+            let w = min(44, leftRoom, rightRoom)
+            if w >= 28 { return .wings(leading: w, trailing: w) }
+        }
+        return effectiveStyle(g.compactStyle(leftMaxX: leftMaxX, rightMinX: right))
+    }
+
+    private func applyMeasuredStyle() {
+        guard compactOverride == nil else { return }
+        let style = measuredStyle()
+        if style != machine.compactStyle { send(.compactStyleChanged(style)) }
+    }
 
     private func remeasureLeftSide() {
         guard compactOverride == nil, let right = measuredRightMinX else { return }
@@ -477,8 +506,9 @@ final class IslandController {
             await MainActor.run {
                 guard let self, generation == self.scanGeneration || generation + 1 == self.scanGeneration,
                       g == self.geometry, self.compactOverride == nil else { return }
-                let style = self.effectiveStyle(g.compactStyle(leftMaxX: left ?? g.notchRect.minX, rightMinX: right))
-                if style != self.machine.compactStyle { self.send(.compactStyleChanged(style)) }
+                _ = right
+                self.measuredLeftMaxX = left
+                self.applyMeasuredStyle()
             }
         }
     }
@@ -500,16 +530,13 @@ final class IslandController {
             guard !Task.isCancelled else { return }
             let complete = snapshot.flatMap { $0.isComplete ? $0 : nil }
             let right = complete.map { MenuBarLayout.rightOccupancy($0.items, geometry: g) }
-            let style: CompactStyle = complete.map {
-                g.compactStyle(leftMaxX: $0.appMenusMaxX ?? g.notchRect.minX, rightMinX: right ?? nil)
-            } ?? .chin
+            let left = complete?.appMenusMaxX
             await MainActor.run {
                 // Drop results from an older scan or a different display (Codex review M1 #3).
                 guard let self, generation == self.scanGeneration, g == self.geometry else { return }
-                self.measuredRightMinX = right
-                let effective = self.effectiveStyle(style)
-                guard self.compactOverride == nil, effective != self.machine.compactStyle else { return }
-                self.send(.compactStyleChanged(effective))
+                self.measuredRightMinX = right          // nil (no complete scan) → chin
+                self.measuredLeftMaxX = left
+                self.applyMeasuredStyle()
             }
         }
         // While something is showing in the wings, re-measure periodically: menu bar items can appear
