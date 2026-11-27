@@ -284,3 +284,18 @@ private func hoverOpen(_ m: inout IslandStateMachine) {
     let e = m.send(.pointerMoved(CGPoint(x: 756, y: 965), time: 1, buttonsDown: false))
     #expect(e.contains(.schedule(.dwellOpen, after: 0.3)))
 }
+
+// Regression (Codex review M1 #11): dragging out of a hover-opened island and releasing without
+// moving again must still close it.
+@Test func dragOutOfHoverIslandStillSchedulesClose() {
+    let g = NotchGeometry(screenFrame: CGRect(x: 0, y: 0, width: 1512, height: 982),
+                          leftAuxRect: CGRect(x: 0, y: 950, width: 663.5, height: 32),
+                          rightAuxRect: CGRect(x: 848.5, y: 950, width: 663.5, height: 32), safeAreaTop: 32)!
+    var m = IslandStateMachine(geometry: g)
+    _ = m.send(.pointerMoved(CGPoint(x: 756, y: 965), time: 1, buttonsDown: false))
+    _ = m.send(.timerFired(.dwellOpen))
+    let e = m.send(.pointerMoved(CGPoint(x: 100, y: 500), time: 2, buttonsDown: true))
+    #expect(e.contains(.schedule(.exitGrace, after: 0.24)))
+    _ = m.send(.timerFired(.exitGrace))
+    #expect(m.presentation == .idle)
+}

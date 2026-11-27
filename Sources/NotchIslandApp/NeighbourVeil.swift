@@ -17,17 +17,22 @@ struct BehindWindowBlur: NSViewRepresentable {
 /// PRIVATE API (CABackdropLayer, CAFilter): returns nil if either class is unavailable.
 final class PureBackdropBlurView: NSView {
     init?(radius: CGFloat) {
+        // Check every private class, selector and property before touching it, so an OS change disables
+        // the veil instead of raising an Objective-C exception (Codex review M1 #6).
         guard let backdropClass = NSClassFromString("CABackdropLayer") as? CALayer.Type,
+              backdropClass.instancesRespond(to: NSSelectorFromString("setWindowServerAware:")),
               let filterClass = NSClassFromString("CAFilter") as? NSObject.Type,
+              (filterClass as AnyObject).responds(to: NSSelectorFromString("filterWithType:")),
               let blur = filterClass.perform(NSSelectorFromString("filterWithType:"), with: "gaussianBlur")?
-                .takeUnretainedValue() as? NSObject
+                .takeUnretainedValue() as? NSObject,
+              let inputs = blur.value(forKey: "inputKeys") as? [String], inputs.contains("inputRadius")
         else { return nil }
         super.init(frame: .zero)
         wantsLayer = true
         let backdrop = backdropClass.init()
         backdrop.setValue(true, forKey: "windowServerAware")   // sample other windows, not just our own
         blur.setValue(radius, forKey: "inputRadius")
-        blur.setValue(true, forKey: "inputNormalizeEdges")
+        if inputs.contains("inputNormalizeEdges") { blur.setValue(true, forKey: "inputNormalizeEdges") }
         backdrop.filters = [blur]
         backdrop.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
         layer?.addSublayer(backdrop)
@@ -42,7 +47,7 @@ final class PureBackdropBlurView: NSView {
 
 /// Two blur strips over the menu bar, one on each side of the island, strongest at the island's edge
 /// and fading outward. `intensity` 0…1 is animated with the island's own spring.
-struct NeighbourVeil: View, @preconcurrency Animatable {
+struct NeighbourVeil: View, Animatable {
     let islandFrameInPanel: CGRect   // island body in panel coordinates (top-left origin)
     let menuBarHeight: CGFloat
     let panelWidth: CGFloat

@@ -82,12 +82,14 @@ private struct IslandContent: View {
             // Fixed size: content never reflows or gets squeezed while the shape animates around it.
             ExpandedView(controller: controller, mode: mode, tab: tab)
                 .frame(width: 480, height: 170)
-                .transition(AnyTransition.asymmetric(
-                    insertion: AnyTransition.opacity.combined(with: .scale(scale: 0.84, anchor: .top))
-                        .combined(with: .offset(y: -8))
-                        .animation(.easeOut(duration: 0.24).delay(0.06)),
-                    removal: AnyTransition.opacity.combined(with: .scale(scale: 0.90, anchor: .top))
-                        .animation(.easeOut(duration: 0.08))))
+                .transition(controller.reduceMotion
+                    ? AnyTransition.opacity.animation(.easeOut(duration: 0.18))   // opacity only (Codex review M1 #13)
+                    : AnyTransition.asymmetric(
+                        insertion: AnyTransition.opacity.combined(with: .scale(scale: 0.84, anchor: .top))
+                            .combined(with: .offset(y: -8))
+                            .animation(.easeOut(duration: 0.24).delay(0.06)),
+                        removal: AnyTransition.opacity.combined(with: .scale(scale: 0.90, anchor: .top))
+                            .animation(.easeOut(duration: 0.08))))
         case .compact:
             CompactView(controller: controller)
                 .frame(width: target.width, height: target.height)

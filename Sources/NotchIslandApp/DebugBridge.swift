@@ -22,6 +22,8 @@ final class DebugBridge {
     }
 
     private func run(_ command: String) {
+        // Re-check on every command: turning DebugCommands off takes effect without a relaunch (Codex review M1 #12).
+        guard UserDefaults.standard.bool(forKey: "DebugCommands") else { return }
         let parts = command.split(separator: ":").map(String.init)
         switch parts.first {
         case "pin": if !island.presentation.isExpanded { island.togglePinned() }
@@ -36,6 +38,7 @@ final class DebugBridge {
         case "wings":        // e.g. wings:38.5 or wings:67.5:0 — preview measured wings without Accessibility
             let l = parts.count > 1 ? Double(parts[1]) ?? 38.5 : 38.5
             let r = parts.count > 2 ? Double(parts[2]) ?? l : l
+            guard l.isFinite, r.isFinite, (0...200).contains(l), (0...200).contains(r) else { return }
             island.compactOverride = .wings(leading: l, trailing: r)
         case "backdrop-dark": showBackdrop(true, white: 0.12)
         case "demo-on": island.setDemoActivity(true)

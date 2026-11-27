@@ -7,8 +7,11 @@ import IslandCore
 public actor MenuBarScanner {
     public struct Snapshot: Sendable {
         public let items: [MenuBarItemFrame]
-        /// Right edge of the frontmost app's menus (left of the notch), if readable.
+        /// Right edge of the frontmost app's menus (left of the notch); nil if unreadable.
         public let appMenusMaxX: CGFloat?
+        /// False if any app's status items couldn't be fully read (timeout, missing frame). Callers must
+        /// then not trust the gaps as free space (Codex review M1 #2).
+        public let isComplete: Bool
     }
 
     public init() {}
@@ -17,11 +20,13 @@ public actor MenuBarScanner {
         guard AXIsProcessTrusted() else { return nil }
         let primaryHeight = CGFloat(CGDisplayBounds(CGMainDisplayID()).height)
         var items: [MenuBarItemFrame] = []
+        var complete = true
         for app in NSWorkspace.shared.runningApplications {
             let ax = AXUIElementCreateApplication(app.processIdentifier)
             AXUIElementSetMessagingTimeout(ax, 0.2)
-            for (i, el) in Self.children(of: ax, attribute: "AXExtrasMenuBar").enumerated() {
-                guard let frame = Self.frame(of: el, primaryHeight: primaryHeight) else { continue }
+            guard let kids = Self.childrenChecked(of: ax, attribute: "AXExtrasMenuBar") else { complete = false; continue }
+            for (i, el) in kids.enumerated() {
+                guard let frame = Self.frame(of: el, primaryHeight: primaryHeight) else { complete = false; continue }
                 let title = Self.string(el, kAXTitleAttribute) ?? Self.string(el, kAXDescriptionAttribute) ?? ""
                 let owner = app.localizedName ?? app.bundleIdentifier ?? "?"
                 items.append(MenuBarItemFrame(id: "\(app.bundleIdentifier ?? owner)#\(i)", owner: owner, frame: frame,
@@ -37,7 +42,7 @@ public actor MenuBarScanner {
                 .filter { $0 <= geometry.notchRect.minX + 1 }   // ignore menus pushed past the notch
                 .max()
         }
-        return Snapshot(items: items, appMenusMaxX: menusMaxX)
+        return Snapshot(items: items, appMenusMaxX: menusMaxX, isComplete: complete)
     }
 
     private static func value(_ el: AXUIElement, _ attr: String) -> CFTypeRef? {
@@ -48,6 +53,21 @@ public actor MenuBarScanner {
         guard let v = value(el, attr), CFGetTypeID(v) == CFStringGetTypeID() else { return nil }
         return (v as! String).isEmpty ? nil : (v as! String)
     }
+    /// Like `children`, but distinguishes "this app has no status items" ([]) from "couldn't read" (nil).
+    private static func childrenChecked(of el: AXUIElement, attribute: String) -> [AXUIElement]? {
+        var bar: CFTypeRef?
+        switch AXUIElementCopyAttributeValue(el, attribute as CFString, &bar) {
+        case .success: break
+        case .noValue, .attributeUnsupported, .notImplemented: return []
+        default: return nil   // timeout, cannot complete, API disabled…
+        }
+        guard let bar, CFGetTypeID(bar) == AXUIElementGetTypeID() else { return [] }
+        var kids: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(bar as! AXUIElement, kAXChildrenAttribute as CFString, &kids) == .success,
+              let kids, CFGetTypeID(kids) == CFArrayGetTypeID() else { return nil }
+        return (kids as! [AnyObject]).compactMap { CFGetTypeID($0) == AXUIElementGetTypeID() ? ($0 as! AXUIElement) : nil }
+    }
+
     private static func children(of el: AXUIElement, attribute: String) -> [AXUIElement] {
         guard let bar = value(el, attribute), CFGetTypeID(bar) == AXUIElementGetTypeID(),
               let kids = value(bar as! AXUIElement, kAXChildrenAttribute), CFGetTypeID(kids) == CFArrayGetTypeID()

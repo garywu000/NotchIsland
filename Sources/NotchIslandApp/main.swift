@@ -11,14 +11,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var debug: DebugBridge?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        if let g = NotchGeometry.builtIn { island = IslandController(geometry: g) }
-        debug = island.flatMap(DebugBridge.init(island:))
+        syncWithDisplays()
+        // Create the island when a notched display appears (e.g. lid opened after launching in clamshell
+        // mode) and tear it down cleanly when it goes away (Codex review M1 #9).
+        NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
+                                               object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.syncWithDisplays() }
+        }
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         item.button?.image = NSImage(systemSymbolName: "capsule.fill", accessibilityDescription: "Notch Island")
         let menu = NSMenu()
         menu.delegate = self
         item.menu = menu
         statusItem = item
+    }
+
+    private func syncWithDisplays() {
+        if let g = NotchGeometry.builtIn, island == nil {
+            island = IslandController(geometry: g)
+            debug = island.flatMap(DebugBridge.init(island:))
+        } else if NotchGeometry.builtIn == nil, let old = island {
+            debug = nil
+            old.shutdown()
+            island = nil
+        }
     }
 
     /// Rebuilt each time it opens so titles and checkmarks reflect the current state.

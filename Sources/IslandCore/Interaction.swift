@@ -187,7 +187,8 @@ public struct IslandStateMachine: Sendable {
             if target.insetBy(dx: -config.exitMargin, dy: -config.exitMargin).contains(point) {
                 return cancel(.exitGrace)
             }
-            if !buttonsDown && !runningTimers.contains(.exitGrace) {
+            // R6 applies whatever the buttons are doing: a drag that ends outside must still close it.
+            if !runningTimers.contains(.exitGrace) {
                 return schedule(.exitGrace, after: config.exitGrace)
             }
             return []
