@@ -96,3 +96,17 @@ public enum TransientEvent: Sendable, Equatable {
 public enum TransientKind: String, Sendable, CaseIterable {
     case volume, brightness, charging, lowBattery, bluetooth, inputSource, timerFinished
 }
+
+// Design review decisions #3/#4 (shared so layout and views agree).
+public extension TransientKind {
+    /// Width of the pop-up island (height is always notch + 32 = 64 pt).
+    var islandWidth: CGFloat {
+        switch self { case .volume, .brightness, .inputSource: 224; default: 272 }
+    }
+    /// Only Timer Done takes clicks (to dismiss); every other pop-up lets clicks through to what's below.
+    var acceptsClicks: Bool { self == .timerFinished }
+    /// Higher tiers are never cut short by lower ones while still showing.
+    var tier: Int {
+        switch self { case .timerFinished, .lowBattery: 3; case .volume, .brightness, .inputSource: 2; case .charging, .bluetooth: 1 }
+    }
+}
