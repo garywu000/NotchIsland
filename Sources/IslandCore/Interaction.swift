@@ -18,8 +18,21 @@ public struct InteractionConfig: Sendable, Equatable {
 }
 
 public enum ScrollPhase: Sendable, Equatable { case began, changed, ended, cancelled }
-public enum TimerID: Hashable, Sendable { case settle, anticipation, dwellOpen, exitGrace }
+public enum TimerID: Hashable, Sendable { case settle, anticipation, dwellOpen, exitGrace, transientExpire }
 public enum HapticKind: Sendable, Equatable { case alignment, levelChange }
+
+public extension TransientKind {
+    static func duration(for kind: TransientKind) -> TimeInterval {
+        switch kind {
+        case .volume, .brightness: 1.5
+        case .charging: 2.5
+        case .lowBattery: 4
+        case .bluetooth: 3
+        case .inputSource: 1.2
+        case .timerFinished: 6
+        }
+    }
+}
 
 public enum IslandInput: Sendable, Equatable {
     case pointerMoved(CGPoint, time: TimeInterval, buttonsDown: Bool)
@@ -31,6 +44,7 @@ public enum IslandInput: Sendable, Equatable {
     case selectTab(ExpandedTab)
     case timerFired(TimerID)
     case activityChanged(isLive: Bool)
+    case transient(TransientEvent)
     case fullScreenChanged(Bool)
     case compactStyleChanged(CompactStyle)
 }
@@ -45,6 +59,7 @@ public struct IslandStateMachine: Sendable {
     public private(set) var presentation: IslandPresentation = .idle
     public private(set) var stretch: CGFloat = 0
     public private(set) var hasLiveActivity = false
+    public private(set) var currentTransient: TransientEvent?
     public private(set) var isFullScreen = false
     public private(set) var compactStyle: CompactStyle = .wings(leading: 67.5, trailing: 67.5)
     public var lastTab: ExpandedTab = .now
@@ -113,6 +128,18 @@ public struct IslandStateMachine: Sendable {
             }
         case let .timerFired(id):
             return timerFired(id)
+        case let .transient(event):
+            var effects: [IslandEffect] = []
+            if !isExpanded {
+                effects += cancel(.settle)
+                effects += cancel(.anticipation)
+                effects += cancel(.dwellOpen)
+                presentation = .transient(event.kind)
+                gesture = nil
+                stretch = 0
+            }
+            currentTransient = event
+            return effects + schedule(.transientExpire, after: TransientKind.duration(for: event.kind))
         case let .activityChanged(isLive):
             hasLiveActivity = isLive
             if presentation == .idle || presentation == .compact {
@@ -120,6 +147,7 @@ public struct IslandStateMachine: Sendable {
             }
         case let .fullScreenChanged(fullScreen):
             isFullScreen = fullScreen
+            if case .transient = presentation { return [] }
             if !isExpanded {
                 if fullScreen { return close() }
                 if presentation == .idle || presentation == .compact {
@@ -144,19 +172,21 @@ public struct IslandStateMachine: Sendable {
 
     private mutating func cancelAll() -> [IslandEffect] {
         var effects: [IslandEffect] = []
-        for id: TimerID in [.settle, .anticipation, .dwellOpen, .exitGrace] {
+        for id: TimerID in [.settle, .anticipation, .dwellOpen, .exitGrace, .transientExpire] {
             effects += cancel(id)
         }
         return effects
     }
 
     private mutating func close() -> [IslandEffect] {
+        currentTransient = nil
         presentation = rest
         stretch = 0
         return cancelAll()
     }
 
     private mutating func open(_ mode: OpenMode) -> [IslandEffect] {
+        currentTransient = nil
         presentation = .expanded(mode, lastTab)
         stretch = 0
         return cancelAll()
@@ -180,7 +210,7 @@ public struct IslandStateMachine: Sendable {
         pointer = PointerSample(point: point, time: time, buttonsDown: buttonsDown)
 
         switch presentation {
-        case .expanded(.pinned, _):
+        case .transient, .expanded(.pinned, _):
             return []
         case .expanded(.hover, _):
             let target = IslandLayout.spec(for: presentation, geometry: geometry, compactStyle: compactStyle).frame
@@ -220,11 +250,15 @@ public struct IslandStateMachine: Sendable {
             if !isExpanded, !isFullScreen { return open(.hover) }
         case .exitGrace:
             if case .expanded(.hover, _) = presentation { return close() }
+        case .transientExpire:
+            currentTransient = nil
+            if case .transient = presentation { presentation = rest }
         }
         return []
     }
 
     private mutating func scroll(dx: CGFloat, dy: CGFloat, phase: ScrollPhase) -> [IslandEffect] {
+        if case .transient = presentation { return [] }
         if phase == .cancelled {
             gesture = nil
             stretch = 0
