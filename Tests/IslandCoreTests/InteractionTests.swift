@@ -273,3 +273,14 @@ private func hoverOpen(_ m: inout IslandStateMachine) {
     #expect(m.send(.pointerMoved(CGPoint(x: 756, y: 930), time: 0, buttonsDown: false))
             == [.schedule(.anticipation, after: 0.2), .schedule(.dwellOpen, after: 0.5)])
 }
+
+// Regression (integration): a timestamp earlier than the previous sample must not read as infinite speed.
+@Test func backwardsClockIsTreatedAsFirstSample() {
+    let g = NotchGeometry(screenFrame: CGRect(x: 0, y: 0, width: 1512, height: 982),
+                          leftAuxRect: CGRect(x: 0, y: 950, width: 663.5, height: 32),
+                          rightAuxRect: CGRect(x: 848.5, y: 950, width: 663.5, height: 32), safeAreaTop: 32)!
+    var m = IslandStateMachine(geometry: g)
+    _ = m.send(.pointerMoved(CGPoint(x: 100, y: 100), time: 5, buttonsDown: false))
+    let e = m.send(.pointerMoved(CGPoint(x: 756, y: 965), time: 1, buttonsDown: false))
+    #expect(e.contains(.schedule(.dwellOpen, after: 0.3)))
+}

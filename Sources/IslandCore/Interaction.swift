@@ -171,7 +171,8 @@ public struct IslandStateMachine: Sendable {
 
     private mutating func movePointer(to point: CGPoint, time: TimeInterval, buttonsDown: Bool) -> [IslandEffect] {
         var speed: Double = 0
-        if let previous = pointer {
+        // A clock that went backwards (never with systemUptime) is treated like a first sample.
+        if let previous = pointer, time >= previous.time {
             let distance = hypot(point.x - previous.point.x, point.y - previous.point.y)
             let elapsed = time - previous.time
             speed = elapsed > 0 ? Double(distance) / elapsed : (distance == 0 ? 0 : .infinity)
