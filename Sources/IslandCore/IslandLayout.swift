@@ -8,6 +8,7 @@ public enum IslandPresentation: Sendable, Equatable {
     case idle
     case anticipation(compactUnderneath: Bool)
     case compact
+    case transient(TransientKind)
     case expanded(OpenMode, ExpandedTab)
 }
 
@@ -55,6 +56,11 @@ public enum IslandLayout {
             shape.frame.origin.x -= 8
             shape.frame.size.width += 16
             shape.frame.size.height += 7
+            shape.earRadius = 8
+        case .transient:
+            shape.frame.origin.x = notch.midX - 125
+            shape.frame.size = CGSize(width: 250, height: notch.height + 32)
+            shape.bottomRadius = 22
             shape.earRadius = 8
         case .expanded:
             shape = IslandShapeSpec(frame: CGRect(x: notch.midX - 240, y: screen.maxY - 170,
