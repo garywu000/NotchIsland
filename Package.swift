@@ -19,6 +19,7 @@ let package = Package(
         // Milestone 0 spikes: throwaway probes, each writes a verdict.
         .executableTarget(name: "SpikeLab", dependencies: ["IslandCore"]),
         .testTarget(name: "IslandCoreTests", dependencies: ["IslandCore"]),
+        .testTarget(name: "IslandPlatformTests", dependencies: ["IslandPlatform"]),
     ],
     swiftLanguageModes: [.v6]
 )
