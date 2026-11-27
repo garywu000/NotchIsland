@@ -1,0 +1,12 @@
+.build/
+.swiftpm/
+dist/
+*.app
+*.dylib
+DerivedData/
+.DS_Store
+xcuserdata/
+docs/spikes/out/
+.env
+*.p12
+*.cer
