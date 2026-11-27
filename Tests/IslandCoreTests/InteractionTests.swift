@@ -1,0 +1,275 @@
+import CoreGraphics
+import Testing
+@testable import IslandCore
+
+private let inside = CGPoint(x: 756, y: 965)
+private let outside = CGPoint(x: 300, y: 500)
+private let dwell: [IslandEffect] = [.schedule(.anticipation, after: 0.100), .schedule(.dwellOpen, after: 0.300)]
+
+private func machine() throws -> IslandStateMachine {
+    IslandStateMachine(geometry: try milestoneGeometry())
+}
+
+private func hoverOpen(_ m: inout IslandStateMachine) {
+    _ = m.send(.pointerMoved(inside, time: 0, buttonsDown: false))
+    _ = m.send(.timerFired(.anticipation))
+    _ = m.send(.timerFired(.dwellOpen))
+}
+
+@Test func r1DwellStartsOnceOnSlowPointer() throws {
+    var m = try machine()
+    #expect(m.presentation == .idle)
+    #expect(m.stretch == 0)
+    #expect(!m.hasLiveActivity && !m.isFullScreen)
+    #expect(m.compactStyle == .wings(leading: 67.5, trailing: 67.5))
+    #expect(m.lastTab == .now)
+    #expect(m.send(.pointerMoved(inside, time: 0, buttonsDown: false)) == dwell)
+    #expect(m.presentation == .idle)
+    #expect(m.send(.pointerMoved(CGPoint(x: 810, y: 965), time: 0.01, buttonsDown: false)).isEmpty)
+}
+
+@Test func r2FastEntryReschedulesSettleAndStoppedPointerStartsDwell() throws {
+    var m = try machine()
+    #expect(m.send(.pointerMoved(outside, time: 0, buttonsDown: false)).isEmpty)
+    #expect(m.send(.pointerMoved(inside, time: 0.01, buttonsDown: false)) == [.schedule(.settle, after: 0.05)])
+    #expect(m.send(.pointerMoved(CGPoint(x: 780, y: 965), time: 0.02, buttonsDown: false)) == [.schedule(.settle, after: 0.05)])
+    #expect(m.send(.timerFired(.settle)) == dwell)
+    #expect(m.send(.timerFired(.settle)).isEmpty)
+}
+
+@Test func r2SlowSampleCancelsSettle() throws {
+    var m = try machine()
+    _ = m.send(.pointerMoved(outside, time: 0, buttonsDown: false))
+    _ = m.send(.pointerMoved(inside, time: 0.01, buttonsDown: false))
+    #expect(m.send(.pointerMoved(CGPoint(x: 757, y: 965), time: 0.02, buttonsDown: false)) == [.cancel(.settle)] + dwell)
+    #expect(m.send(.timerFired(.settle)).isEmpty)
+}
+
+@Test func r3AnticipationUsesLiveActivityAndGrownHitArea() throws {
+    var m = try machine()
+    _ = m.send(.activityChanged(isLive: true))
+    _ = m.send(.pointerMoved(inside, time: 0, buttonsDown: false))
+    #expect(m.send(.timerFired(.anticipation)).isEmpty)
+    #expect(m.presentation == .anticipation(compactUnderneath: true))
+    #expect(m.currentSpec.frame.height == 39)
+    #expect(m.send(.pointerMoved(CGPoint(x: 756, y: 945), time: 0.1, buttonsDown: false)).isEmpty)
+    #expect(m.presentation == .anticipation(compactUnderneath: true))
+}
+
+@Test func r4HoverOpensOnRememberedTabAndClearsPendingAnticipation() throws {
+    var m = try machine()
+    m.lastTab = .shelf
+    _ = m.send(.pointerMoved(inside, time: 0, buttonsDown: false))
+    #expect(m.send(.timerFired(.dwellOpen)) == [.cancel(.anticipation)])
+    #expect(m.presentation == .expanded(.hover, .shelf))
+    #expect(m.send(.timerFired(.anticipation)).isEmpty)
+}
+
+@Test func r5EarlyLeaveAndDragCancelOnlyRunningTimers() throws {
+    var m = try machine()
+    _ = m.send(.pointerMoved(inside, time: 0, buttonsDown: false))
+    #expect(m.send(.pointerMoved(outside, time: 0.01, buttonsDown: false)) == [.cancel(.anticipation), .cancel(.dwellOpen)])
+    #expect(m.presentation == .idle)
+    #expect(m.send(.timerFired(.dwellOpen)).isEmpty)
+    #expect(m.send(.pointerMoved(inside, time: 0.02, buttonsDown: true)).isEmpty)
+    #expect(m.send(.pointerMoved(inside, time: 0.03, buttonsDown: false)) == dwell)
+    _ = m.send(.timerFired(.anticipation))
+    #expect(m.send(.pointerMoved(inside, time: 0.04, buttonsDown: true)) == [.cancel(.dwellOpen)])
+    #expect(m.presentation == .idle)
+
+    _ = m.send(.pointerMoved(outside, time: 0.05, buttonsDown: false))
+    _ = m.send(.pointerMoved(inside, time: 0.06, buttonsDown: false))
+    #expect(m.send(.pointerMoved(outside, time: 0.07, buttonsDown: false)) == [.cancel(.settle)])
+    #expect(m.send(.timerFired(.settle)).isEmpty)
+}
+
+@Test func r6HoverCloseUsesHysteresisAndSingleGraceTimer() throws {
+    var m = try machine()
+    hoverOpen(&m)
+    let margin = CGPoint(x: 510, y: 900)
+    #expect(m.send(.pointerMoved(margin, time: 1, buttonsDown: false)).isEmpty)
+    #expect(m.send(.pointerMoved(outside, time: 2, buttonsDown: false)) == [.schedule(.exitGrace, after: 0.24)])
+    #expect(m.send(.pointerMoved(outside, time: 3, buttonsDown: false)).isEmpty)
+    #expect(m.send(.pointerMoved(margin, time: 4, buttonsDown: false)) == [.cancel(.exitGrace)])
+    #expect(m.send(.timerFired(.exitGrace)).isEmpty)
+    #expect(m.presentation == .expanded(.hover, .now))
+    #expect(m.send(.pointerMoved(outside, time: 5, buttonsDown: false)) == [.schedule(.exitGrace, after: 0.24)])
+    #expect(m.send(.timerFired(.exitGrace)).isEmpty)
+    #expect(m.presentation == .idle)
+}
+
+@Test func r7ClickOpensPinnedAndCancelsDwell() throws {
+    var m = try machine()
+    _ = m.send(.pointerMoved(inside, time: 0, buttonsDown: false))
+    _ = m.send(.timerFired(.anticipation))
+    #expect(m.send(.click(CGPoint(x: 756, y: 945))) == [.cancel(.dwellOpen), .haptic(.levelChange)])
+    #expect(m.presentation == .expanded(.pinned, .now))
+    #expect(m.send(.timerFired(.dwellOpen)).isEmpty)
+    _ = m.send(.escape)
+    #expect(m.send(.click(inside)) == [.haptic(.levelChange)])
+}
+
+@Test func r8BackgroundUpgradesWithoutHapticAndSelectionPreservesMode() throws {
+    var m = try machine()
+    hoverOpen(&m)
+    #expect(m.send(.selectTab(.menuBar)).isEmpty)
+    #expect(m.presentation == .expanded(.hover, .menuBar))
+    #expect(m.lastTab == .menuBar)
+    _ = m.send(.pointerMoved(outside, time: 1, buttonsDown: false))
+    #expect(m.send(.backgroundTapped) == [.cancel(.exitGrace)])
+    #expect(m.presentation == .expanded(.pinned, .menuBar))
+    #expect(m.send(.backgroundTapped).isEmpty)
+    #expect(m.send(.timerFired(.exitGrace)).isEmpty)
+}
+
+@Test func r9PinnedIgnoresPointerMoves() throws {
+    var m = try machine()
+    _ = m.send(.click(inside))
+    #expect(m.send(.pointerMoved(outside, time: 0, buttonsDown: false)).isEmpty)
+    #expect(m.send(.pointerMoved(inside, time: 1, buttonsDown: true)).isEmpty)
+    #expect(m.presentation == .expanded(.pinned, .now))
+}
+
+@Test func r10CloseInputsWorkInBothModes() throws {
+    for closeInput: IslandInput in [.click(outside), .collapseTapped, .escape] {
+        var pinned = try machine()
+        _ = pinned.send(.click(inside))
+        #expect(pinned.send(closeInput).isEmpty)
+        #expect(pinned.presentation == .idle)
+        #expect(pinned.send(.click(outside)).isEmpty)
+
+        var hovered = try machine()
+        hoverOpen(&hovered)
+        _ = hovered.send(.pointerMoved(outside, time: 1, buttonsDown: false))
+        #expect(hovered.send(closeInput) == [.cancel(.exitGrace)])
+        #expect(hovered.presentation == .idle)
+    }
+}
+
+@Test func r11VerticalSwipeLocksStretchesAndCommitsOnce() throws {
+    var m = try machine()
+    #expect(m.send(.scroll(dx: 5, dy: 5, phase: .began)).isEmpty)
+    #expect(m.stretch == 0)
+    #expect(m.send(.scroll(dx: 0, dy: 10, phase: .changed)).isEmpty)
+    let expected: CGFloat = 24 * (1 - 1 / (15 * 0.55 / 24 + 1))
+    #expect(abs(m.stretch - expected) < 0.0001)
+    #expect(m.currentSpec.frame.height == 32 + m.stretch)
+    #expect(m.send(.scroll(dx: 100, dy: 25, phase: .changed)) == [.haptic(.alignment)])
+    #expect(m.presentation == .expanded(.pinned, .now))
+    #expect(m.stretch == 0)
+    #expect(m.send(.scroll(dx: 0, dy: -100, phase: .changed)).isEmpty)
+    #expect(m.presentation == .expanded(.pinned, .now))
+    _ = m.send(.scroll(dx: 0, dy: 0, phase: .ended))
+    #expect(m.send(.scroll(dx: 0, dy: -40, phase: .began)) == [.haptic(.alignment)])
+    #expect(m.presentation == .idle)
+    #expect(m.send(.scroll(dx: 0, dy: 100, phase: .changed)).isEmpty)
+    #expect(m.presentation == .idle)
+}
+
+@Test func r11UncommittedSwipeResetsOnEndOrCancellation() throws {
+    for phase: ScrollPhase in [.ended, .cancelled] {
+        var m = try machine()
+        _ = m.send(.scroll(dx: 0, dy: 20, phase: .began))
+        #expect(m.stretch > 0)
+        #expect(m.send(.scroll(dx: 0, dy: 0, phase: phase)).isEmpty)
+        #expect(m.stretch == 0)
+        #expect(m.presentation == .idle)
+        #expect(m.send(.scroll(dx: 0, dy: 100, phase: .changed)).isEmpty)
+    }
+}
+
+@Test func r12HorizontalSwipeClampsAndRemembersTab() throws {
+    var m = try machine()
+    hoverOpen(&m)
+    #expect(m.send(.scroll(dx: 40, dy: 0, phase: .began)).isEmpty)
+    #expect(m.presentation == .expanded(.hover, .now))
+    _ = m.send(.scroll(dx: 0, dy: 0, phase: .ended))
+    #expect(m.send(.scroll(dx: -10, dy: 0, phase: .began)).isEmpty)
+    #expect(m.send(.scroll(dx: -30, dy: -100, phase: .changed)) == [.haptic(.alignment)])
+    #expect(m.presentation == .expanded(.hover, .menuBar))
+    #expect(m.lastTab == .menuBar)
+    #expect(m.send(.scroll(dx: -100, dy: 0, phase: .changed)).isEmpty)
+    #expect(m.presentation == .expanded(.hover, .menuBar))
+    _ = m.send(.scroll(dx: 0, dy: 0, phase: .ended))
+    #expect(m.send(.scroll(dx: -40, dy: 0, phase: .began)) == [.haptic(.alignment)])
+    #expect(m.presentation == .expanded(.hover, .shelf))
+    _ = m.send(.scroll(dx: 0, dy: 0, phase: .ended))
+    #expect(m.send(.scroll(dx: -40, dy: 0, phase: .began)).isEmpty)
+    #expect(m.lastTab == .shelf)
+    _ = m.send(.scroll(dx: 0, dy: 0, phase: .ended))
+    #expect(m.send(.scroll(dx: 40, dy: 0, phase: .began)) == [.haptic(.alignment)])
+    #expect(m.lastTab == .menuBar)
+    _ = m.send(.escape)
+    _ = m.send(.click(inside))
+    #expect(m.presentation == .expanded(.pinned, .menuBar))
+    #expect(m.send(.selectTab(.now)).isEmpty)
+    #expect(m.lastTab == .now)
+    #expect(m.presentation == .expanded(.pinned, .now))
+}
+
+@Test func r13ActivityUpdatesRestAndDefersWhileAnticipatingOrExpanded() throws {
+    var m = try machine()
+    #expect(m.send(.activityChanged(isLive: true)).isEmpty)
+    #expect(m.presentation == .compact)
+    _ = m.send(.activityChanged(isLive: false))
+    #expect(m.presentation == .idle)
+    _ = m.send(.pointerMoved(inside, time: 0, buttonsDown: false))
+    _ = m.send(.timerFired(.anticipation))
+    _ = m.send(.activityChanged(isLive: true))
+    #expect(m.presentation == .anticipation(compactUnderneath: false))
+    #expect(m.hasLiveActivity)
+    _ = m.send(.timerFired(.dwellOpen))
+    #expect(m.presentation == .expanded(.hover, .now))
+    _ = m.send(.escape)
+    #expect(m.presentation == .compact)
+    _ = m.send(.click(inside))
+    _ = m.send(.activityChanged(isLive: false))
+    #expect(m.presentation == .expanded(.pinned, .now))
+    _ = m.send(.escape)
+    #expect(m.presentation == .idle)
+}
+
+@Test func r14FullScreenSuppressesHoverButClickAndSwipeStillWork() throws {
+    var m = try machine()
+    _ = m.send(.activityChanged(isLive: true))
+    _ = m.send(.pointerMoved(inside, time: 0, buttonsDown: false))
+    #expect(m.send(.fullScreenChanged(true)) == [.cancel(.anticipation), .cancel(.dwellOpen)])
+    #expect(m.presentation == .idle)
+    #expect(m.isFullScreen && m.hasLiveActivity)
+    #expect(m.send(.pointerMoved(inside, time: 1, buttonsDown: false)).isEmpty)
+    #expect(m.send(.timerFired(.dwellOpen)).isEmpty)
+    #expect(m.send(.click(inside)) == [.haptic(.levelChange)])
+    _ = m.send(.escape)
+    #expect(m.presentation == .idle)
+    #expect(m.send(.scroll(dx: 0, dy: 40, phase: .began)) == [.haptic(.alignment)])
+    #expect(m.presentation == .expanded(.pinned, .now))
+    _ = m.send(.collapseTapped)
+    #expect(m.presentation == .idle)
+    _ = m.send(.fullScreenChanged(false))
+    #expect(m.presentation == .compact)
+}
+
+@Test func r14FullScreenCancelsFastSettleAndLeavesExpandedOpen() throws {
+    var m = try machine()
+    _ = m.send(.pointerMoved(outside, time: 0, buttonsDown: false))
+    _ = m.send(.pointerMoved(inside, time: 0.01, buttonsDown: false))
+    #expect(m.send(.fullScreenChanged(true)) == [.cancel(.settle)])
+    #expect(m.send(.timerFired(.settle)).isEmpty)
+    _ = m.send(.click(inside))
+    #expect(m.send(.fullScreenChanged(false)).isEmpty)
+    #expect(m.send(.fullScreenChanged(true)).isEmpty)
+    #expect(m.presentation == .expanded(.pinned, .now))
+}
+
+@Test func compactStyleUpdatesCurrentSpecAndCustomConfigDrivesTimers() throws {
+    var config = InteractionConfig()
+    config.anticipationDelay = 0.2
+    config.hoverOpenDwell = 0.5
+    var m = IslandStateMachine(geometry: try milestoneGeometry(), config: config)
+    _ = m.send(.activityChanged(isLive: true))
+    #expect(m.send(.compactStyleChanged(.chin)).isEmpty)
+    #expect(m.presentation == .compact)
+    #expect(m.currentSpec.frame.height == 54)
+    #expect(m.send(.pointerMoved(CGPoint(x: 756, y: 930), time: 0, buttonsDown: false))
+            == [.schedule(.anticipation, after: 0.2), .schedule(.dwellOpen, after: 0.5)])
+}

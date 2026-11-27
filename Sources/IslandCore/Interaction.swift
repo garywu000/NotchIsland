@@ -1,0 +1,292 @@
+import CoreGraphics
+import Foundation
+
+public struct InteractionConfig: Sendable, Equatable {
+    public var hoverOpenDwell: TimeInterval = 0.300
+    public var anticipationDelay: TimeInterval = 0.100
+    public var settleSpeed: Double = 180
+    public var settleCheckDelay: TimeInterval = 0.050
+    public var exitMargin: CGFloat = 22
+    public var exitGrace: TimeInterval = 0.240
+    public var swipeCommitDistance: CGFloat = 40
+    public var swipeMaxStretch: CGFloat = 24
+    public var tabSwipeDistance: CGFloat = 40
+    public var axisLockDistance: CGFloat = 8
+    public var axisLockRatio: CGFloat = 1.5
+
+    public init() {}
+}
+
+public enum ScrollPhase: Sendable, Equatable { case began, changed, ended, cancelled }
+public enum TimerID: Hashable, Sendable { case settle, anticipation, dwellOpen, exitGrace }
+public enum HapticKind: Sendable, Equatable { case alignment, levelChange }
+
+public enum IslandInput: Sendable, Equatable {
+    case pointerMoved(CGPoint, time: TimeInterval, buttonsDown: Bool)
+    case click(CGPoint)
+    case backgroundTapped
+    case collapseTapped
+    case escape
+    case scroll(dx: CGFloat, dy: CGFloat, phase: ScrollPhase)
+    case selectTab(ExpandedTab)
+    case timerFired(TimerID)
+    case activityChanged(isLive: Bool)
+    case fullScreenChanged(Bool)
+    case compactStyleChanged(CompactStyle)
+}
+
+public enum IslandEffect: Sendable, Equatable {
+    case schedule(TimerID, after: TimeInterval)
+    case cancel(TimerID)
+    case haptic(HapticKind)
+}
+
+public struct IslandStateMachine: Sendable {
+    public private(set) var presentation: IslandPresentation = .idle
+    public private(set) var stretch: CGFloat = 0
+    public private(set) var hasLiveActivity = false
+    public private(set) var isFullScreen = false
+    public private(set) var compactStyle: CompactStyle = .wings(leading: 67.5, trailing: 67.5)
+    public var lastTab: ExpandedTab = .now
+
+    private let geometry: NotchGeometry
+    private let config: InteractionConfig
+    private var runningTimers: Set<TimerID> = []
+    private var pointer: PointerSample?
+    private var gesture: Gesture?
+
+    private struct PointerSample: Sendable {
+        let point: CGPoint
+        let time: TimeInterval
+        let buttonsDown: Bool
+    }
+
+    private enum Axis: Sendable { case horizontal, vertical }
+
+    private struct Gesture: Sendable {
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var axis: Axis?
+        var committed = false
+    }
+
+    public init(geometry: NotchGeometry, config: InteractionConfig = .init()) {
+        self.geometry = geometry
+        self.config = config
+    }
+
+    public var currentSpec: IslandShapeSpec {
+        IslandLayout.spec(for: presentation, geometry: geometry, compactStyle: compactStyle, stretch: stretch)
+    }
+
+    private var rest: IslandPresentation {
+        hasLiveActivity && !isFullScreen ? .compact : .idle
+    }
+
+    private var isExpanded: Bool {
+        if case .expanded = presentation { return true }
+        return false
+    }
+
+    public mutating func send(_ input: IslandInput) -> [IslandEffect] {
+        switch input {
+        case let .pointerMoved(point, time, buttonsDown):
+            return movePointer(to: point, time: time, buttonsDown: buttonsDown)
+        case let .click(point):
+            if isExpanded { return close() }
+            if currentSpec.frame.contains(point) {
+                return open(.pinned) + [.haptic(.levelChange)]
+            }
+        case .backgroundTapped:
+            if case let .expanded(.hover, tab) = presentation {
+                presentation = .expanded(.pinned, tab)
+                return cancel(.exitGrace)
+            }
+        case .collapseTapped, .escape:
+            if isExpanded { return close() }
+        case let .scroll(dx, dy, phase):
+            return scroll(dx: dx, dy: dy, phase: phase)
+        case let .selectTab(tab):
+            lastTab = tab
+            if case let .expanded(mode, _) = presentation {
+                presentation = .expanded(mode, tab)
+            }
+        case let .timerFired(id):
+            return timerFired(id)
+        case let .activityChanged(isLive):
+            hasLiveActivity = isLive
+            if presentation == .idle || presentation == .compact {
+                presentation = rest
+            }
+        case let .fullScreenChanged(fullScreen):
+            isFullScreen = fullScreen
+            if !isExpanded {
+                if fullScreen { return close() }
+                if presentation == .idle || presentation == .compact {
+                    presentation = rest
+                }
+            }
+        case let .compactStyleChanged(style):
+            compactStyle = style
+        }
+        return []
+    }
+
+    private mutating func schedule(_ id: TimerID, after delay: TimeInterval) -> [IslandEffect] {
+        runningTimers.insert(id)
+        return [.schedule(id, after: delay)]
+    }
+
+    private mutating func cancel(_ id: TimerID) -> [IslandEffect] {
+        guard runningTimers.remove(id) != nil else { return [] }
+        return [.cancel(id)]
+    }
+
+    private mutating func cancelAll() -> [IslandEffect] {
+        var effects: [IslandEffect] = []
+        for id: TimerID in [.settle, .anticipation, .dwellOpen, .exitGrace] {
+            effects += cancel(id)
+        }
+        return effects
+    }
+
+    private mutating func close() -> [IslandEffect] {
+        presentation = rest
+        stretch = 0
+        return cancelAll()
+    }
+
+    private mutating func open(_ mode: OpenMode) -> [IslandEffect] {
+        presentation = .expanded(mode, lastTab)
+        stretch = 0
+        return cancelAll()
+    }
+
+    private mutating func startDwell() -> [IslandEffect] {
+        var effects = cancel(.settle)
+        effects += schedule(.anticipation, after: config.anticipationDelay)
+        effects += schedule(.dwellOpen, after: config.hoverOpenDwell)
+        return effects
+    }
+
+    private mutating func movePointer(to point: CGPoint, time: TimeInterval, buttonsDown: Bool) -> [IslandEffect] {
+        var speed: Double = 0
+        if let previous = pointer {
+            let distance = hypot(point.x - previous.point.x, point.y - previous.point.y)
+            let elapsed = time - previous.time
+            speed = elapsed > 0 ? Double(distance) / elapsed : (distance == 0 ? 0 : .infinity)
+        }
+        pointer = PointerSample(point: point, time: time, buttonsDown: buttonsDown)
+
+        switch presentation {
+        case .expanded(.pinned, _):
+            return []
+        case .expanded(.hover, _):
+            let target = IslandLayout.spec(for: presentation, geometry: geometry, compactStyle: compactStyle).frame
+            if target.insetBy(dx: -config.exitMargin, dy: -config.exitMargin).contains(point) {
+                return cancel(.exitGrace)
+            }
+            if !buttonsDown && !runningTimers.contains(.exitGrace) {
+                return schedule(.exitGrace, after: config.exitGrace)
+            }
+            return []
+        default:
+            guard !isFullScreen, !buttonsDown, currentSpec.frame.contains(point) else {
+                return close()
+            }
+            guard !runningTimers.contains(.dwellOpen) else { return [] }
+            if speed > config.settleSpeed {
+                return schedule(.settle, after: config.settleCheckDelay)
+            }
+            return startDwell()
+        }
+    }
+
+    private mutating func timerFired(_ id: TimerID) -> [IslandEffect] {
+        guard runningTimers.remove(id) != nil else { return [] }
+        switch id {
+        case .settle:
+            if !isExpanded, !isFullScreen, let pointer, !pointer.buttonsDown,
+               currentSpec.frame.contains(pointer.point), !runningTimers.contains(.dwellOpen) {
+                return startDwell()
+            }
+        case .anticipation:
+            if !isExpanded, !isFullScreen, runningTimers.contains(.dwellOpen) {
+                presentation = .anticipation(compactUnderneath: hasLiveActivity && !isFullScreen)
+            }
+        case .dwellOpen:
+            if !isExpanded, !isFullScreen { return open(.hover) }
+        case .exitGrace:
+            if case .expanded(.hover, _) = presentation { return close() }
+        }
+        return []
+    }
+
+    private mutating func scroll(dx: CGFloat, dy: CGFloat, phase: ScrollPhase) -> [IslandEffect] {
+        if phase == .cancelled {
+            gesture = nil
+            stretch = 0
+            return []
+        }
+        if phase == .began {
+            gesture = Gesture()
+            stretch = 0
+        }
+        guard var active = gesture else { return [] }
+        defer {
+            gesture = phase == .ended ? nil : active
+            if phase == .ended { stretch = 0 }
+        }
+        guard !active.committed else { return [] }
+
+        // Until the axis is locked, accumulate both components. Once locked, ignore the other.
+        if active.axis != .vertical { active.x += dx }
+        if active.axis != .horizontal { active.y += dy }
+        if active.axis == nil {
+            let x = abs(active.x)
+            let y = abs(active.y)
+            if max(x, y) >= config.axisLockDistance {
+                if x >= config.axisLockRatio * y {
+                    active.axis = .horizontal
+                } else if y >= config.axisLockRatio * x {
+                    active.axis = .vertical
+                }
+            }
+        }
+
+        switch active.axis {
+        case .vertical:
+            if isExpanded {
+                if active.y <= -config.swipeCommitDistance {
+                    active.committed = true
+                    return close() + [.haptic(.alignment)]
+                }
+            } else {
+                if active.y >= config.swipeCommitDistance {
+                    active.committed = true
+                    return open(.pinned) + [.haptic(.alignment)]
+                }
+                let limit = config.swipeMaxStretch
+                stretch = active.y > 0 && limit > 0
+                    ? limit * (1 - 1 / (active.y * 0.55 / limit + 1))
+                    : 0
+            }
+        case .horizontal:
+            if case let .expanded(mode, tab) = presentation, abs(active.x) >= config.tabSwipeDistance {
+                active.committed = true
+                let tabs = ExpandedTab.allCases
+                let index = tabs.firstIndex(of: tab)!
+                let nextIndex = max(0, min(tabs.count - 1, index + (active.x > 0 ? -1 : 1)))
+                if nextIndex != index {
+                    let nextTab = tabs[nextIndex]
+                    presentation = .expanded(mode, nextTab)
+                    lastTab = nextTab
+                    return [.haptic(.alignment)]
+                }
+            }
+        case nil:
+            break
+        }
+        return []
+    }
+}
