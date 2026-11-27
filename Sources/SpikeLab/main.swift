@@ -2,15 +2,21 @@ import AppKit
 import ApplicationServices
 import Foundation
 import IslandCore
+import Synchronization
 
 // Milestone 0 spikes. Each command prints a verdict line starting with "VERDICT:".
-// Usage: SpikeLab <geometry|nowplaying|menubar|keys|focus>
+// Usage: SpikeLab <geometry|nowplaying|menubar|menubar-press <owner>|keys|keys-swallow|focus>
+
+@MainActor func notchedScreen() -> (NSScreen, NotchGeometry)? {
+    for s in NSScreen.screens {
+        if let g = NotchGeometry(screenFrame: s.frame, leftAuxRect: s.auxiliaryTopLeftArea,
+                                 rightAuxRect: s.auxiliaryTopRightArea, safeAreaTop: s.safeAreaInsets.top) { return (s, g) }
+    }
+    return nil
+}
 
 @MainActor func geometry() {
-    guard let s = NSScreen.screens.first(where: { $0.safeAreaInsets.top > 0 }),
-          let g = NotchGeometry(screenFrame: s.frame, leftAuxRect: s.auxiliaryTopLeftArea,
-                                rightAuxRect: s.auxiliaryTopRightArea, safeAreaTop: s.safeAreaInsets.top)
-    else { print("VERDICT: no notched screen"); return }
+    guard let (s, g) = notchedScreen() else { print("VERDICT: no notched screen"); return }
     print("screen \(s.frame) notch \(g.notchRect) maxFPS \(s.maximumFramesPerSecond)")
     print("VERDICT: geometry OK")
 }
@@ -23,99 +29,143 @@ func nowPlayingDirect() {
     else { print("VERDICT: MediaRemote symbol not found"); return }
     let getInfo = unsafeBitCast(sym, to: GetInfo.self)
     let done = DispatchSemaphore(value: 0)
-    nonisolated(unsafe) var keys: [String] = []
+    let keys = Mutex<[String]?>(nil)
     getInfo(DispatchQueue.global()) { info in
-        if let d = info as? [String: Any] { keys = d.keys.sorted() }
+        let k = (info as? [String: Any])?.keys.sorted() ?? []
+        keys.withLock { $0 = k }
         done.signal()
     }
-    _ = done.wait(timeout: .now() + 3)
-    print("direct call keys (\(keys.count)): \(keys.prefix(8).joined(separator: ", "))")
-    print(keys.isEmpty ? "VERDICT: direct MediaRemote returned nothing (blocked, or nothing playing)"
-                       : "VERDICT: direct MediaRemote works")
+    guard done.wait(timeout: .now() + 3) == .success else { print("VERDICT: direct MediaRemote call timed out"); return }
+    let result = keys.withLock { $0 } ?? []
+    print("direct call keys (\(result.count)): \(result.prefix(8).joined(separator: ", "))")
+    print(result.isEmpty ? "VERDICT: direct MediaRemote returned nothing (blocked, or nothing playing)"
+                         : "VERDICT: direct MediaRemote works")
 }
 
 // MARK: Spike B — menu bar status items via Accessibility
-struct BarItem: Codable { let owner: String; let bundleID: String?; let title: String; let x: Double; let width: Double; let hiddenByNotch: Bool }
 
-@MainActor func menuBar() {
-    let trusted = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
-    guard trusted else { print("VERDICT: needs Accessibility permission (prompted). Grant it, then run again."); return }
-    guard let s = NSScreen.screens.first(where: { $0.safeAreaInsets.top > 0 }),
-          let g = NotchGeometry(screenFrame: s.frame, leftAuxRect: s.auxiliaryTopLeftArea,
-                                rightAuxRect: s.auxiliaryTopRightArea, safeAreaTop: s.safeAreaInsets.top)
-    else { print("VERDICT: no notched screen"); return }
-    let start = Date()
+/// Reads an AX attribute and checks its CoreFoundation type before casting.
+func axValue(_ el: AXUIElement, _ attr: String) -> CFTypeRef? {
+    var v: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(el, attr as CFString, &v) == .success else { return nil }
+    return v
+}
+func axString(_ el: AXUIElement, _ attr: String) -> String? {
+    guard let v = axValue(el, attr), CFGetTypeID(v) == CFStringGetTypeID() else { return nil }
+    let s = v as! String
+    return s.isEmpty ? nil : s
+}
+func axFrame(_ el: AXUIElement) -> (CGPoint, CGSize)? {
+    guard let p = axValue(el, kAXPositionAttribute), CFGetTypeID(p) == AXValueGetTypeID(),
+          let z = axValue(el, kAXSizeAttribute), CFGetTypeID(z) == AXValueGetTypeID() else { return nil }
+    var pt = CGPoint.zero, sz = CGSize.zero
+    guard AXValueGetValue(p as! AXValue, .cgPoint, &pt), AXValueGetValue(z as! AXValue, .cgSize, &sz) else { return nil }
+    return (pt, sz)
+}
+
+struct BarItem { let owner: String; let title: String; let element: AXUIElement; let frame: CGRect?; let hiddenByNotch: Bool }
+
+@MainActor func scanMenuBar() -> [BarItem]? {
+    guard AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary) else {
+        print("VERDICT: needs Accessibility permission (prompted). Grant it to \"NotchIslandSpikeLab\", then run again.")
+        return nil
+    }
+    guard let (_, g) = notchedScreen(), let primaryHeight = NSScreen.screens.first?.frame.height else {
+        print("VERDICT: no notched screen"); return nil
+    }
     var items: [BarItem] = []
     for app in NSWorkspace.shared.runningApplications {
         let ax = AXUIElementCreateApplication(app.processIdentifier)
         AXUIElementSetMessagingTimeout(ax, 0.25)
-        var bar: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(ax, "AXExtrasMenuBar" as CFString, &bar) == .success, let bar else { continue }
-        var children: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(bar as! AXUIElement, kAXChildrenAttribute as CFString, &children) == .success,
-              let list = children as? [AXUIElement] else { continue }
-        for el in list {
-            var pos: CFTypeRef?, size: CFTypeRef?, title: CFTypeRef?, desc: CFTypeRef?
-            AXUIElementCopyAttributeValue(el, kAXPositionAttribute as CFString, &pos)
-            AXUIElementCopyAttributeValue(el, kAXSizeAttribute as CFString, &size)
-            AXUIElementCopyAttributeValue(el, kAXTitleAttribute as CFString, &title)
-            AXUIElementCopyAttributeValue(el, kAXDescriptionAttribute as CFString, &desc)
-            var p = CGPoint.zero, sz = CGSize.zero
-            if let pos { AXValueGetValue(pos as! AXValue, .cgPoint, &p) }
-            if let size { AXValueGetValue(size as! AXValue, .cgSize, &sz) }
-            let frame = CGRect(x: p.x, y: g.notchRect.minY, width: sz.width, height: sz.height) // only x matters
-            let name = (title as? String).flatMap { $0.isEmpty ? nil : $0 } ?? (desc as? String) ?? "?"
-            items.append(BarItem(owner: app.localizedName ?? "?", bundleID: app.bundleIdentifier, title: name,
-                                 x: p.x, width: sz.width, hiddenByNotch: g.isHiddenByNotch(frame) || p.x < g.notchRect.minX && p.x > g.leftAuxRect.midX))
+        guard let bar = axValue(ax, "AXExtrasMenuBar"), CFGetTypeID(bar) == AXUIElementGetTypeID(),
+              let kids = axValue(bar as! AXUIElement, kAXChildrenAttribute), CFGetTypeID(kids) == CFArrayGetTypeID()
+        else { continue }
+        for case let el as AXUIElement in (kids as! [AnyObject]) where CFGetTypeID(el) == AXUIElementGetTypeID() {
+            let frame = axFrame(el).map { NotchGeometry.appKitFrame(fromAX: $0.0, size: $0.1, primaryScreenHeight: primaryHeight) }
+            let title = axString(el, kAXTitleAttribute) ?? axString(el, kAXDescriptionAttribute) ?? axString(el, kAXIdentifierAttribute) ?? "?"
+            items.append(BarItem(owner: app.localizedName ?? "?", title: title, element: el, frame: frame,
+                                 hiddenByNotch: frame.map(g.isHiddenByNotch) ?? false))
         }
     }
-    items.sort { $0.x < $1.x }
-    let ms = Int(Date().timeIntervalSince(start) * 1000)
-    for i in items { print(String(format: "%7.1f w%5.1f %@ — %@ %@", i.x, i.width, i.owner, i.title, i.hiddenByNotch ? "<-- HIDDEN by notch" : "")) }
-    let hidden = items.filter(\.hiddenByNotch).count
-    print("VERDICT: \(items.count) status items via AX in \(ms) ms, \(hidden) hidden by the notch")
+    return items.sorted { ($0.frame?.minX ?? -1) < ($1.frame?.minX ?? -1) }
 }
 
-// MARK: Spike C — can we see (and swallow) volume/brightness keys before the system HUD?
-func keys() {
+@MainActor func menuBar() {
+    let start = Date()
+    guard let items = scanMenuBar() else { return }
+    let ms = Int(Date().timeIntervalSince(start) * 1000)
+    for i in items {
+        let f = i.frame.map { String(format: "x %7.1f y %6.1f w %5.1f", $0.minX, $0.minY, $0.width) } ?? "frame unavailable"
+        print("\(f)  \(i.owner) — \(i.title)\(i.hiddenByNotch ? "   <-- under the notch" : "")")
+    }
+    let noFrame = items.filter { $0.frame == nil }.count
+    print("VERDICT: \(items.count) status items via AX in \(ms) ms; \(items.filter(\.hiddenByNotch).count) overlap the notch; \(noFrame) without a frame. Compare with what you see: items macOS hides may sit under the notch or have off-screen frames.")
+}
+
+/// Opt-in: presses the first status item whose owner or title contains `query` (opens its real menu).
+@MainActor func menuBarPress(_ query: String) {
+    guard let items = scanMenuBar() else { return }
+    guard let item = items.first(where: { $0.owner.localizedCaseInsensitiveContains(query) || $0.title.localizedCaseInsensitiveContains(query) })
+    else { print("VERDICT: no status item matches \"\(query)\""); return }
+    let err = AXUIElementPerformAction(item.element, kAXPressAction as CFString)
+    print("pressed \(item.owner) — \(item.title) (hidden by notch: \(item.hiddenByNotch)) → AXError \(err.rawValue)")
+    print(err == .success ? "VERDICT: AXPress accepted — check on screen whether its menu opened (and where)"
+                          : "VERDICT: AXPress failed (\(err.rawValue)); this item needs the reveal-and-click fallback")
+}
+
+// MARK: Spike C — media keys: can we see them, and can we swallow them before the system HUD?
+let keyCount = Mutex(0)
+let swallow = Mutex(false)
+
+func keys(swallowing: Bool) {
+    swallow.withLock { $0 = swallowing }
     let mask = CGEventMask(1 << 14) // NX_SYSDEFINED (media keys)
     let cb: CGEventTapCallBack = { _, type, event, _ in
-        if type.rawValue == 14, let ns = NSEvent(cgEvent: event), ns.subtype.rawValue == 8 {
-            let code = (ns.data1 & 0xFFFF0000) >> 16, down = ((ns.data1 & 0xFF00) >> 8) == 0xA
-            if down { print("media key \(code) (0=vol up, 1=vol down, 7=mute, 2/3=brightness)") }
+        guard type.rawValue == 14, let ns = NSEvent(cgEvent: event), ns.subtype.rawValue == 8 else {
+            return Unmanaged.passUnretained(event)
         }
-        return Unmanaged.passUnretained(event)
+        let code = (ns.data1 & 0xFFFF0000) >> 16, down = ((ns.data1 & 0xFF00) >> 8) == 0xA
+        // 0 = volume up, 1 = volume down, 7 = mute, 2/3 = brightness up/down
+        let isVolumeOrBrightness = [0, 1, 2, 3, 7].contains(code)
+        if down { keyCount.withLock { $0 += 1 }; print("media key \(code)") }
+        return (isVolumeOrBrightness && swallow.withLock { $0 }) ? nil : Unmanaged.passUnretained(event)
     }
-    guard let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .listenOnly,
+    guard let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap,
+                                      options: swallowing ? .defaultTap : .listenOnly,
                                       eventsOfInterest: mask, callback: cb, userInfo: nil)
     else { print("VERDICT: cannot create event tap — needs Accessibility/Input Monitoring"); return }
-    let src = CFMachPortCreateRunLoopSource(nil, tap, 0)
-    CFRunLoopAddSource(CFRunLoopGetCurrent(), src, .commonModes)
-    print("Listening 15 s — press volume and brightness keys…")
-    CFRunLoopRunInMode(.defaultMode, 15, false)
-    print("VERDICT: event tap works; see which keys arrived above")
+    CFRunLoopAddSource(CFRunLoopGetCurrent(), CFMachPortCreateRunLoopSource(nil, tap, 0), .commonModes)
+    print(swallowing ? "Swallowing volume/brightness keys for 10 s — press them; did the system HUD appear? Did the volume change?"
+                     : "Listening 10 s — press volume and brightness keys…")
+    CFRunLoopRunInMode(.defaultMode, 10, false)
+    let n = keyCount.withLock { $0 }
+    if n == 0 { print("VERDICT: tap created but 0 media keys received — events are not delivered without permission (or none pressed)") }
+    else if swallowing { print("VERDICT: received \(n) key presses while swallowing — report whether the system HUD still appeared") }
+    else { print("VERDICT: received \(n) media key presses — observation works") }
 }
 
 // MARK: Spike D — Focus state
 func focus() {
     let base = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/DoNotDisturb/DB")
+    var readable = 0
     for f in ["Assertions.json", "ModeConfigurations.json"] {
-        let url = base.appendingPathComponent(f)
-        do { let d = try Data(contentsOf: url); print("\(f): readable, \(d.count) bytes") }
+        do { let d = try Data(contentsOf: base.appendingPathComponent(f)); readable += 1; print("\(f): readable, \(d.count) bytes") }
         catch { print("\(f): \((error as NSError).localizedDescription)") }
     }
-    print("VERDICT: see above — readable only with Full Disk Access")
+    print(readable == 2 ? "VERDICT: Focus database readable" : "VERDICT: Focus database not readable (needs Full Disk Access); other routes untested")
 }
 
 setvbuf(stdout, nil, _IONBF, 0)
-let cmd = CommandLine.arguments.dropFirst().first ?? "geometry"
+let args = Array(CommandLine.arguments.dropFirst())
 MainActor.assumeIsolated {
-    switch cmd {
+    switch args.first ?? "geometry" {
     case "geometry": geometry()
     case "nowplaying": nowPlayingDirect()
     case "menubar": menuBar()
-    case "keys": keys()
+    case "menubar-press": menuBarPress(args.dropFirst().first ?? "")
+    case "keys": keys(swallowing: false)
+    case "keys-swallow": keys(swallowing: true)
     case "focus": focus()
-    default: print("usage: SpikeLab <geometry|nowplaying|menubar|keys|focus>")
+    default: print("usage: SpikeLab <geometry|nowplaying|menubar|menubar-press <owner>|keys|keys-swallow|focus>")
     }
 }

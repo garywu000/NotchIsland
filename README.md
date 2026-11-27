@@ -11,7 +11,10 @@ Native Swift 6 / SwiftUI + AppKit. macOS 27, notched MacBook Pro.
 ```bash
 make test        # unit tests (IslandCore)
 make run         # build dist/NotchIsland.app and open it
-make spike-nowplaying | spike-menubar | spike-keys | spike-focus
+make spike-nowplaying
+make spike-menubar   # needs Accessibility for "NotchIslandSpikeLab"
+make spike-keys
+make spike-focus
 ```
 
 Requires Xcode 27 / Swift 6.2+ tools. The app is not sandboxed (it needs Accessibility to read other apps' menu bar items), so it is distributed outside the Mac App Store.

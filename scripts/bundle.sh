@@ -11,12 +11,15 @@ BUNDLE_ID="${3:-dev.notchisland.app}"
 CONFIG="${CONFIG:-release}"
 SIGN_IDENTITY="${SIGN_IDENTITY:--}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+case "$APP_NAME" in ""|.|..|*/*) echo "bundle.sh: invalid app name '$APP_NAME'" >&2; exit 2;; esac
 
 swift build -c "$CONFIG" --product "$PRODUCT" --package-path "$ROOT"
 BIN="$(swift build -c "$CONFIG" --product "$PRODUCT" --package-path "$ROOT" --show-bin-path)/$PRODUCT"
 
-APP="$ROOT/dist/$APP_NAME.app"
-rm -rf "$APP"; mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+mkdir -p "$ROOT/dist"
+FINAL="$ROOT/dist/$APP_NAME.app"
+APP="$(mktemp -d "$ROOT/dist/.staging.XXXXXX")/$APP_NAME.app"   # build in staging, swap in at the end
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/$APP_NAME"
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -36,4 +39,5 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </dict></plist>
 PLIST
 codesign --force --sign "$SIGN_IDENTITY" --timestamp=none "$APP"
-echo "$APP"
+rm -rf "$FINAL"; mv "$APP" "$FINAL"; rmdir "$(dirname "$APP")"
+echo "$FINAL"

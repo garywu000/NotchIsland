@@ -26,3 +26,16 @@ private let right14 = CGRect(x: 848.5, y: 950, width: 663.5, height: 32)
     #expect(!g.isHiddenByNotch(CGRect(x: 848.5, y: 950, width: 24, height: 32))) // first visible slot
     #expect(!g.isHiddenByNotch(CGRect(x: 600, y: 950, width: 24, height: 32)))   // left side
 }
+
+@Test func hiddenDetectionNeedsAreaAndVerticalOverlap() throws {
+    let g = try #require(NotchGeometry(screenFrame: screen14, leftAuxRect: left14, rightAuxRect: right14, safeAreaTop: 32))
+    #expect(!g.isHiddenByNotch(CGRect(x: 700, y: 950, width: 0, height: 32)))   // zero width
+    #expect(!g.isHiddenByNotch(CGRect(x: 700, y: 500, width: 24, height: 32)))  // same x, not in the menu bar
+    #expect(!g.isHiddenByNotch(CGRect(x: 700, y: 1100, width: 24, height: 32))) // another display above
+}
+
+@Test func accessibilityFramesConvertToAppKit() {
+    // AX: menu bar item at the very top, 24 x 32, on a 982 pt tall primary screen.
+    let f = NotchGeometry.appKitFrame(fromAX: CGPoint(x: 700, y: 0), size: CGSize(width: 24, height: 32), primaryScreenHeight: 982)
+    #expect(f == CGRect(x: 700, y: 950, width: 24, height: 32))
+}

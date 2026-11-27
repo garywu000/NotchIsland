@@ -14,8 +14,10 @@ void mr_probe(void *a, void *b) {
     GetPIDFn getPID = (GetPIDFn)dlsym(h, "MRMediaRemoteGetNowPlayingApplicationPID");
     if (!getInfo) { printf("VERDICT: symbol missing\n"); return; }
     dispatch_semaphore_t s = dispatch_semaphore_create(0);
+    dispatch_semaphore_t s2 = dispatch_semaphore_create(0);
     getInfo(dispatch_get_global_queue(0, 0), ^(CFDictionaryRef info) {
         NSDictionary *d = (__bridge NSDictionary *)info;
+        printf("VERDICT: %s\n", d.count ? "perl-hosted MediaRemote returns data" : "perl-hosted call returned nothing (blocked, or nothing playing)");
         printf("perl-hosted keys (%lu)\n", (unsigned long)d.count);
         for (NSString *k in @[@"kMRMediaRemoteNowPlayingInfoTitle", @"kMRMediaRemoteNowPlayingInfoArtist",
                               @"kMRMediaRemoteNowPlayingInfoDuration", @"kMRMediaRemoteNowPlayingInfoPlaybackRate"]) {
@@ -24,13 +26,13 @@ void mr_probe(void *a, void *b) {
         printf("  artwork: %s\n", d[@"kMRMediaRemoteNowPlayingInfoArtworkData"] ? "yes" : "no");
         dispatch_semaphore_signal(s);
     });
-    dispatch_semaphore_wait(s, dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC));
+    if (dispatch_semaphore_wait(s, dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC)) != 0) printf("VERDICT: info request timed out\n");
     if (getPID) {
         getPID(dispatch_get_global_queue(0, 0), ^(int pid) {
             NSRunningApplication *app = [NSRunningApplication runningApplicationWithProcessIdentifier:pid];
             printf("  now playing app: pid %d %s\n", pid, app.bundleIdentifier.UTF8String ?: "-");
-            dispatch_semaphore_signal(s);
+            dispatch_semaphore_signal(s2);
         });
-        dispatch_semaphore_wait(s, dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC));
+        if (dispatch_semaphore_wait(s2, dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC)) != 0) printf("  pid request timed out\n");
     }
 }

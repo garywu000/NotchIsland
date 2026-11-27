@@ -25,8 +25,15 @@ public struct NotchGeometry: Equatable, Sendable {
         self.notchRect = CGRect(x: left.maxX, y: screenFrame.maxY - safeAreaTop, width: gap, height: safeAreaTop)
     }
 
-    /// True if a menu bar item frame (same coordinate space) is covered, even partly, by the notch.
+    /// True if a menu bar item frame (AppKit screen coordinates) overlaps the notch with positive area.
     public func isHiddenByNotch(_ itemFrame: CGRect) -> Bool {
-        itemFrame.maxX > notchRect.minX && itemFrame.minX < notchRect.maxX
+        let overlap = itemFrame.standardized.intersection(notchRect)
+        return !overlap.isNull && overlap.width > 0 && overlap.height > 0
+    }
+
+    /// Converts an Accessibility frame (origin top-left of the primary screen, y down)
+    /// to AppKit screen coordinates (origin bottom-left, y up).
+    public static func appKitFrame(fromAX origin: CGPoint, size: CGSize, primaryScreenHeight: CGFloat) -> CGRect {
+        CGRect(x: origin.x, y: primaryScreenHeight - origin.y - size.height, width: size.width, height: size.height)
     }
 }
