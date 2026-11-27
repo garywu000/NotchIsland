@@ -181,6 +181,7 @@ struct CompactSlotLayout<Leading: View, Trailing: View, SingleWing: View, Chin: 
             VStack(spacing: 0) {
                 Spacer(minLength: 32)
                 chin()
+                    .padding(.bottom, 2)
                     .frame(height: 22).frame(maxWidth: .infinity)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)

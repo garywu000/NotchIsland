@@ -125,7 +125,7 @@ private struct ExpandedView: View {
 
     var body: some View {
         let notchWidth = controller.geometry.notchRect.width
-        VStack(spacing: 10) {
+        VStack(spacing: 8) {
             // Header beside the notch: date left, time right; the notch area itself collapses a pinned island.
             HStack(spacing: 0) {
                 TimelineView(.everyMinute) { ctx in
@@ -165,6 +165,7 @@ private struct ExpandedView: View {
             }
             .accessibilityElement(children: .contain)
             .accessibilityLabel("Sections")
+            .frame(maxWidth: .infinity)   // so the banner overlay spans the card, not just the pills (QA #1)
             // Pop-ups while expanded: a banner over the tab row, so nothing below moves (design review #7).
             .opacity(controller.machine.currentTransient == nil ? 1 : 0)
             .overlay {
@@ -177,7 +178,7 @@ private struct ExpandedView: View {
             tabContent
                 .id(tab)
                 .transition(controller.reduceMotion ? AnyTransition.opacity : AnyTransition.opacity.combined(with: .offset(y: 4)))
-                .padding(.top, 8)
+                .padding(.top, 2)
                 // Measure the content's natural height; the card grows/shrinks to fit (no clipping, no guessing).
                 .fixedSize(horizontal: false, vertical: true)
                 .background(GeometryReader { g in
@@ -223,7 +224,7 @@ extension ExpandedView {
                 connectCalendar: { hub.connectCalendar() },
                 dismissCalendarConnect: { hub.dismissCalendarPrompt() },
                 interacted: { controller.send(.backgroundTapped) }))   // using a control pins a hover-opened island
-            .padding(.horizontal, 20)
+            .padding(.horizontal, 22)   // one grid with the header (QA #2)
         } else {
             EmptyStateView(tab: tab)
         }

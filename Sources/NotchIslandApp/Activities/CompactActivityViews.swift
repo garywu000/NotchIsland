@@ -70,9 +70,9 @@ struct TimerCompactView: View {
                         .minimumScaleFactor(0.8)
                 }
             } chin: {
-                HStack(spacing: 5) {
+                HStack(spacing: 4) {
                     Image(systemName: MediaSymbols.timer)
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.system(size: 11.5, weight: .semibold))
                         .foregroundStyle(.orange)
                     Text(text)
                         .font(.system(size: 12, weight: .semibold, design: .rounded))

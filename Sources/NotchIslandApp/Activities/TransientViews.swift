@@ -13,7 +13,8 @@ struct TransientView: View {
         VStack(spacing: 0) {
             Spacer(minLength: 32)
             TransientContentRow(event: event, compactBanner: false)
-                .padding(.horizontal, 20)
+                .padding(.horizontal, 22)
+                .padding(.bottom, 3)
                 .frame(height: 32).frame(maxWidth: .infinity)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -29,12 +30,18 @@ struct TransientBanner: View {
         self.event = event
     }
 
+    private var bannerWidth: CGFloat {
+        switch event.kind {
+        case .volume, .brightness: 240
+        default: 288
+        }
+    }
+
     var body: some View {
         TransientContentRow(event: event, compactBanner: true)
             .padding(.horizontal, 14)
-            .frame(height: 28).frame(maxWidth: .infinity)
+            .frame(width: bannerWidth, height: 28)
             .background(Capsule().fill(.white.opacity(0.08)))
-            .padding(.horizontal, 22)
             .accessibilityElement(children: .combine)
             .accessibilityLabel(TransientAnnouncement.text(for: event))
     }
@@ -85,6 +92,7 @@ private struct TransientContentRow: View {
     @State private var timerPulse = false
 
     private var iconSize: CGFloat { compactBanner ? 14 : 17 }
+    private var iconSlotWidth: CGFloat { compactBanner ? 18 : 22 }
     private var titleSize: CGFloat { compactBanner ? 12 : 13 }
 
     var body: some View {
@@ -137,11 +145,11 @@ private struct TransientContentRow: View {
             MediaSymbols.speakerWave3
         }
 
-        return HStack(spacing: 12) {
+        return HStack(spacing: 10) {
             Image(systemName: symbol)
                 .font(.system(size: iconSize, weight: .semibold))
                 .foregroundStyle(.white.opacity(isSilent ? 0.55 : 1.0))
-                .frame(width: 22)
+                .frame(width: iconSlotWidth)
             LevelCapsuleBar(level: isSilent ? 0 : clamped, dimmed: unavailable, height: compactBanner ? 5 : 6)
         }
     }
@@ -152,14 +160,14 @@ private struct TransientContentRow: View {
         let scale: CGFloat = reduceMotion ? 1.0 : (0.88 + 0.16 * clamped)
         let rotation: Double = reduceMotion ? 0 : (45 * clamped)
 
-        return HStack(spacing: 12) {
+        return HStack(spacing: 10) {
             Image(systemName: symbol)
                 .font(.system(size: iconSize, weight: .semibold))
                 .foregroundStyle(.white)
                 .scaleEffect(scale)
                 .rotationEffect(.degrees(rotation))
                 .animation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.9), value: clamped)
-                .frame(width: 22)
+                .frame(width: iconSlotWidth)
             LevelCapsuleBar(level: clamped, dimmed: false, height: compactBanner ? 5 : 6)
         }
     }
@@ -168,11 +176,14 @@ private struct TransientContentRow: View {
 
     private func chargingRow(isCharging: Bool, percent: Int) -> some View {
         let pct = min(max(0, percent), 100)
-        return HStack(spacing: 10) {
+        return HStack(spacing: 8) {
             Image(systemName: isCharging ? MediaSymbols.bolt : MediaSymbols.battery(for: pct))
-                .font(.system(size: iconSize, weight: .semibold))
+                .font(.system(
+                    size: isCharging ? iconSize : (compactBanner ? 13 : 16),
+                    weight: isCharging ? .semibold : .regular
+                ))
                 .foregroundStyle(isCharging ? .green : .white)
-                .frame(width: 22)
+                .frame(width: iconSlotWidth)
 
             Text(isCharging ? "Charging" : "On Battery")
                 .font(.system(size: titleSize, weight: .semibold))
@@ -190,11 +201,11 @@ private struct TransientContentRow: View {
 
     private func lowBatteryRow(percent: Int) -> some View {
         let pct = min(max(0, percent), 100)
-        return HStack(spacing: 10) {
-            Image(systemName: pct <= 10 ? MediaSymbols.battery0 : MediaSymbols.battery25)
-                .font(.system(size: iconSize, weight: .semibold))
+        return HStack(spacing: 8) {
+            Image(systemName: pct <= 5 ? MediaSymbols.battery0 : MediaSymbols.battery25)
+                .font(.system(size: compactBanner ? 13 : 16, weight: .regular))
                 .foregroundStyle(.red)
-                .frame(width: 22)
+                .frame(width: iconSlotWidth)
 
             Text("Low Battery")
                 .font(.system(size: titleSize, weight: .semibold))
@@ -217,11 +228,11 @@ private struct TransientContentRow: View {
             ? symbol
             : MediaSymbols.bluetoothFallback
 
-        return HStack(spacing: 10) {
+        return HStack(spacing: 8) {
             Image(systemName: validSymbol)
                 .font(.system(size: iconSize, weight: .semibold))
                 .foregroundStyle(.white)
-                .frame(width: 22)
+                .frame(width: iconSlotWidth)
 
             Text(name.isEmpty ? "Bluetooth" : name)
                 .font(.system(size: titleSize, weight: .semibold))
@@ -239,7 +250,7 @@ private struct TransientContentRow: View {
                         .monospacedDigit()
                         .foregroundStyle(.white.opacity(0.85))
                     Image(systemName: MediaSymbols.battery(for: clamped))
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.system(size: compactBanner ? 12 : 14, weight: .regular))
                         .foregroundStyle(clamped <= 20 ? .red : .green)
                 }
             } else {
@@ -257,17 +268,17 @@ private struct TransientContentRow: View {
         let resolvedBadge = badge.isEmpty ? "A" : badge
         let resolvedName = name.isEmpty ? resolvedBadge : name
 
-        return HStack(spacing: 10) {
+        return HStack(spacing: 9) {
             Text(resolvedBadge)
-                .font(.system(size: compactBanner ? 11 : 13, weight: .bold))
+                .font(.system(size: compactBanner ? 11 : 12.5, weight: .bold))
                 .foregroundStyle(.white)
                 .padding(.horizontal, 5)
-                .frame(minWidth: compactBanner ? 20 : 24).frame(height: compactBanner ? 18 : 22)
-                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(.white.opacity(0.18)))
+                .frame(minWidth: compactBanner ? 18 : 22).frame(height: compactBanner ? 17 : 20)
+                .background(RoundedRectangle(cornerRadius: 5.5, style: .continuous).fill(.white.opacity(0.18)))
 
             Text(resolvedName)
-                .font(.system(size: titleSize, weight: .medium))
-                .foregroundStyle(.white.opacity(0.85))
+                .font(.system(size: titleSize, weight: .semibold))
+                .foregroundStyle(.white)
                 .lineLimit(1)
                 .truncationMode(.tail)
 
@@ -278,12 +289,13 @@ private struct TransientContentRow: View {
     // MARK: Timer Done
 
     private func timerFinishedRow(label: String) -> some View {
-        HStack(spacing: 10) {
+        let closeSize: CGFloat = compactBanner ? 18 : 20
+        return HStack(spacing: 8) {
             Image(systemName: MediaSymbols.timer)
                 .font(.system(size: iconSize, weight: .semibold))
                 .foregroundStyle(.orange)
-                .scaleEffect(timerPulse && !reduceMotion ? 1.14 : 1.0)
-                .frame(width: 22)
+                .scaleEffect(timerPulse && !reduceMotion ? 1.10 : 1.0)
+                .frame(width: iconSlotWidth)
 
             HStack(spacing: 6) {
                 Text("Timer Done")
@@ -292,7 +304,8 @@ private struct TransientContentRow: View {
                     .lineLimit(1)
                 if !label.isEmpty {
                     Text(label)
-                        .font(.system(size: 12, weight: .medium))
+                        .font(.system(size: 12, weight: .medium, design: .rounded))
+                        .monospacedDigit()
                         .foregroundStyle(.white.opacity(0.65))
                         .lineLimit(1)
                         .truncationMode(.tail)
@@ -302,9 +315,9 @@ private struct TransientContentRow: View {
             Spacer(minLength: 8)
 
             Image(systemName: MediaSymbols.close)
-                .font(.system(size: 9, weight: .bold))
+                .font(.system(size: compactBanner ? 8.5 : 9, weight: .bold))
                 .foregroundStyle(.white.opacity(0.60))
-                .frame(width: 20, height: 20)
+                .frame(width: closeSize, height: closeSize)
                 .background(Circle().fill(.white.opacity(0.12)))
                 .accessibilityHidden(true)
         }

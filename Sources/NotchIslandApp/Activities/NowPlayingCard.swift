@@ -45,9 +45,10 @@ struct NowPlayingCard: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
             headerRow
             scrubSection
+                .padding(.top, 4)
             transportRow
         }
         .onChange(of: info.title) { _, _ in
@@ -109,14 +110,14 @@ struct NowPlayingCard: View {
                     RadialGradient(
                         stops: [
                             .init(color: tint.opacity(0.22), location: 0),
-                            .init(color: tint.opacity(0.06), location: 0.55),
-                            .init(color: .clear, location: 1),
+                            .init(color: tint.opacity(0.05), location: 0.50),
+                            .init(color: .clear, location: 0.95),
                         ],
                         center: .center,
                         startRadius: 0,
-                        endRadius: 96
+                        endRadius: 92
                     )
-                    .frame(width: 192, height: 192)
+                    .frame(width: 184, height: 184)
                     .allowsHitTesting(false)
                 }
             }
@@ -127,8 +128,10 @@ struct NowPlayingCard: View {
                         .aspectRatio(contentMode: .fit)
                         .frame(width: 16, height: 16)
                         .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
-                        .shadow(color: .black.opacity(0.6), radius: 2, y: 1)
-                        .offset(x: 3, y: 3)
+                        .padding(1.5)
+                        .background(RoundedRectangle(cornerRadius: 5.5, style: .continuous).fill(.black))
+                        .shadow(color: .black.opacity(0.5), radius: 2, y: 1)
+                        .offset(x: 2, y: 2)
                         .allowsHitTesting(false)
                 }
             }
@@ -174,7 +177,7 @@ struct NowPlayingCard: View {
                         )
                     }
                     .frame(height: 24)
-                    .padding(.vertical, -5)
+                    .padding(.vertical, -7)
                     .onHover { isHoveringScrub = $0 }
                     .animation(reduceMotion ? nil : .spring(response: 0.2, dampingFraction: 0.75), value: barHeight)
                     .accessibilityElement()
@@ -227,7 +230,7 @@ struct NowPlayingCard: View {
     // MARK: Transport Controls
 
     private var transportRow: some View {
-        HStack(spacing: 22) {
+        HStack(spacing: 28) {
             TransportButton(
                 symbol: MediaSymbols.previous,
                 symbolSize: 20,
@@ -281,7 +284,7 @@ private struct TransportButton: View {
                 .font(.system(size: symbolSize, weight: .semibold))
                 .foregroundStyle(.white)
                 .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
-                .frame(width: 44, height: 38)
+                .frame(width: 44, height: 36)
                 .background {
                     Circle()
                         .fill(.white.opacity(isHovered ? 0.10 : 0))

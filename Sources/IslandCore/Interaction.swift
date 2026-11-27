@@ -112,6 +112,8 @@ public struct IslandStateMachine: Sendable {
             return movePointer(to: point, time: time, buttonsDown: buttonsDown)
         case let .click(point):
             if isExpanded { return close() }
+            // A5 (visual QA #9): Timer Done shows an ✕, so a click on it dismisses rather than opens.
+            if case .transient(.timerFinished) = presentation, currentSpec.frame.contains(point) { return close() }
             if currentSpec.frame.contains(point) {
                 return open(.pinned) + [.haptic(.levelChange)]
             }

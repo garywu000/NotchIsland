@@ -114,25 +114,28 @@ struct WaveformView: View {
     }
 
     private func barHeight(index: Int, time t: TimeInterval) -> CGFloat {
-        guard isPlaying else { return 3 }
+        let minBar = barWidth
+        guard isPlaying else { return minBar }
+        let envelope: [CGFloat] = [0.78, 1.0, 0.92, 0.72]
         if reduceMotion {
-            let staticLevels: [CGFloat] = [0.46, 0.88, 0.62, 0.78]
-            return max(3, maxHeight * staticLevels[index])
+            let staticLevels: [CGFloat] = [0.45, 0.92, 0.60, 0.78]
+            return max(minBar, maxHeight * staticLevels[index])
         }
         let freqs: [(Double, Double, Double)] = [
-            (5.2, 8.7, 13.1),
-            (6.8, 10.3, 15.7),
-            (5.9, 9.4, 12.3),
-            (7.3, 11.1, 14.9),
+            (4.7, 7.9, 12.3),
+            (6.1, 9.7, 14.9),
+            (5.3, 8.9, 13.7),
+            (6.7, 10.7, 15.1),
         ]
-        let phases: [Double] = [0.0, 1.7, 3.1, 4.9]
+        let phases: [Double] = [0.2, 2.3, 4.1, 5.6]
         let (f1, f2, f3) = freqs[index]
         let p = phases[index]
-        let wave = 0.50 * sin(t * f1 + p)
-                 + 0.32 * sin(t * f2 + p * 1.9)
-                 + 0.18 * sin(t * f3 + p * 0.7)
-        let normalized = (wave + 1.0) * 0.5
-        let minBar = max(3, maxHeight * 0.28)
-        return minBar + CGFloat(normalized) * (maxHeight - minBar)
+        let raw = 0.55 * sin(t * f1 + p)
+                + 0.30 * sin(t * f2 + p * 1.7)
+                + 0.15 * sin(t * f3 + p * 0.6)
+        let boosted = max(-1.0, min(1.0, raw * 1.45))
+        let normalized = (boosted + 1.0) * 0.5
+        let peak = max(minBar, maxHeight * envelope[index])
+        return minBar + CGFloat(normalized) * (peak - minBar)
     }
 }

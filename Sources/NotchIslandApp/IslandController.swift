@@ -158,7 +158,7 @@ final class IslandController {
     /// between 176 and 330 pt (Gemini design review #1, refined after the first integration capture).
     private func updateExpandedHeight() {
         let content = contentHeights[machine.lastTab] ?? 64
-        let h = min(330, max(176, (content + 112).rounded()))
+        let h = min(330, max(176, (content + 96).rounded()))   // tighter chrome (QA #3)
         guard abs(h - machine.expandedHeight) > 0.5 else { return }
         withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) { machine.expandedHeight = h }
     }

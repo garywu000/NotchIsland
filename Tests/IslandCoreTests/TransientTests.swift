@@ -63,16 +63,16 @@ private let done = TransientEvent.timerFinished(label: "Focus")
     #expect(m.presentation == .expanded(.pinned, .shelf))
 }
 
-@Test func t5ClickInLowerBandOpensLastTabAndCancelsExpiry() throws {
+// (Claude, integration: amendment A5 — clicking Timer Done dismisses it; other pop-ups are click-through in the app.)
+@Test func t5ClickOnTimerDoneDismissesIt() throws {
     var m = IslandStateMachine(geometry: try milestoneGeometry())
     m.lastTab = .menuBar
     _ = m.send(.transient(done))
     #expect(m.send(.click(outside)).isEmpty)
     #expect(m.presentation == .transient(.timerFinished))
-    #expect(m.send(.click(CGPoint(x: 756, y: 930))) == [.cancel(.transientExpire), .haptic(.levelChange)])
+    #expect(m.send(.click(CGPoint(x: 756, y: 930))) == [.cancel(.transientExpire)])
     #expect(m.currentTransient == nil)
-    #expect(m.send(.timerFired(.transientExpire)).isEmpty)
-    #expect(m.presentation == .expanded(.pinned, .menuBar))
+    #expect(m.presentation == .idle)
 }
 
 @Test func t6FullScreenAllowsPopupsAndPointerMovementCannotStartDwellOrDismiss() throws {

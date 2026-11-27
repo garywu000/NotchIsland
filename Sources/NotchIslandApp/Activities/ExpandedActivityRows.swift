@@ -24,7 +24,7 @@ struct NowTabView: View {
         let hasEvent = activities.contains { $0.kind == .upcomingEvent }
         let urgentEventFirst = activities.first?.kind == .upcomingEvent
 
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 10) {
             if !hasNowPlaying && !urgentEventFirst {
                 NothingPlayingSlot()
             }
@@ -82,7 +82,6 @@ struct NowTabView: View {
                 }
             }
         }
-        .padding(.horizontal, 20)
         .frame(maxWidth: .infinity, alignment: .topLeading)
     }
 }
@@ -92,10 +91,10 @@ private struct NothingPlayingSlot: View {
         HStack(spacing: 12) {
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .fill(.white.opacity(0.10))
-                .frame(width: 38, height: 38)
+                .frame(width: 40, height: 40)
                 .overlay {
                     Image(systemName: MediaSymbols.musicNote)
-                        .font(.system(size: 16, weight: .semibold))
+                        .font(.system(size: 17, weight: .semibold))
                         .foregroundStyle(.white.opacity(0.55))
                 }
                 .accessibilityHidden(true)
@@ -111,7 +110,7 @@ private struct NothingPlayingSlot: View {
             }
             Spacer(minLength: 0)
         }
-        .frame(height: 52)
+        .padding(.vertical, 4)
         .accessibilityElement(children: .combine)
     }
 }
@@ -137,27 +136,27 @@ struct TimerRow: View {
             HStack(spacing: 10) {
                 ZStack {
                     Circle()
-                        .stroke(Color.orange.opacity(0.25), lineWidth: 2.5)
+                        .stroke(Color.orange.opacity(0.24), lineWidth: 2)
                     Circle()
                         .trim(from: 0, to: progress)
-                        .stroke(Color.orange, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                        .stroke(Color.orange, style: StrokeStyle(lineWidth: 2, lineCap: .round))
                         .rotationEffect(.degrees(-90))
                     Image(systemName: MediaSymbols.timer)
-                        .font(.system(size: 10, weight: .semibold))
+                        .font(.system(size: 10.5, weight: .semibold))
                         .foregroundStyle(.orange)
                 }
-                .frame(width: 24, height: 24)
+                .frame(width: 26, height: 26)
                 .accessibilityHidden(true)
 
                 Text(title)
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.65))
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.90))
                     .lineLimit(1)
 
                 Spacer(minLength: 8)
 
                 Text(timeText)
-                    .font(.system(size: 20, weight: .semibold, design: .rounded))
+                    .font(.system(size: 22, weight: .semibold, design: .rounded))
                     .monospacedDigit()
                     .foregroundStyle(.orange)
 
@@ -174,9 +173,10 @@ struct TimerRow: View {
                 .onHover { isCancelHovered = $0 }
                 .accessibilityLabel("Cancel \(title)")
             }
-            .padding(.horizontal, 12)
-            .frame(height: 38)
-            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.white.opacity(0.06)))
+            .padding(.leading, 10)
+            .padding(.trailing, 7)
+            .frame(height: 42)
+            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(.white.opacity(0.06)))
             .accessibilityElement(children: .contain)
         }
     }
@@ -200,12 +200,12 @@ struct TimerPresetsRow: View {
         HStack(spacing: 8) {
             HStack(spacing: 6) {
                 Image(systemName: MediaSymbols.timer)
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.system(size: 13.5, weight: .semibold))
                     .foregroundStyle(.orange)
                     .accessibilityHidden(true)
                 Text("Timer")
                     .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.65))
+                    .foregroundStyle(.white.opacity(0.78))
             }
 
             Spacer(minLength: 6)
@@ -218,9 +218,10 @@ struct TimerPresetsRow: View {
                 }
             }
         }
-        .padding(.horizontal, 12)
-        .frame(height: 36)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.white.opacity(0.06)))
+        .padding(.leading, 14)
+        .padding(.trailing, 7)
+        .frame(height: 40)
+        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(.white.opacity(0.06)))
     }
 }
 
@@ -236,8 +237,8 @@ private struct TimerPresetPill: View {
                 .font(.system(size: 12, weight: .medium, design: .rounded))
                 .monospacedDigit()
                 .foregroundStyle(.white)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
+                .padding(.horizontal, 11)
+                .frame(height: 26)
                 .background(Capsule().fill(.white.opacity(isHovered ? 0.20 : 0.12)))
                 .contentShape(Capsule())
         }
@@ -301,7 +302,7 @@ struct EventRow: View {
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(.green)
                         .padding(.horizontal, 12)
-                        .padding(.vertical, 5)
+                        .frame(height: 26)
                         .background(Capsule().fill(Color.green.opacity(isJoinHovered ? 0.34 : 0.24)))
                         .contentShape(Capsule())
                 }
@@ -310,10 +311,11 @@ struct EventRow: View {
                 .accessibilityLabel("Join \(title)")
             }
         }
-        .padding(.horizontal, 12)
-        .frame(height: 42)
+        .padding(.leading, 14)
+        .padding(.trailing, 9)
+        .frame(height: 44)
         .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .fill(.white.opacity(isRowHovered ? 0.10 : 0.06))
         )
     }
@@ -356,7 +358,7 @@ struct CalendarConnectRow: View {
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(.white)
                     .padding(.horizontal, 11)
-                    .padding(.vertical, 5)
+                    .frame(height: 26)
                     .background(Capsule().fill(.white.opacity(isConnectHovered ? 0.22 : 0.14)))
                     .contentShape(Capsule())
             }
@@ -376,8 +378,9 @@ struct CalendarConnectRow: View {
             .onHover { isDismissHovered = $0 }
             .accessibilityLabel("Dismiss calendar prompt")
         }
-        .padding(.horizontal, 12)
-        .frame(height: 42)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.white.opacity(0.06)))
+        .padding(.leading, 14)
+        .padding(.trailing, 10)
+        .frame(height: 44)
+        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(.white.opacity(0.06)))
     }
 }

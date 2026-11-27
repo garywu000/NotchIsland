@@ -439,9 +439,11 @@ struct AcceptanceTransientTests {
         for pt in insidePoints {
             var m = makeMachine()
             _ = m.send(.selectTab(.shelf))
-            let ev = TransientEvent.timerFinished(label: "Focus")
+            // (Claude, integration: A5 makes Timer Done click-to-dismiss, so T5 is checked with Low Battery,
+            // 272 pt wide, which contains all four points.)
+            let ev = TransientEvent.lowBattery(percent: 10)
             let eShow = m.send(.transient(ev))
-            expectApprox(try #require(scheduledTimers(eShow)[.transientExpire]), 6.0)
+            expectApprox(try #require(scheduledTimers(eShow)[.transientExpire]), 4.0)
 
             let eClick = m.send(.click(pt))
             #expect(m.presentation == .expanded(.pinned, .shelf))
