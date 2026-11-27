@@ -34,11 +34,12 @@ private let done = TransientEvent.timerFinished(label: "Focus")
 
 @Test func t2PopupReplacementUsesLatestPayloadAndDuration() throws {
     var m = IslandStateMachine(geometry: try milestoneGeometry())
-    let sequence: [(TransientEvent, TimeInterval)] = [
-        (volume, 1.5), (.volume(level: 0, muted: true), 1.5), (.brightness(level: 1), 1.5),
-        (.charging(isCharging: true, percent: 72), 2.5), (.lowBattery(percent: 10), 4),
+// (Claude, integration: updated for contract amendment A3 — widths per kind, priority tiers.)
+    let sequence: [(TransientEvent, TimeInterval)] = [   // ordered by non-decreasing tier
+        (.charging(isCharging: true, percent: 72), 2.5),
         (.bluetoothConnected(name: "Headset", symbol: "headphones", batteryPercent: nil), 3),
-        (.inputSource(name: "English", shortName: "EN"), 1.2), (done, 6)
+        (volume, 1.5), (.volume(level: 0, muted: true), 1.5), (.brightness(level: 1), 1.5),
+        (.inputSource(name: "English", shortName: "EN"), 1.2), (.lowBattery(percent: 10), 4), (done, 6)
     ]
     for (event, duration) in sequence {
         #expect(m.send(.transient(event)) == [.schedule(.transientExpire, after: duration)])
@@ -52,9 +53,10 @@ private let done = TransientEvent.timerFinished(label: "Focus")
     _ = m.send(.click(inside))
     _ = m.send(.selectTab(.shelf))
     let expanded = m.currentSpec
-    #expect(m.send(.transient(done)) == [.schedule(.transientExpire, after: 6)])
+// (Claude, integration: updated for contract amendment A3 — widths per kind, priority tiers.)
     #expect(m.send(.transient(volume)) == [.schedule(.transientExpire, after: 1.5)])
-    #expect(m.currentTransient == volume)
+    #expect(m.send(.transient(done)) == [.schedule(.transientExpire, after: 6)])
+    #expect(m.currentTransient == done)
     #expect(m.currentSpec == expanded)
     #expect(m.send(.timerFired(.transientExpire)).isEmpty)
     #expect(m.currentTransient == nil)
@@ -122,9 +124,33 @@ private let done = TransientEvent.timerFinished(label: "Focus")
 @Test func popupShapeIsCenteredOverTheNotchRegardlessOfCompactStyle() throws {
     let geometry = try milestoneGeometry()
     for style: CompactStyle in [.chin, .wings(leading: 67.5, trailing: 0)] {
+// (Claude, integration: updated for contract amendment A3 — widths per kind, priority tiers.)
         let spec = IslandLayout.spec(for: .transient(.volume), geometry: geometry, compactStyle: style)
-        #expect(spec.frame == CGRect(x: 631, y: 918, width: 250, height: 64))
+        #expect(spec.frame == CGRect(x: 644, y: 918, width: 224, height: 64))
         #expect(spec.bottomRadius == 22)
         #expect(spec.earRadius == 8)
     }
+}
+
+// Integration (design review #3/#4): widths per kind and priority tiers.
+@Test func transientWidthsFollowKind() {
+    let g = NotchGeometry(screenFrame: CGRect(x: 0, y: 0, width: 1512, height: 982),
+                          leftAuxRect: CGRect(x: 0, y: 950, width: 663.5, height: 32),
+                          rightAuxRect: CGRect(x: 848.5, y: 950, width: 663.5, height: 32), safeAreaTop: 32)!
+    let v = IslandLayout.spec(for: .transient(.volume), geometry: g, compactStyle: .chin)
+    let c = IslandLayout.spec(for: .transient(.charging), geometry: g, compactStyle: .chin)
+    #expect(v.frame.width == 224 && v.frame.midX == 756 && v.frame.height == 64)
+    #expect(c.frame.width == 272)
+}
+
+@Test func lowerTierTransientDoesNotInterruptHigherTier() {
+    let g = NotchGeometry(screenFrame: CGRect(x: 0, y: 0, width: 1512, height: 982),
+                          leftAuxRect: CGRect(x: 0, y: 950, width: 663.5, height: 32),
+                          rightAuxRect: CGRect(x: 848.5, y: 950, width: 663.5, height: 32), safeAreaTop: 32)!
+    var m = IslandStateMachine(geometry: g)
+    _ = m.send(.transient(.lowBattery(percent: 10)))
+    #expect(m.send(.transient(.charging(isCharging: false, percent: 10))).isEmpty)
+    #expect(m.currentTransient == .lowBattery(percent: 10))
+    _ = m.send(.transient(.timerFinished(label: "")))           // same tier replaces
+    #expect(m.presentation == .transient(.timerFinished))
 }

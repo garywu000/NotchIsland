@@ -57,9 +57,10 @@ public enum IslandLayout {
             shape.frame.size.width += 16
             shape.frame.size.height += 7
             shape.earRadius = 8
-        case .transient:
-            shape.frame.origin.x = notch.midX - 125
-            shape.frame.size = CGSize(width: 250, height: notch.height + 32)
+        case let .transient(kind):
+            // Width per kind (design review #3): 224 for volume/brightness/input source, 272 otherwise.
+            shape.frame.origin.x = notch.midX - kind.islandWidth / 2
+            shape.frame.size = CGSize(width: kind.islandWidth, height: notch.height + 32)
             shape.bottomRadius = 22
             shape.earRadius = 8
         case .expanded:

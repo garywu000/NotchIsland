@@ -129,6 +129,10 @@ public struct IslandStateMachine: Sendable {
         case let .timerFired(id):
             return timerFired(id)
         case let .transient(event):
+            // Priority tiers (design review #4): a lower tier never cuts short a higher one still showing.
+            if let showing = currentTransient, showing.kind != event.kind, event.kind.tier < showing.kind.tier {
+                return []
+            }
             var effects: [IslandEffect] = []
             if !isExpanded {
                 effects += cancel(.settle)

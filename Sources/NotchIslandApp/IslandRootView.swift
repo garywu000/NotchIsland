@@ -94,6 +94,8 @@ private struct IslandContent: View {
             CompactView(controller: controller)
                 .frame(width: target.width, height: target.height)
                 .transition(AnyTransition.opacity.animation(.easeOut(duration: 0.15).delay(0.08)))
+        case .transient:
+            Color.clear.frame(width: 1, height: 1)   // replaced by TransientView during integration
         case .idle, .anticipation:
             Color.clear.frame(width: 1, height: 1)
         }
