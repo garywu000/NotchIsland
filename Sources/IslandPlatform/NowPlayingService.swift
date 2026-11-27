@@ -1,0 +1,147 @@
+import AppKit
+import CoreImage
+import IslandCore
+
+/// System-wide Now Playing (browsers, QQMusic, Spotify, Music, QuickTime…) via the MediaRemote helper
+/// hosted in /usr/bin/perl (see Sources/MediaRemoteHelper/helper.m and docs/spikes/now-playing.md).
+@MainActor
+public final class NowPlayingService {
+    public let updates: AsyncStream<NowPlayingInfo?>
+    private let continuation: AsyncStream<NowPlayingInfo?>.Continuation
+    private let helperURL: URL
+    private var process: Process?
+    private var stdinPipe: Pipe?
+    private var running = false
+    private var backoff: TimeInterval = 1
+    private var buffer = Data()
+    private var current: NowPlayingInfo?
+
+    public init(helperURL: URL) {
+        self.helperURL = helperURL
+        (updates, continuation) = AsyncStream.makeStream(of: NowPlayingInfo?.self, bufferingPolicy: .bufferingNewest(1))
+    }
+
+    public func start() {
+        guard !running else { return }
+        running = true
+        launch()
+    }
+
+    public func stop() {
+        running = false
+        stdinPipe?.fileHandleForWriting.closeFile()   // the helper exits when stdin closes
+        process?.terminate()
+        process = nil
+    }
+
+    public func send(_ command: MediaCommand) {
+        let line: String = switch command {
+        case .play: "play"
+        case .pause: "pause"
+        case .togglePlayPause: "toggle"
+        case .next: "next"
+        case .previous: "previous"
+        case let .seek(t): "seek \(max(0, t))"
+        }
+        stdinPipe?.fileHandleForWriting.write(Data((line + "\n").utf8))
+    }
+
+    // MARK: Helper process
+
+    private static let loader = """
+    use DynaLoader; my $h = DynaLoader::dl_load_file($ARGV[0]) or exit 3; \
+    my $s = DynaLoader::dl_find_symbol($h, "nih_run") or exit 4; \
+    DynaLoader::dl_install_xsub("main::run", $s); run();
+    """
+
+    private func launch() {
+        guard running, FileManager.default.fileExists(atPath: helperURL.path) else { return }
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/perl")
+        p.arguments = ["-e", Self.loader, helperURL.path]   // absolute path: perl is a hardened binary
+        let out = Pipe(), input = Pipe()
+        p.standardOutput = out
+        p.standardInput = input
+        p.standardError = FileHandle.nullDevice
+        out.fileHandleForReading.readabilityHandler = { [weak self] h in
+            let chunk = h.availableData
+            Task { @MainActor in self?.consume(chunk) }
+        }
+        p.terminationHandler = { [weak self] _ in
+            Task { @MainActor in self?.helperExited() }
+        }
+        do {
+            try p.run()
+            process = p
+            stdinPipe = input
+        } catch {
+            helperExited()
+        }
+    }
+
+    private func helperExited() {
+        process = nil
+        stdinPipe = nil
+        guard running else { return }
+        // Restart with backoff (1, 2, 4 … 30 s).
+        let delay = backoff
+        backoff = min(30, backoff * 2)
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            self?.launch()
+        }
+    }
+
+    private func consume(_ chunk: Data) {
+        guard !chunk.isEmpty else { return }
+        buffer.append(chunk)
+        while let nl = buffer.firstIndex(of: 0x0A) {
+            let line = buffer[buffer.startIndex..<nl]
+            buffer.removeSubrange(buffer.startIndex...nl)
+            guard let info = NowPlayingLine.parse(Data(line), previous: current) else { continue }
+            backoff = 1
+            current = info.value
+            continuation.yield(info.value)
+        }
+    }
+}
+
+/// Parses one helper line. Returns nil for unparseable lines; `.value == nil` means nothing is playing.
+public enum NowPlayingLine {
+    public struct Parsed: Sendable { public let value: NowPlayingInfo? }
+
+    public static func parse(_ line: Data, previous: NowPlayingInfo?) -> Parsed? {
+        guard let obj = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { return nil }
+        if obj["none"] as? Bool == true { return Parsed(value: nil) }
+        guard let title = obj["title"] as? String else { return nil }
+        let artist = obj["artist"] as? String ?? ""
+        var artwork = previous?.artwork, tint = previous?.artworkTint
+        if obj["artworkChanged"] as? Bool == true {
+            artwork = (obj["artwork"] as? String).flatMap { Data(base64Encoded: $0) }
+            tint = artwork.flatMap(ArtworkTint.average(of:))
+        }
+        let info = NowPlayingInfo(
+            title: title, artist: artist, album: obj["album"] as? String ?? "",
+            duration: (obj["duration"] as? Double).flatMap { $0 > 0 ? $0 : nil },
+            elapsed: obj["elapsed"] as? Double ?? 0,
+            elapsedTimestamp: Date(timeIntervalSince1970: obj["timestamp"] as? Double ?? Date().timeIntervalSince1970),
+            isPlaying: (obj["playing"] as? Bool) ?? ((obj["playing"] as? Int) == 1),
+            bundleID: obj["bundleID"] as? String, artwork: artwork, artworkTint: tint)
+        return Parsed(value: info)
+    }
+}
+
+/// Average colour of an image, for the waveform tint and the card glow.
+public enum ArtworkTint {
+    public static func average(of data: Data) -> RGB? {
+        guard let image = CIImage(data: data) else { return nil }
+        let filter = CIFilter(name: "CIAreaAverage", parameters: [kCIInputImageKey: image,
+                                                                  kCIInputExtentKey: CIVector(cgRect: image.extent)])
+        guard let output = filter?.outputImage else { return nil }
+        var px = [UInt8](repeating: 0, count: 4)
+        CIContext(options: [.workingColorSpace: NSNull()])
+            .render(output, toBitmap: &px, rowBytes: 4, bounds: CGRect(x: 0, y: 0, width: 1, height: 1),
+                    format: .RGBA8, colorSpace: nil)
+        return RGB(r: Double(px[0]) / 255, g: Double(px[1]) / 255, b: Double(px[2]) / 255)
+    }
+}

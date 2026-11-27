@@ -24,6 +24,13 @@ FINAL="$DIST/$APP_NAME.app"
 APP="$(mktemp -d "$DIST/.staging.XXXXXX")/$APP_NAME.app"   # build in staging, swap in at the end
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/$APP_NAME"
+# The app's Now Playing helper (loaded into /usr/bin/perl at runtime).
+if [[ "$PRODUCT" == "NotchIslandApp" ]]; then
+  swift build -c "$CONFIG" --product MediaRemoteHelper --package-path "$ROOT"
+  cp "$(dirname "$BIN")/libMediaRemoteHelper.dylib" "$APP/Contents/Resources/"
+  codesign --force --sign "$SIGN_IDENTITY" --timestamp=none "$APP/Contents/Resources/libMediaRemoteHelper.dylib"
+fi
+
 # Info.plist built with plutil so names are escaped properly.
 P="$APP/Contents/Info.plist"
 plutil -create xml1 "$P"
