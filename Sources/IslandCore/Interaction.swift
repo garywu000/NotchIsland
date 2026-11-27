@@ -63,6 +63,8 @@ public struct IslandStateMachine: Sendable {
     public private(set) var isFullScreen = false
     public private(set) var compactStyle: CompactStyle = .wings(leading: 67.5, trailing: 67.5)
     public var lastTab: ExpandedTab = .now
+    /// Height of the expanded card; set by the app from its content (M2).
+    public var expandedHeight: CGFloat = 170
 
     private let geometry: NotchGeometry
     private let config: InteractionConfig
@@ -91,7 +93,8 @@ public struct IslandStateMachine: Sendable {
     }
 
     public var currentSpec: IslandShapeSpec {
-        IslandLayout.spec(for: presentation, geometry: geometry, compactStyle: compactStyle, stretch: stretch)
+        IslandLayout.spec(for: presentation, geometry: geometry, compactStyle: compactStyle, stretch: stretch,
+                          expandedHeight: expandedHeight)
     }
 
     private var rest: IslandPresentation {
@@ -217,7 +220,8 @@ public struct IslandStateMachine: Sendable {
         case .transient, .expanded(.pinned, _):
             return []
         case .expanded(.hover, _):
-            let target = IslandLayout.spec(for: presentation, geometry: geometry, compactStyle: compactStyle).frame
+            let target = IslandLayout.spec(for: presentation, geometry: geometry, compactStyle: compactStyle,
+                                           expandedHeight: expandedHeight).frame
             if target.insetBy(dx: -config.exitMargin, dy: -config.exitMargin).contains(point) {
                 return cancel(.exitGrace)
             }

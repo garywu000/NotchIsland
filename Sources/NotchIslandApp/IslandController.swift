@@ -10,7 +10,7 @@ final class IslandPanel: NSPanel {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
 
-    static let size = CGSize(width: 760, height: 300)   // room for the menu bar blur beside an expanded card
+    static let size = CGSize(width: 760, height: 360)   // room for the blur beside, and the shadow below, a ≤ 330 pt card
 
     init(geometry: NotchGeometry) {
         super.init(contentRect: IslandPanel.frame(for: geometry),
@@ -68,11 +68,14 @@ final class IslandController {
 
     var presentation: IslandPresentation { machine.presentation }
     private(set) var motion = Motion()
+    /// Live activities, pop-ups and the services behind them (M2).
+    let hub = ActivityHub()
 
     /// Menu bar blur beside the island: fully when expanded, a little while it notices the pointer or is pressed.
     var veilIntensity: CGFloat {
         switch presentation {
         case .expanded: 1
+        case .transient: 0.85   // pop-ups are wider than the notch: soften the icons they overlap
         default: 0   // only when the card actually spreads into the menu bar (visual QA r2 #6)
         }
     }
@@ -80,6 +83,7 @@ final class IslandController {
     var veilReach: CGFloat {
         switch presentation {
         case .expanded: 120
+        case .transient: 48
         default: 0
         }
     }
@@ -93,7 +97,7 @@ final class IslandController {
         }
         // Reduce Motion: no rubber-band stretch (Codex review M1 #13).
         return IslandLayout.spec(for: presentation, geometry: geometry, compactStyle: machine.compactStyle,
-                                 stretch: reduceMotion ? 0 : machine.stretch)
+                                 stretch: reduceMotion ? 0 : machine.stretch, expandedHeight: machine.expandedHeight)
     }
 
     init(geometry: NotchGeometry) {
@@ -116,6 +120,53 @@ final class IslandController {
         refreshFullScreen()
         refreshMenuBarLayout()
         playLaunchPulse()
+        hub.start(island: self)
+    }
+
+    // MARK: Activities (M2)
+
+    /// Called by the hub whenever activities change (and every few seconds for time windows).
+    func activitiesChanged() {
+        let live = hub.primary != nil
+        if live != machine.hasLiveActivity {
+            send(.activityChanged(isLive: live))
+            refreshMenuBarLayout()   // starts/stops periodic re-measuring
+        }
+        updateExpandedHeight()
+    }
+
+    /// Pop-ups: shown by the state machine; announced for VoiceOver because they replace system HUDs.
+    func showTransient(_ event: TransientEvent) {
+        send(.transient(event))
+        NSAccessibility.post(element: panel, notification: .announcementRequested,
+                             userInfo: [.announcement: TransientAnnouncement.text(for: event),
+                                        .priority: NSAccessibilityPriorityLevel.high.rawValue])
+    }
+
+    func close() { if presentation.isExpanded { send(.collapseTapped) } }
+
+    /// Natural height of each tab's content, measured by the view.
+    @ObservationIgnored private var contentHeights: [ExpandedTab: CGFloat] = [:]
+
+    func contentHeightChanged(_ h: CGFloat, tab: ExpandedTab) {
+        guard h > 0, abs((contentHeights[tab] ?? 0) - h) > 0.5 else { return }
+        contentHeights[tab] = h
+        updateExpandedHeight()
+    }
+
+    /// Card height follows its measured content: header + tabs + grabber chrome (112 pt) + content,
+    /// between 176 and 330 pt (Gemini design review #1, refined after the first integration capture).
+    private func updateExpandedHeight() {
+        let content = contentHeights[machine.lastTab] ?? 64
+        let h = min(330, max(176, (content + 112).rounded()))
+        guard abs(h - machine.expandedHeight) > 0.5 else { return }
+        withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) { machine.expandedHeight = h }
+    }
+
+    /// A single wing narrower than 56 pt can't hold an activity: use the chin (design review #5).
+    private func effectiveStyle(_ s: CompactStyle) -> CompactStyle {
+        if case let .wings(l, t) = s, (l == 0) != (t == 0), max(l, t) < 56 { return .chin }
+        return s
     }
 
     // MARK: Input → state machine → effects
@@ -140,6 +191,7 @@ final class IslandController {
         motion = Self.motion(from: before, to: next.presentation, swiping: swiping, reduceMotion: reduceMotion)
         withAnimation(motion.horizontal) { machine = next }
         effects.forEach(apply)
+        if case .selectTab = input { updateExpandedHeight() }
         updateMouseHandling()
     }
 
@@ -173,6 +225,8 @@ final class IslandController {
     @ObservationIgnored private var hitExpiry: DispatchWorkItem?
 
     func isOnIsland(_ p: CGPoint) -> Bool {
+        // Passive pop-ups (volume, charging…) never take clicks: they pass through to what's below (review #4).
+        if case let .transient(kind) = presentation, !kind.acceptsClicks { return false }
         let s = (ProcessInfo.processInfo.systemUptime < transitionHitUntil ? transitionHitSpec : nil) ?? spec
         guard s.frame.insetBy(dx: -s.earRadius - 1, dy: -1).contains(p) else { return false }
         let top = geometry.screenFrame.maxY
@@ -370,6 +424,7 @@ final class IslandController {
         scanGeneration += 1
         sticky?.invalidate()
         sticky = nil
+        hub.stop()
         panel.orderOut(nil)
         panel.contentView = nil
     }
@@ -422,7 +477,7 @@ final class IslandController {
             await MainActor.run {
                 guard let self, generation == self.scanGeneration || generation + 1 == self.scanGeneration,
                       g == self.geometry, self.compactOverride == nil else { return }
-                let style = g.compactStyle(leftMaxX: left ?? g.notchRect.minX, rightMinX: right)
+                let style = self.effectiveStyle(g.compactStyle(leftMaxX: left ?? g.notchRect.minX, rightMinX: right))
                 if style != self.machine.compactStyle { self.send(.compactStyleChanged(style)) }
             }
         }
@@ -452,8 +507,9 @@ final class IslandController {
                 // Drop results from an older scan or a different display (Codex review M1 #3).
                 guard let self, generation == self.scanGeneration, g == self.geometry else { return }
                 self.measuredRightMinX = right
-                guard self.compactOverride == nil, style != self.machine.compactStyle else { return }
-                self.send(.compactStyleChanged(style))
+                let effective = self.effectiveStyle(style)
+                guard self.compactOverride == nil, effective != self.machine.compactStyle else { return }
+                self.send(.compactStyleChanged(effective))
             }
         }
         // While something is showing in the wings, re-measure periodically: menu bar items can appear
@@ -468,9 +524,9 @@ final class IslandController {
 
     // MARK: Debug actions
 
+    /// Debug: a 5 min timer stands in for the M1 demo activity.
     func setDemoActivity(_ live: Bool) {
-        send(.activityChanged(isLive: live))
-        refreshMenuBarLayout()   // starts/stops periodic re-measuring
+        if live { hub.startTimer(300) } else { hub.cancelTimer() }
     }
     func togglePinned() {
         if presentation.isExpanded { send(.collapseTapped) }

@@ -48,6 +48,29 @@ final class DebugBridge {
             guard l.isFinite, r.isFinite, (0...200).contains(l), (0...200).contains(r) else { return }
             island.compactOverride = .wings(leading: l, trailing: r)
         case "backdrop-dark": showBackdrop(true, white: 0.12)
+        case "sample-track":   // privacy-safe Now Playing for screenshots
+            let playing = parts.dropFirst().first != "paused"
+            island.hub.sampleNowPlaying = NowPlayingInfo(title: "Midnight City", artist: "Sample Artist", album: "Sample",
+                duration: 243, elapsed: 61, elapsedTimestamp: .now, isPlaying: playing, bundleID: "com.apple.Music",
+                artwork: DebugBridge.sampleArtwork, artworkTint: RGB(r: 0.55, g: 0.35, b: 0.95))
+        case "sample-off": island.hub.sampleNowPlaying = nil
+        case "timer": island.hub.startTimer(parts.count > 1 ? Double(parts[1]) ?? 300 : 300)
+        case "timer-cancel": island.hub.cancelTimer()
+        case "transient":   // e.g. transient:volume:0.6, transient:charging, transient:bluetooth …
+            let v = parts.count > 2 ? Double(parts[2]) ?? 0.6 : 0.6
+            let event: TransientEvent? = switch parts.dropFirst().first {
+            case "volume": .volume(level: v, muted: false)
+            case "mute": .volume(level: v, muted: true)
+            case "brightness": .brightness(level: v)
+            case "charging": .charging(isCharging: true, percent: 82)
+            case "battery": .charging(isCharging: false, percent: 64)
+            case "low": .lowBattery(percent: 10)
+            case "bluetooth": .bluetoothConnected(name: "AirPods Pro", symbol: "airpods.pro", batteryPercent: 85)
+            case "input": .inputSource(name: "Pinyin – Simplified", shortName: "拼")
+            case "done": .timerFinished(label: "5 min")
+            default: nil
+            }
+            if let event { island.showTransient(event) }
         case "demo-on": island.setDemoActivity(true)
         case "demo-off": island.setDemoActivity(false)
         case "chin-on": island.previewChin = true
@@ -60,6 +83,17 @@ final class DebugBridge {
     }
 
     /// A plain window just under the menu bar, so screenshots show the island but none of the user's windows.
+    /// A generated gradient "album cover" (no real artwork leaves the machine).
+    static let sampleArtwork: Data? = {
+        let img = NSImage(size: NSSize(width: 120, height: 120), flipped: false) { r in
+            NSGradient(colors: [NSColor(calibratedRed: 0.95, green: 0.35, blue: 0.55, alpha: 1),
+                                NSColor(calibratedRed: 0.35, green: 0.30, blue: 0.95, alpha: 1)])?.draw(in: r, angle: -45)
+            return true
+        }
+        guard let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff) else { return nil }
+        return rep.representation(using: .png, properties: [:])
+    }()
+
     private func showBackdrop(_ on: Bool, white: CGFloat = 0.55) {
         backdrop?.orderOut(nil); backdrop = nil
         guard on, let screen = NSScreen.screens.first(where: { $0.safeAreaInsets.top > 0 }) else { return }
