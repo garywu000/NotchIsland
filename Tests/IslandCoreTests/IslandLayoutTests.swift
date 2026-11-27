@@ -66,11 +66,20 @@ func milestoneGeometry() throws -> NotchGeometry {
 
 @Test func wingClearanceUsesEachNeighbourIndependently() throws {
     let g = try milestoneGeometry()
-    #expect(g.compactStyle(leftMaxX: nil, rightMinX: nil) == .wings(leading: 67.5, trailing: 67.5))
-    #expect(g.compactStyle(leftMaxX: 610, rightMinX: 893) == .wings(leading: 47.5, trailing: 38.5))
-    #expect(g.compactStyle(leftMaxX: 621.5, rightMinX: 890) == .wings(leading: 36, trailing: 0))
-    #expect(g.compactStyle(leftMaxX: 660, rightMinX: nil) == .wings(leading: 0, trailing: 67.5))
-    #expect(g.compactStyle(leftMaxX: 660, rightMinX: 850) == .chin)
+    #expect(g.compactStyle(leftMaxX: nil, rightMinX: nil, padding: 6) == .wings(leading: 67.5, trailing: 67.5))
+    #expect(g.compactStyle(leftMaxX: 610, rightMinX: 893, padding: 6) == .wings(leading: 47.5, trailing: 38.5))
+    #expect(g.compactStyle(leftMaxX: 621.5, rightMinX: 890, padding: 6) == .wings(leading: 36, trailing: 0))
+    #expect(g.compactStyle(leftMaxX: 660, rightMinX: nil, padding: 6) == .wings(leading: 0, trailing: 67.5))
+    #expect(g.compactStyle(leftMaxX: 660, rightMinX: 850, padding: 6) == .chin)
     #expect(g.compactStyle(leftMaxX: 620, rightMinX: 880, padding: 3, preferredWing: 40, minimumWing: 20)
             == .wings(leading: 40, trailing: 28.5))
+}
+
+// Contract amendment (visual QA r2): default padding is 12 = ear radius 8 + 4 pt, so the ears never touch an icon.
+@Test func defaultPaddingKeepsEarsClearOfTheOverflowButton() {
+    let g = NotchGeometry(screenFrame: CGRect(x: 0, y: 0, width: 1512, height: 982),
+                          leftAuxRect: CGRect(x: 0, y: 950, width: 663.5, height: 32),
+                          rightAuxRect: CGRect(x: 848.5, y: 950, width: 663.5, height: 32), safeAreaTop: 32)!
+    // Real fixture: overflow button at 893 → 893 − 848.5 − 12 = 32.5 < 36 → no right wing.
+    #expect(g.compactStyle(leftMaxX: nil, rightMinX: 893) == .wings(leading: 67.5, trailing: 0))
 }

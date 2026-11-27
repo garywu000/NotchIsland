@@ -28,6 +28,7 @@ struct IslandRootView: View {
                           panelWidth: IslandPanel.size.width, reach: controller.veilReach,
                           intensity: controller.veilIntensity)
                 .animation(controller.motion.horizontal, value: bodyInPanel)
+                .animation(controller.motion.veil, value: controller.veilReach)
                 .animation(controller.motion.veil, value: controller.veilIntensity)
 
             shape
@@ -181,11 +182,12 @@ private struct EmptyStateView: View {
 
     var body: some View {
         let (symbol, title, body) = tab.emptyState
-        HStack(spacing: 12) {
+        HStack(alignment: .top, spacing: 12) {
             Image(systemName: symbol)
                 .font(.system(size: 22, weight: .regular))
                 .foregroundStyle(.white.opacity(0.5))
                 .frame(width: 30)
+                .padding(.top, 2)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
                 Text(title).font(.system(size: 14, weight: .semibold)).foregroundStyle(.white)

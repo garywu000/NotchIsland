@@ -252,26 +252,23 @@ struct AcceptanceLayoutTests {
     // MARK: - Section 3: Wing clearance
 
     @Test func acceptanceCompactStyleNilNeighboursUsePreferredWing() {
-        let style = Self.refGeometry.compactStyle(leftMaxX: nil, rightMinX: nil)
+        let style = Self.refGeometry.compactStyle(leftMaxX: nil, rightMinX: nil, padding: 6)
         #expect(style == .wings(leading: 67.5, trailing: 67.5))
     }
 
     @Test func acceptanceCompactStyleCapsAtPreferredWingWhenSpacious() {
         // Left room = 663.5 - 400 - 6 = 257.5; right room = 1100 - 848.5 - 6 = 245.5
-        let style = Self.refGeometry.compactStyle(leftMaxX: 400, rightMinX: 1100)
+        let style = Self.refGeometry.compactStyle(leftMaxX: 400, rightMinX: 1100, padding: 6)
         #expect(style == .wings(leading: 67.5, trailing: 67.5))
 
         // Exact preferredWing boundary
-        let exact = Self.refGeometry.compactStyle(
-            leftMaxX: 663.5 - 6 - 67.5,
-            rightMinX: 848.5 + 6 + 67.5
-        )
+        let exact = Self.refGeometry.compactStyle(leftMaxX: 663.5 - 6 - 67.5, rightMinX: 848.5 + 6 + 67.5, padding: 6)
         #expect(exact == .wings(leading: 67.5, trailing: 67.5))
     }
 
     @Test func acceptanceCompactStylePartialRoomsAndRealFixtureClearance() {
         // Real fixture: overflow button at 893 -> right room = 893 - 848.5 - 6 = 38.5
-        let realStyle = Self.refGeometry.compactStyle(leftMaxX: 500, rightMinX: 893)
+        let realStyle = Self.refGeometry.compactStyle(leftMaxX: 500, rightMinX: 893, padding: 6)
         guard case .wings(let leading, let trailing) = realStyle else {
             Issue.record("Expected .wings, got \(realStyle)")
             return
@@ -284,10 +281,7 @@ struct AcceptanceLayoutTests {
         let g = Self.refGeometry
 
         // Exact minimumWing (36) on both sides -> still .wings
-        let exactMin = g.compactStyle(
-            leftMaxX: g.notchRect.minX - 6 - 36,
-            rightMinX: g.notchRect.maxX + 6 + 36
-        )
+        let exactMin = g.compactStyle(leftMaxX: g.notchRect.minX - 6 - 36, rightMinX: g.notchRect.maxX + 6 + 36, padding: 6)
         guard case .wings(let lMin, let tMin) = exactMin else {
             Issue.record("Expected .wings at exact minimumWing, got \(exactMin)")
             return
@@ -296,10 +290,7 @@ struct AcceptanceLayoutTests {
         expectApprox(tMin, 36)
 
         // Only right below minimumWing -> single leading wing
-        let leadingOnly = g.compactStyle(
-            leftMaxX: nil,
-            rightMinX: g.notchRect.maxX + 6 + 35.9
-        )
+        let leadingOnly = g.compactStyle(leftMaxX: nil, rightMinX: g.notchRect.maxX + 6 + 35.9, padding: 6)
         guard case .wings(let l1, let t1) = leadingOnly else {
             Issue.record("Expected single leading wing, got \(leadingOnly)")
             return
@@ -308,10 +299,7 @@ struct AcceptanceLayoutTests {
         expectApprox(t1, 0)
 
         // Only left below minimumWing -> single trailing wing
-        let trailingOnly = g.compactStyle(
-            leftMaxX: g.notchRect.minX - 6 - 35.9,
-            rightMinX: nil
-        )
+        let trailingOnly = g.compactStyle(leftMaxX: g.notchRect.minX - 6 - 35.9, rightMinX: nil, padding: 6)
         guard case .wings(let l2, let t2) = trailingOnly else {
             Issue.record("Expected single trailing wing, got \(trailingOnly)")
             return
@@ -320,10 +308,7 @@ struct AcceptanceLayoutTests {
         expectApprox(t2, 67.5)
 
         // Both below minimumWing -> .chin
-        let chin = g.compactStyle(
-            leftMaxX: g.notchRect.minX - 6 - 35.9,
-            rightMinX: g.notchRect.maxX + 6 + 35.9
-        )
+        let chin = g.compactStyle(leftMaxX: g.notchRect.minX - 6 - 35.9, rightMinX: g.notchRect.maxX + 6 + 35.9, padding: 6)
         #expect(chin == .chin)
     }
 
@@ -331,10 +316,10 @@ struct AcceptanceLayoutTests {
         let g = Self.refGeometry
 
         // Neighbours overlapping the notch -> negative room -> .chin
-        #expect(g.compactStyle(leftMaxX: 700, rightMinX: 800) == .chin)
+        #expect(g.compactStyle(leftMaxX: 700, rightMinX: 800, padding: 6) == .chin)
 
         // One side negative, other spacious -> 0 on crowded side, preferred on free side
-        let oneSideCrowded = g.compactStyle(leftMaxX: 700, rightMinX: 1000)
+        let oneSideCrowded = g.compactStyle(leftMaxX: 700, rightMinX: 1000, padding: 6)
         #expect(oneSideCrowded == .wings(leading: 0, trailing: 67.5))
     }
 
@@ -362,14 +347,14 @@ struct AcceptanceLayoutTests {
         let expected = IslandLayout.spec(
             for: .compact,
             geometry: g,
-            compactStyle: g.compactStyle(leftMaxX: 500, rightMinX: 893),
+            compactStyle: g.compactStyle(leftMaxX: 500, rightMinX: 893, padding: 6),
             stretch: 10
         )
 
         let results = await withTaskGroup(of: IslandShapeSpec.self) { group in
             for _ in 0..<16 {
                 group.addTask {
-                    let style = g.compactStyle(leftMaxX: 500, rightMinX: 893)
+                    let style = g.compactStyle(leftMaxX: 500, rightMinX: 893, padding: 6)
                     return IslandLayout.spec(for: .compact, geometry: g, compactStyle: style, stretch: 10)
                 }
             }

@@ -73,16 +73,14 @@ final class IslandController {
     var veilIntensity: CGFloat {
         switch presentation {
         case .expanded: 1
-        case .anticipation: 0.45
-        default: pressed ? 0.3 : 0
+        default: 0   // only when the card actually spreads into the menu bar (visual QA r2 #6)
         }
     }
     /// How far the blur reaches beyond the island; animated outward with the expand (a "push" wave).
     var veilReach: CGFloat {
         switch presentation {
         case .expanded: 120
-        case .anticipation: 50
-        default: pressed ? 40 : 0
+        default: 0
         }
     }
     var isPinned: Bool { if case .expanded(.pinned, _) = presentation { true } else { false } }

@@ -66,7 +66,7 @@ struct AcceptanceMenuBarTests {
 
         // End-to-end integration with NotchGeometry.compactStyle:
         // right room = 893 - 848.5 - 6 = 38.5
-        let style = g.compactStyle(leftMaxX: nil, rightMinX: occupancy)
+        let style = g.compactStyle(leftMaxX: nil, rightMinX: occupancy, padding: 6)
         guard case .wings(let leading, let trailing) = style else {
             Issue.record("Expected .wings for real fixture, got \(style)")
             return

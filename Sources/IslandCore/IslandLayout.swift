@@ -74,7 +74,7 @@ public enum IslandLayout {
 
 public extension NotchGeometry {
     /// Room for compact wings between the notch and the neighbouring menu bar items.
-    func compactStyle(leftMaxX: CGFloat?, rightMinX: CGFloat?, padding: CGFloat = 6,
+    func compactStyle(leftMaxX: CGFloat?, rightMinX: CGFloat?, padding: CGFloat = 12,
                       preferredWing: CGFloat = 67.5, minimumWing: CGFloat = 36) -> CompactStyle {
         let leftRoom = leftMaxX.map { notchRect.minX - $0 - padding } ?? preferredWing
         let rightRoom = rightMinX.map { $0 - notchRect.maxX - padding } ?? preferredWing

@@ -5,14 +5,9 @@ import SwiftUI
 /// Like the iPhone's status bar items blurring away as the island grows into their space.
 struct BehindWindowBlur: NSViewRepresentable {
     func makeNSView(context: Context) -> NSView {
-        PureBackdropBlurView(radius: 14) ?? {
-            // Fallback: the lightest system material (adds a slight tint).
-            let v = NSVisualEffectView()
-            v.blendingMode = .behindWindow
-            v.material = .headerView
-            v.state = .active
-            return v
-        }()
+        // Tight defocus (like the iPhone's status bar icons), not fog. No fallback material: a tinted
+        // system material looks worse than no blur, so without the private layer there is simply no veil.
+        PureBackdropBlurView(radius: 7) ?? NSView()
     }
     func updateNSView(_ nsView: NSView, context: Context) {}
 }
@@ -47,12 +42,18 @@ final class PureBackdropBlurView: NSView {
 
 /// Two blur strips over the menu bar, one on each side of the island, strongest at the island's edge
 /// and fading outward. `intensity` 0…1 is animated with the island's own spring.
-struct NeighbourVeil: View {
+struct NeighbourVeil: View, @preconcurrency Animatable {
     let islandFrameInPanel: CGRect   // island body in panel coordinates (top-left origin)
     let menuBarHeight: CGFloat
     let panelWidth: CGFloat
-    let reach: CGFloat               // how far beyond the island the blur reaches (animated: sweeps outward)
-    let intensity: CGFloat
+    var reach: CGFloat               // how far beyond the island the blur reaches (animated: sweeps outward)
+    var intensity: CGFloat
+
+    /// Reach and intensity interpolate together, so the blur eases away on collapse instead of snapping off.
+    nonisolated var animatableData: AnimatablePair<CGFloat, CGFloat> {
+        get { AnimatablePair(reach, intensity) }
+        set { reach = newValue.first; intensity = newValue.second }
+    }
 
     var body: some View {
         let left = max(0, islandFrameInPanel.minX)
@@ -64,7 +65,7 @@ struct NeighbourVeil: View {
         }
         .frame(width: panelWidth, height: menuBarHeight, alignment: .leading)
         // Feather the bottom edge inside the menu bar so the blur never spills below it.
-        .mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.75),
+        .mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.55),
                                      .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
         .opacity(intensity)
         .allowsHitTesting(false)
