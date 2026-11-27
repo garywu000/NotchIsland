@@ -23,6 +23,8 @@ static NSData *lastLine = nil;
 static BOOL refreshPending = NO;
 static NSUInteger refreshGeneration = 0;   // drops responses from an older refresh (Codex review M2 #9)
 
+static void scheduleRefresh(void);
+
 static void emit(NSDictionary *obj) {
     NSData *json = [NSJSONSerialization dataWithJSONObject:obj options:NSJSONWritingSortedKeys error:nil];
     if (!json || [json isEqualToData:lastLine]) return;   // MediaRemote sends bursts of identical updates
@@ -39,12 +41,18 @@ static void refresh(void) {
     mrGetInfo(dispatch_get_main_queue(), ^(CFDictionaryRef raw) { @autoreleasepool {
         if (generation != refreshGeneration) return;
         NSDictionary *info = (__bridge NSDictionary *)raw;
-        NSString *title = info[@"kMRMediaRemoteNowPlayingInfoTitle"];
-        if (info.count == 0 || title.length == 0) { lastArtworkHash = 0; lastTrackKey = nil; emit(@{@"none": @YES}); return; }
+        NSString *title = info[@"kMRMediaRemoteNowPlayingInfoTitle"];   // may be nil
+        // No session at all → none. A session with playback but no title still counts: the app shows the
+        // playing app's name (design review #9; Codex review M2 r2 #8).
+        if (info.count == 0) { lastArtworkHash = 0; lastTrackKey = nil; emit(@{@"none": @YES}); return; }
+        if (!title) title = @"";
         mrGetPID(dispatch_get_main_queue(), ^(int pid) {
             if (generation != refreshGeneration) return;
             mrGetPlaying(dispatch_get_main_queue(), ^(Boolean playing) { @autoreleasepool {
                 if (generation != refreshGeneration) return;
+                // Confirm the playing app didn't change between the callbacks; otherwise try again (r2 #4).
+                mrGetPID(dispatch_get_main_queue(), ^(int pidAgain) {
+                if (pidAgain != pid) { scheduleRefresh(); return; }
                 NSString *bundleID = [NSRunningApplication runningApplicationWithProcessIdentifier:pid].bundleIdentifier;
                 NSData *art = info[@"kMRMediaRemoteNowPlayingInfoArtworkData"];
                 NSString *trackKey = [NSString stringWithFormat:@"%@\n%@", title, info[@"kMRMediaRemoteNowPlayingInfoArtist"] ?: @""];
@@ -74,6 +82,7 @@ static void refresh(void) {
                     @"artwork": (changed && art) ? [art base64EncodedStringWithOptions:0] : [NSNull null],
                     @"artworkChanged": @(changed),
                 });
+                });
             }});
         });
     }});
@@ -81,6 +90,7 @@ static void refresh(void) {
 
 /// Notifications arrive in bursts; coalesce them into one refresh.
 static void scheduleRefresh(void) {
+    refreshGeneration++;   // a source change invalidates any refresh already in flight (r2 #4)
     if (refreshPending) return;
     refreshPending = YES;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 60 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
@@ -118,17 +128,17 @@ void nih_run(void *a, void *b) {
     for (NSString *name in @[@"kMRMediaRemoteNowPlayingInfoDidChangeNotification",
                              @"kMRMediaRemoteNowPlayingApplicationIsPlayingDidChangeNotification",
                              @"kMRMediaRemoteNowPlayingApplicationDidChangeNotification"]) {
-        [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:nil
+        [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:NSOperationQueue.mainQueue
                                                     usingBlock:^(NSNotification *n) { scheduleRefresh(); }];
     }
     // Commands from the app; when the app goes away stdin closes and we exit with it.
     [NSThread detachNewThreadWithBlock:^{
         char buf[256];
-        while (fgets(buf, sizeof buf, stdin)) {
+        while (fgets(buf, sizeof buf, stdin)) { @autoreleasepool {
             NSString *line = [[NSString stringWithUTF8String:buf]
                 stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
             if (line.length) dispatch_async(dispatch_get_main_queue(), ^{ handleCommand(line); });
-        }
+        }}
         exit(0);
     }];
     refresh();

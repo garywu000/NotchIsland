@@ -1,4 +1,5 @@
 import AppKit
+import EventKit
 import ApplicationServices
 import IslandCore
 import IslandPlatform
@@ -13,7 +14,15 @@ final class ActivityHub {
     private(set) var calendarAccess: CalendarAccess
     private(set) var calendarPromptDismissed: Bool
 
-    @ObservationIgnored weak var island: IslandController?
+    /// The island currently on screen. Key takeover only while there is one: without a visible island,
+    /// swallowing the keys would leave no feedback at all (Codex review M2 r2 #1).
+    @ObservationIgnored weak var island: IslandController? {
+        didSet {
+            guard started else { return }
+            if island == nil { keys.stop() } else if !keys.isActive { keys.start() }
+        }
+    }
+    @ObservationIgnored private var started = false
     @ObservationIgnored private var nowPlaying: NowPlayingService?
     @ObservationIgnored private let keys = HUDKeyService()
     @ObservationIgnored private let power = PowerWatcher()
@@ -45,7 +54,8 @@ final class ActivityHub {
         }
         // Volume/brightness keys: only taken over with Accessibility. Until then macOS shows its own HUD,
         // so ours stays quiet — never both at once (user: "eliminate the doubling up").
-        keys.start()
+        started = true
+        if island != nil { keys.start() }
         listen(keys.interceptedEvents) { hub, e in
             // Only key presses we actually intercepted, and only while the tap really owns the keys
             // (Accessibility can be revoked at any time — Codex review M2 #4).
@@ -57,12 +67,18 @@ final class ActivityHub {
         }
         power.start(); bluetooth.start(); inputSource.start()
         if calendarAccess == .granted { startCalendar() }
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.reconcileTimer(); self?.changed() }
+        }
+        reconcileCalendarAccess()
         // Priority windows depend on the clock (paused > 30 s, meetings approaching): re-evaluate gently.
         tick = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
                 // Accessibility granted while running → take over the keys without a relaunch.
-                if !self.keys.isActive, AXIsProcessTrusted() { self.keys.start() }
+                if self.island != nil, !self.keys.isActive, AXIsProcessTrusted() { self.keys.start() }
+                self.reconcileTimer()
+                self.reconcileCalendarAccess()
                 self.changed()
             }
         }
@@ -135,7 +151,18 @@ final class ActivityHub {
         changed()
     }
 
+    /// A dispatch deadline doesn't advance during sleep; the timer's wall-clock end date does. Fire on the
+    /// first tick (or wake) after the end date if the dispatch item hasn't yet (Codex review M2 r2 #2).
+    private func reconcileTimer() {
+        if case let .timer(info)? = center.activities[.timer], info.remaining(at: .now) <= 0 {
+            timerFinished(info)
+        }
+    }
+
     private func timerFinished(_ info: TimerInfo) {
+        // Exactly once: only if this timer is still the running one.
+        guard case let .timer(current)? = center.activities[.timer], current.id == info.id else { return }
+        timerFinish?.cancel()
         center.remove(.timer)
         changed()
         NSSound(named: "Glass")?.play()
@@ -189,6 +216,22 @@ final class ActivityHub {
         calendarPromptDismissed = true
         UserDefaults.standard.set(true, forKey: "CalendarPromptDismissed")
         changed()
+    }
+
+    /// The source of truth is EventKit, not what we stored: access can be revoked in System Settings
+    /// (Codex review M2 r2 #3).
+    private func reconcileCalendarAccess() {
+        let actual: CalendarAccess = switch EKEventStore.authorizationStatus(for: .event) {
+        case .fullAccess: .granted
+        case .notDetermined: .notAsked
+        default: .denied
+        }
+        guard actual != calendarAccess else { return }
+        let wasGranted = calendarAccess == .granted
+        calendarAccess = actual
+        UserDefaults.standard.set(actual == .granted ? "granted" : actual == .denied ? "denied" : nil, forKey: "CalendarAccess")
+        if actual == .granted, !wasGranted { startCalendar() }
+        if actual != .granted, wasGranted { calendar.stop(); center.remove(.upcomingEvent) }
     }
 
     private func startCalendar() {

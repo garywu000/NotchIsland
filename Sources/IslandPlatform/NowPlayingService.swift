@@ -92,9 +92,13 @@ public final class NowPlayingService {
         p.standardError = FileHandle.nullDevice
         generation += 1
         let gen = generation
+        // Lines are assembled on the reader thread (one handler at a time, in order) and handed to the main
+        // queue FIFO, so a large artwork record split across reads can't be reordered (Codex review M2 r2 #5).
+        let assembler = LineAssembler()
         out.fileHandleForReading.readabilityHandler = { [weak self] h in
-            let chunk = h.availableData
-            Task { @MainActor in self?.consume(chunk, generation: gen) }
+            for line in assembler.append(h.availableData) {
+                DispatchQueue.main.async { MainActor.assumeIsolated { self?.consumeLine(line, generation: gen) } }
+            }
         }
         p.terminationHandler = { [weak self] _ in
             Task { @MainActor in self?.helperExited(generation: gen) }
@@ -123,17 +127,11 @@ public final class NowPlayingService {
         }
     }
 
-    private func consume(_ chunk: Data, generation gen: Int) {
-        guard gen == generation, !chunk.isEmpty else { return }
-        buffer.append(chunk)
-        while let nl = buffer.firstIndex(of: 0x0A) {
-            let line = buffer[buffer.startIndex..<nl]
-            buffer.removeSubrange(buffer.startIndex...nl)
-            guard let info = NowPlayingLine.parse(Data(line), previous: current) else { continue }
-            backoff = 1
-            current = info.value
-            continuation.yield(info.value)
-        }
+    private func consumeLine(_ line: Data, generation gen: Int) {
+        guard gen == generation, let info = NowPlayingLine.parse(line, previous: current) else { return }
+        backoff = 1
+        current = info.value
+        continuation.yield(info.value)
     }
 }
 
@@ -174,5 +172,23 @@ public enum ArtworkTint {
             .render(output, toBitmap: &px, rowBytes: 4, bounds: CGRect(x: 0, y: 0, width: 1, height: 1),
                     format: .RGBA8, colorSpace: nil)
         return RGB(r: Double(px[0]) / 255, g: Double(px[1]) / 255, b: Double(px[2]) / 255)
+    }
+}
+
+/// Splits a byte stream into newline-terminated lines. Called from one reader thread at a time.
+final class LineAssembler: @unchecked Sendable {
+    private var buffer = Data()
+    private let lock = NSLock()
+
+    func append(_ chunk: Data) -> [Data] {
+        lock.lock(); defer { lock.unlock() }
+        guard !chunk.isEmpty else { return [] }
+        buffer.append(chunk)
+        var lines: [Data] = []
+        while let nl = buffer.firstIndex(of: 0x0A) {
+            lines.append(Data(buffer[buffer.startIndex..<nl]))
+            buffer.removeSubrange(buffer.startIndex...nl)
+        }
+        return lines
     }
 }
