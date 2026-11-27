@@ -25,6 +25,7 @@ final class PureBackdropBlurView: NSView {
               (filterClass as AnyObject).responds(to: NSSelectorFromString("filterWithType:")),
               let blur = filterClass.perform(NSSelectorFromString("filterWithType:"), with: "gaussianBlur")?
                 .takeUnretainedValue() as? NSObject,
+              blur.responds(to: NSSelectorFromString("inputKeys")),
               let inputs = blur.value(forKey: "inputKeys") as? [String], inputs.contains("inputRadius")
         else { return nil }
         super.init(frame: .zero)

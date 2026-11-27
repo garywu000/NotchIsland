@@ -19,7 +19,7 @@ struct IslandRootView: View {
                                  width: d.frame.width, height: d.frame.height)
         // Pressing a collapsed island: from idle it bulges out of the bezel (squeezing would hide behind it);
         // from compact it squeezes in.
-        let press: CGSize = !controller.pressed ? CGSize(width: 1, height: 1)
+        let press: CGSize = !controller.pressed || controller.reduceMotion ? CGSize(width: 1, height: 1)
             : presentation == .idle ? CGSize(width: 1.04, height: 1.14) : CGSize(width: 0.95, height: 0.92)
 
         ZStack(alignment: .topLeading) {
@@ -152,7 +152,7 @@ private struct ExpandedView: View {
 
             EmptyStateView(tab: tab)
                 .id(tab)
-                .transition(AnyTransition.opacity.combined(with: .offset(y: 4)))
+                .transition(controller.reduceMotion ? AnyTransition.opacity : AnyTransition.opacity.combined(with: .offset(y: 4)))
                 .padding(.top, 8)
                 .frame(maxHeight: .infinity, alignment: .top)
 

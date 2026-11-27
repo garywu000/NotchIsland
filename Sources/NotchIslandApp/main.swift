@@ -26,11 +26,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         statusItem = item
     }
 
+    func applicationWillTerminate(_ notification: Notification) {
+        debug?.invalidate()
+        island?.shutdown()
+    }
+
     private func syncWithDisplays() {
         if let g = NotchGeometry.builtIn, island == nil {
             island = IslandController(geometry: g)
             debug = island.flatMap(DebugBridge.init(island:))
         } else if NotchGeometry.builtIn == nil, let old = island {
+            debug?.invalidate()
             debug = nil
             old.shutdown()
             island = nil

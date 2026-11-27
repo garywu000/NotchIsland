@@ -33,16 +33,23 @@ public actor MenuBarScanner {
                                               isOverflowButton: owner == "MenuBarAgent" && title.localizedCaseInsensitiveContains("hidden")))
             }
         }
-        var menusMaxX: CGFloat?
-        if let front = NSWorkspace.shared.frontmostApplication {
-            let ax = AXUIElementCreateApplication(front.processIdentifier)
-            AXUIElementSetMessagingTimeout(ax, 0.2)
-            menusMaxX = Self.children(of: ax, attribute: kAXMenuBarAttribute)
-                .compactMap { Self.frame(of: $0, primaryHeight: primaryHeight)?.maxX }
-                .filter { $0 <= geometry.notchRect.minX + 1 }   // ignore menus pushed past the notch
-                .max()
+        return Snapshot(items: items, appMenusMaxX: frontmostMenusMaxX(geometry: geometry), isComplete: complete)
+    }
+
+    /// Right edge of the frontmost app's menus left of the notch. nil if ANY menu frame can't be read,
+    /// so callers never under-estimate the occupied space (Codex r2 #2). Fast: one app only.
+    public func frontmostMenusMaxX(geometry: NotchGeometry) -> CGFloat? {
+        guard AXIsProcessTrusted(), let front = NSWorkspace.shared.frontmostApplication else { return nil }
+        let primaryHeight = CGFloat(CGDisplayBounds(CGMainDisplayID()).height)
+        let ax = AXUIElementCreateApplication(front.processIdentifier)
+        AXUIElementSetMessagingTimeout(ax, 0.2)
+        guard let menus = Self.childrenChecked(of: ax, attribute: kAXMenuBarAttribute) else { return nil }
+        var maxX: CGFloat = geometry.screenFrame.minX
+        for m in menus {
+            guard let f = Self.frame(of: m, primaryHeight: primaryHeight) else { return nil }
+            if f.maxX <= geometry.notchRect.minX + 1 { maxX = max(maxX, f.maxX) }   // ignore menus past the notch
         }
-        return Snapshot(items: items, appMenusMaxX: menusMaxX, isComplete: complete)
+        return maxX
     }
 
     private static func value(_ el: AXUIElement, _ attr: String) -> CFTypeRef? {

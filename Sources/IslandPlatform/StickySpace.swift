@@ -16,6 +16,7 @@ private struct CGSFunctions {
     typealias SetLevel = @convention(c) (CGSConnectionID, CGSSpaceID, Int) -> Void
     typealias Windows = @convention(c) (CGSConnectionID, CFArray, CFArray) -> Void
     typealias Spaces = @convention(c) (CGSConnectionID, CFArray) -> Void
+    typealias CopySpaces = @convention(c) (CGSConnectionID, Int, CFArray) -> Unmanaged<CFArray>?
 
     let defaultConnection: DefaultConnection
     let create: SpaceCreate
@@ -25,9 +26,11 @@ private struct CGSFunctions {
     let removeWindows: Windows
     let show: Spaces
     let hide: Spaces
+    let copySpaces: CopySpaces
 
     init?() {
         guard let h = dlopen(nil, RTLD_NOW) else { return nil }
+        defer { dlclose(h) }   // the process image stays loaded; this just drops our reference
         func sym<T>(_ name: String, _: T.Type) -> T? { dlsym(h, name).map { unsafeBitCast($0, to: T.self) } }
         guard let dc = sym("_CGSDefaultConnection", DefaultConnection.self),
               let cr = sym("CGSSpaceCreate", SpaceCreate.self),
@@ -36,9 +39,10 @@ private struct CGSFunctions {
               let aw = sym("CGSAddWindowsToSpaces", Windows.self),
               let rw = sym("CGSRemoveWindowsFromSpaces", Windows.self),
               let sh = sym("CGSShowSpaces", Spaces.self),
-              let hi = sym("CGSHideSpaces", Spaces.self)
+              let hi = sym("CGSHideSpaces", Spaces.self),
+              let cs = sym("CGSCopySpacesForWindows", CopySpaces.self)
         else { return nil }
-        (defaultConnection, create, destroy, setLevel, addWindows, removeWindows, show, hide) = (dc, cr, de, sl, aw, rw, sh, hi)
+        (defaultConnection, create, destroy, setLevel, addWindows, removeWindows, show, hide, copySpaces) = (dc, cr, de, sl, aw, rw, sh, hi, cs)
     }
 }
 
@@ -64,11 +68,23 @@ public final class StickySpace {
         f.show(connection, [space] as CFArray)
     }
 
-    public func attach(_ window: NSWindow) {
+    /// Moves the window into the space and checks the window server actually did it (Codex r2 #4).
+    /// Returns false (and leaves the window as it was) if it didn't.
+    @discardableResult
+    public func attach(_ window: NSWindow) -> Bool {
         let n = window.windowNumber
-        guard !invalidated, n > 0, !windows.contains(n) else { return }
+        guard !invalidated, n > 0 else { return false }
+        if windows.contains(n) { return true }
         f.addWindows(connection, [n] as CFArray, [space] as CFArray)
+        // All-spaces mask: lower masks (e.g. 0x7) hide custom spaces and report nothing (probed on macOS 27).
+        let copied = f.copySpaces(connection, 0xFFFF, [n] as CFArray)?.takeRetainedValue()
+        let spaces = (copied as? [NSNumber]) ?? []
+        guard spaces.contains(where: { $0.uint64Value == space }) else {
+            f.removeWindows(connection, [n] as CFArray, [space] as CFArray)
+            return false
+        }
         windows.append(n)
+        return true
     }
 
     /// Removes our windows and destroys the space. Safe to call more than once.

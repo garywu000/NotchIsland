@@ -21,6 +21,13 @@ final class DebugBridge {
         }
     }
 
+    /// Stops listening (called when the island is torn down) (Codex r2 #8).
+    func invalidate() {
+        if let observer { DistributedNotificationCenter.default().removeObserver(observer) }
+        observer = nil
+        showBackdrop(false)
+    }
+
     private func run(_ command: String) {
         // Re-check on every command: turning DebugCommands off takes effect without a relaunch (Codex review M1 #12).
         guard UserDefaults.standard.bool(forKey: "DebugCommands") else { return }

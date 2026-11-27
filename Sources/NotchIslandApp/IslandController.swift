@@ -98,7 +98,9 @@ final class IslandController {
 
     init(geometry: NotchGeometry) {
         self.geometry = geometry
-        self.machine = IslandStateMachine(geometry: geometry)
+        var m = IslandStateMachine(geometry: geometry)
+        _ = m.send(.compactStyleChanged(.chin))   // nothing measured yet: never start with wings (Codex r2 #2)
+        self.machine = m
         self.panel = IslandPanel(geometry: geometry)
         let host = NSHostingView(rootView: IslandRootView(controller: self))
         host.sizingOptions = []
@@ -106,7 +108,8 @@ final class IslandController {
         panel.orderFrontRegardless()
         if UserDefaults.standard.object(forKey: "StickyIsland") as? Bool ?? true {
             sticky = StickySpace()   // nil → keep the public all-Spaces behaviour
-            sticky?.attach(panel)
+            if sticky?.attach(panel) == false { sticky?.invalidate(); sticky = nil }
+            UserDefaults.standard.set(sticky == nil ? "fallback" : "attached", forKey: "LastStickyStatus")   // diagnostics
         }
         installMonitors()
         installObservers()
@@ -119,8 +122,20 @@ final class IslandController {
 
     func send(_ input: IslandInput) {
         let before = machine.presentation
+        let beforeSpec = spec
         var next = machine
         let effects = next.send(input)
+        if next.presentation != before {
+            // While the shape animates, hit-test against the SMALLER of the old and new shapes: the visible
+            // island always contains it, so a click is never caught outside what's drawn (Codex r2 #1).
+            let afterSpec = IslandLayout.spec(for: next.presentation, geometry: geometry, compactStyle: next.compactStyle)
+            transitionHitSpec = beforeSpec.frame.area <= afterSpec.frame.area ? beforeSpec : afterSpec
+            transitionHitUntil = ProcessInfo.processInfo.systemUptime + 0.5
+            hitExpiry?.cancel()
+            let item = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.updateMouseHandling() } }
+            hitExpiry = item
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.52, execute: item)
+        }
         let swiping = next.stretch != machine.stretch
         motion = Self.motion(from: before, to: next.presentation, swiping: swiping, reduceMotion: reduceMotion)
         withAnimation(motion.horizontal) { machine = next }
@@ -153,8 +168,12 @@ final class IslandController {
     /// so a click 1 pt beside the island still reaches whatever is underneath (Codex review M1 #1).
     private var pointerOverIsland: Bool { isOnIsland(NSEvent.mouseLocation) }
 
+    @ObservationIgnored private var transitionHitSpec: IslandShapeSpec?
+    @ObservationIgnored private var transitionHitUntil: TimeInterval = 0
+    @ObservationIgnored private var hitExpiry: DispatchWorkItem?
+
     func isOnIsland(_ p: CGPoint) -> Bool {
-        let s = spec
+        let s = (ProcessInfo.processInfo.systemUptime < transitionHitUntil ? transitionHitSpec : nil) ?? spec
         guard s.frame.insetBy(dx: -s.earRadius - 1, dy: -1).contains(p) else { return false }
         let top = geometry.screenFrame.maxY
         // Silhouette in top-down coordinates, exactly as IslandRootView draws it.
@@ -235,10 +254,15 @@ final class IslandController {
         })
         // Clicks on our panel. On a collapsed island: mouse-down squeezes it, mouse-up opens it (tap feel).
         // On an expanded island the views handle clicks.
-        add(NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp]) { [weak self] e in
+        add(NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp, .rightMouseDown, .otherMouseDown]) { [weak self] e in
             MainActor.assumeIsolated {
                 guard let self else { return }
                 let onIsland = self.pointerOverIsland
+                if e.type == .rightMouseDown || e.type == .otherMouseDown {
+                    // Other buttons on the island just cancel a pending dwell (Codex r2 #7).
+                    self.send(.pointerMoved(NSEvent.mouseLocation, time: uptime(), buttonsDown: true))
+                    return
+                }
                 if e.type == .leftMouseDown {
                     self.send(.pointerMoved(NSEvent.mouseLocation, time: uptime(), buttonsDown: true))
                     if self.presentation.isExpanded && onIsland { return }
@@ -250,7 +274,12 @@ final class IslandController {
                 } else {
                     let wasPressed = self.pressed
                     self.releasePress()
-                    if wasPressed, onIsland, !self.presentation.isExpanded { self.send(.click(NSEvent.mouseLocation)) }
+                    // The press started on the island, so the tap counts even if mouse-down shrank the shape
+                    // (e.g. pressing the anticipation lip cancels it). Aim at the notch centre, which is always
+                    // inside the rest shape (Codex r2 #5).
+                    if wasPressed, !self.presentation.isExpanded, onIsland || self.geometry.notchRect.insetBy(dx: -24, dy: -16).contains(NSEvent.mouseLocation) {
+                        self.send(.click(CGPoint(x: self.geometry.notchRect.midX, y: self.geometry.notchRect.midY)))
+                    }
                 }
             }
             return e
@@ -262,7 +291,7 @@ final class IslandController {
             let sign: CGFloat = e.isDirectionInvertedFromDevice ? 1 : -1   // dy > 0 = fingers moving down
             let consumed: Bool = MainActor.assumeIsolated {
                 guard let self else { return false }
-                if phase == .began { self.scrollOwned = self.pointerOverIsland }
+                if phase == .began { self.scrollOwned = e.window === self.panel && self.pointerOverIsland }
                 guard self.scrollOwned else { return false }
                 self.send(.scroll(dx: e.scrollingDeltaX * sign, dy: e.scrollingDeltaY * sign, phase: phase))
                 if phase == .ended || phase == .cancelled { self.scrollOwned = false }
@@ -299,6 +328,11 @@ final class IslandController {
                 MainActor.assumeIsolated { self?.scheduleEnvironmentRefresh() }
             })
         }
+        // App switch: the left side (app menus) changes instantly, so re-measure just the new app's menus
+        // right away (one app, a few ms) and fix the left wing without waiting for the full scan (Codex r2 #3).
+        observers.append(ws.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.remeasureLeftSide() }
+        })
         observers.append(NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.screensChanged() }
@@ -308,8 +342,10 @@ final class IslandController {
     @ObservationIgnored private var pendingRefresh: DispatchWorkItem?
     @ObservationIgnored private var periodicScan: DispatchWorkItem?
     @ObservationIgnored private var scanGeneration = 0
+    @ObservationIgnored private var scanTask: Task<Void, Never>?
 
     private func scheduleEnvironmentRefresh() {
+        scanGeneration += 1   // whatever is in flight now describes the old environment (Codex r2 #3)
         pendingRefresh?.cancel()
         let item = DispatchWorkItem { [weak self] in
             MainActor.assumeIsolated { self?.refreshFullScreen(); self?.refreshMenuBarLayout() }
@@ -329,6 +365,8 @@ final class IslandController {
         timers.removeAll()
         pendingRefresh?.cancel()
         periodicScan?.cancel()
+        hitExpiry?.cancel()
+        scanTask?.cancel()
         scanGeneration += 1
         sticky?.invalidate()
         sticky = nil
@@ -372,7 +410,25 @@ final class IslandController {
         if full != machine.isFullScreen { send(.fullScreenChanged(full)) }
     }
 
-    /// Wing clearance from the real menu bar (needs Accessibility; otherwise default wings).
+    /// Right-side occupancy from the last COMPLETE scan; nil until one exists.
+    @ObservationIgnored private var measuredRightMinX: CGFloat??
+
+    private func remeasureLeftSide() {
+        guard compactOverride == nil, let right = measuredRightMinX else { return }
+        let g = geometry
+        let generation = scanGeneration
+        Task { [scanner, weak self] in
+            let left = await scanner.frontmostMenusMaxX(geometry: g)
+            await MainActor.run {
+                guard let self, generation == self.scanGeneration || generation + 1 == self.scanGeneration,
+                      g == self.geometry, self.compactOverride == nil else { return }
+                let style = g.compactStyle(leftMaxX: left ?? g.notchRect.minX, rightMinX: right)
+                if style != self.machine.compactStyle { self.send(.compactStyleChanged(style)) }
+            }
+        }
+    }
+
+    /// Wing clearance from the real menu bar (needs Accessibility; otherwise the chin).
     private func refreshMenuBarLayout() {
         if let forced = compactOverride {
             if machine.compactStyle != forced { send(.compactStyleChanged(forced)) }
@@ -381,19 +437,22 @@ final class IslandController {
         let g = geometry
         scanGeneration += 1
         let generation = scanGeneration
-        Task { [scanner, weak self] in
+        scanTask?.cancel()
+        scanTask = Task { [scanner, weak self] in
             let snapshot = await scanner.scan(geometry: g)
             // Only trust measured space. No Accessibility, or a partial scan → chin, which never covers icons
             // (Codex review M1 #2). Unreadable app menus → no left wing.
-            let style: CompactStyle = snapshot.flatMap { snap in
-                guard snap.isComplete else { return nil }
-                return g.compactStyle(leftMaxX: snap.appMenusMaxX ?? g.notchRect.minX,
-                                      rightMinX: MenuBarLayout.rightOccupancy(snap.items, geometry: g))
+            guard !Task.isCancelled else { return }
+            let complete = snapshot.flatMap { $0.isComplete ? $0 : nil }
+            let right = complete.map { MenuBarLayout.rightOccupancy($0.items, geometry: g) }
+            let style: CompactStyle = complete.map {
+                g.compactStyle(leftMaxX: $0.appMenusMaxX ?? g.notchRect.minX, rightMinX: right ?? nil)
             } ?? .chin
             await MainActor.run {
                 // Drop results from an older scan or a different display (Codex review M1 #3).
-                guard let self, generation == self.scanGeneration, g == self.geometry,
-                      self.compactOverride == nil, style != self.machine.compactStyle else { return }
+                guard let self, generation == self.scanGeneration, g == self.geometry else { return }
+                self.measuredRightMinX = right
+                guard self.compactOverride == nil, style != self.machine.compactStyle else { return }
                 self.send(.compactStyleChanged(style))
             }
         }
@@ -432,4 +491,8 @@ extension IslandCore.ScrollPhase {
         else if p.contains(.cancelled) { self = .cancelled }
         else { return nil }
     }
+}
+
+extension CGRect {
+    var area: CGFloat { width * height }
 }
