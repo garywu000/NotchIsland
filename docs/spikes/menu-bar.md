@@ -8,7 +8,7 @@
 - System items (Control Center modules, clock, input source) belong to `MenuBarAgent`, `TextInputMenuAgent` and `SystemUIServer`.
 - Most third-party items have no AX title; the owner app's name is the usable label.
 - A full scan takes **1.9 s** (some apps are slow to answer AX).
-- `AXPress` on the hidden Google Drive item returned success.
+- `AXPress` on the hidden Google Drive item returned success, and the user confirmed its menu opened, even though the item sits behind the overflow button.
 
 ## Decisions for v1
 1. **Hidden detection** = items whose frame lies at or left of the system overflow button and/or overlaps other items (stacked), plus anything overlapping the notch (older macOS behaviour). Not "overlaps the notch" alone. `NotchGeometry.isHiddenByNotch` stays for the notch case; a new pure `MenuBarLayout.classify(items:overflowButton:)` in IslandCore does the rest, with tests built from this run.
@@ -17,5 +17,4 @@
 4. **Tucking chosen icons (user's Q1)** must coexist with macOS 27's own overflow; re-test the Ice-style spacer approach at the start of M3 before building on it.
 
 ## Still open
-- Did Google Drive's menu visibly open after the press, and where? (User to confirm.)
 - Press a visible third-party item (e.g. WeChat) for comparison.
