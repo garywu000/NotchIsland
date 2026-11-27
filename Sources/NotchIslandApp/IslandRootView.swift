@@ -96,7 +96,14 @@ private struct IslandContent: View {
                 .transition(AnyTransition.opacity.animation(.easeOut(duration: 0.15).delay(0.08)))
         case .transient:
             if let event = controller.machine.currentTransient {
-                TransientView(event: event)
+                Group {
+                    if case let .bluetoothConnected(name, symbol, battery) = event {
+                        DeviceConnectedView(name: name, symbol: symbol, batteryPercent: battery,
+                                            notchWidth: controller.geometry.notchRect.width)
+                    } else {
+                        TransientView(event: event)
+                    }
+                }
                     .frame(width: target.width, height: target.height)
                     .id(event.kind)   // same kind updates in place; a new kind cross-fades
                     .transition(controller.reduceMotion ? AnyTransition.opacity

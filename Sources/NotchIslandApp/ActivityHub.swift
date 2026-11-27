@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import IslandCore
 import IslandPlatform
 
@@ -22,6 +23,8 @@ final class ActivityHub {
     @ObservationIgnored private var tasks: [Task<Void, Never>] = []
     @ObservationIgnored private var timerFinish: DispatchWorkItem?
     @ObservationIgnored private var tick: Timer?
+    /// True once our event tap owns the volume/brightness keys (system HUD suppressed).
+    @ObservationIgnored private(set) var keysActive = false
 
     init() {
         let d = UserDefaults.standard
@@ -39,9 +42,13 @@ final class ActivityHub {
             service.start()
             listen(service.updates) { hub, info in hub.nowPlayingChanged(info) }
         }
-        // Volume/brightness keys: only taken over with Accessibility; otherwise macOS shows its own HUD.
-        keys.start()
-        listen(keys.events) { hub, e in hub.island?.showTransient(e) }
+        // Volume/brightness keys: only taken over with Accessibility. Until then macOS shows its own HUD,
+        // so ours stays quiet — never both at once (user: "eliminate the doubling up").
+        keysActive = keys.start()
+        listen(keys.events) { hub, e in
+            guard hub.keysActive else { return }
+            hub.island?.showTransient(e)
+        }
         for watcher in [power.events, bluetooth.events, inputSource.events] {
             listen(watcher) { hub, e in hub.island?.showTransient(e) }
         }
@@ -49,7 +56,12 @@ final class ActivityHub {
         if calendarAccess == .granted { startCalendar() }
         // Priority windows depend on the clock (paused > 30 s, meetings approaching): re-evaluate gently.
         tick = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.changed() }
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                // Accessibility granted while running → take over the keys without a relaunch.
+                if !self.keysActive, AXIsProcessTrusted() { self.keysActive = self.keys.start() }
+                self.changed()
+            }
         }
     }
 

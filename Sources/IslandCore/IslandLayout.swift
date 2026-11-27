@@ -61,8 +61,8 @@ public enum IslandLayout {
         case let .transient(kind):
             // Width per kind (design review #3): 224 for volume/brightness/input source, 272 otherwise.
             shape.frame.origin.x = notch.midX - kind.islandWidth / 2
-            shape.frame.size = CGSize(width: kind.islandWidth, height: notch.height + 32)
-            shape.bottomRadius = 22
+            shape.frame.size = CGSize(width: kind.islandWidth, height: notch.height + kind.extraHeight)
+            shape.bottomRadius = kind.bottomRadius
             shape.earRadius = 8
         case .expanded:
             // Height is content-driven in M2 (176–272 pt, Gemini design review #1); the app sets it.

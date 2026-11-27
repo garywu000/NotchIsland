@@ -127,13 +127,14 @@ struct AcceptanceTransientTests {
 
         for kind in TransientKind.allCases {
             let w = kind.islandWidth
-            let expectedFrame = CGRect(x: g.notchRect.midX - w / 2, y: 918, width: w, height: 64)
+            let h = g.notchRect.height + kind.extraHeight   // A4: the AirPods bloom grows sideways (32 + 6)
+            let expectedFrame = CGRect(x: g.notchRect.midX - w / 2, y: g.screenFrame.maxY - h, width: w, height: h)
             for style in styles {
                 let spec = IslandLayout.spec(for: .transient(kind), geometry: g, compactStyle: style)
                 expectRectApprox(spec.frame, expectedFrame)
                 expectApproxCGFloat(spec.frame.midX, g.notchRect.midX)
                 expectApproxCGFloat(spec.frame.maxY, g.screenFrame.maxY)
-                expectApproxCGFloat(spec.bottomRadius, 22)
+                expectApproxCGFloat(spec.bottomRadius, kind.bottomRadius)
                 expectApproxCGFloat(spec.earRadius, 8)
             }
         }
