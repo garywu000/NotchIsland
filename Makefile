@@ -27,8 +27,7 @@ $(SPIKE_APP):
 	CONFIG=debug scripts/bundle.sh SpikeLab NotchIslandSpikeLab dev.notchisland.spikelab
 
 spike-rebuild:
-	rm -rf $(SPIKE_APP)
-	$(MAKE) $(SPIKE_APP)
+	CONFIG=debug scripts/bundle.sh SpikeLab NotchIslandSpikeLab dev.notchisland.spikelab
 
 spike-nowplaying:
 	swift run SpikeLab nowplaying
@@ -37,9 +36,11 @@ spike-nowplaying:
 spike-menubar: $(SPIKE_APP)
 	$(call run_spike,menubar,menubar)
 
-# Opens the real menu of the first status item matching ITEM, e.g. make spike-press ITEM=WeChat
+# Opens the real menu of the one status item matching ITEM, e.g. make spike-press ITEM=WeChat
+# ITEM reaches the app through the environment as data, never as shell source.
+export ITEM
 spike-press: $(SPIKE_APP)
-	$(call run_spike,press,menubar-press "$(ITEM)")
+	$(call run_spike,press,menubar-press "$$ITEM")
 
 spike-keys: $(SPIKE_APP)
 	$(call run_spike,keys,keys)

@@ -105,8 +105,14 @@ struct BarItem { let owner: String; let title: String; let element: AXUIElement;
 /// Opt-in: presses the first status item whose owner or title contains `query` (opens its real menu).
 @MainActor func menuBarPress(_ query: String) {
     guard let items = scanMenuBar() else { return }
-    guard let item = items.first(where: { $0.owner.localizedCaseInsensitiveContains(query) || $0.title.localizedCaseInsensitiveContains(query) })
-    else { print("VERDICT: no status item matches \"\(query)\""); return }
+    guard !query.isEmpty else { print("VERDICT: give an item, e.g. make spike-press ITEM=WeChat"); return }
+    let matches = items.filter { $0.owner.localizedCaseInsensitiveContains(query) || $0.title.localizedCaseInsensitiveContains(query) }
+    guard matches.count == 1, let item = matches.first else {
+        print(matches.isEmpty ? "VERDICT: no status item matches \"\(query)\""
+                              : "VERDICT: \(matches.count) items match \"\(query)\" — be more specific:")
+        for m in matches { print("  \(m.owner) — \(m.title)") }
+        return
+    }
     let err = AXUIElementPerformAction(item.element, kAXPressAction as CFString)
     print("pressed \(item.owner) — \(item.title) (hidden by notch: \(item.hiddenByNotch)) → AXError \(err.rawValue)")
     print(err == .success ? "VERDICT: AXPress accepted — check on screen whether its menu opened (and where)"
@@ -114,7 +120,8 @@ struct BarItem { let owner: String; let title: String; let element: AXUIElement;
 }
 
 // MARK: Spike C — media keys: can we see them, and can we swallow them before the system HUD?
-let keyCount = Mutex(0)
+let keyCount = Mutex(0)        // volume/brightness/mute presses seen
+let swallowedCount = Mutex(0)  // of those, how many we swallowed
 let swallow = Mutex(false)
 
 func keys(swallowing: Bool) {
@@ -127,8 +134,14 @@ func keys(swallowing: Bool) {
         let code = (ns.data1 & 0xFFFF0000) >> 16, down = ((ns.data1 & 0xFF00) >> 8) == 0xA
         // 0 = volume up, 1 = volume down, 7 = mute, 2/3 = brightness up/down
         let isVolumeOrBrightness = [0, 1, 2, 3, 7].contains(code)
-        if down { keyCount.withLock { $0 += 1 }; print("media key \(code)") }
-        return (isVolumeOrBrightness && swallow.withLock { $0 }) ? nil : Unmanaged.passUnretained(event)
+        guard isVolumeOrBrightness else { return Unmanaged.passUnretained(event) } // play/pause etc. ignored
+        let swallowing = swallow.withLock { $0 }
+        if down {
+            keyCount.withLock { $0 += 1 }
+            if swallowing { swallowedCount.withLock { $0 += 1 } }
+            print("volume/brightness key \(code)\(swallowing ? " (swallowed)" : "")")
+        }
+        return swallowing ? nil : Unmanaged.passUnretained(event)
     }
     guard let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap,
                                       options: swallowing ? .defaultTap : .listenOnly,
@@ -138,10 +151,10 @@ func keys(swallowing: Bool) {
     print(swallowing ? "Swallowing volume/brightness keys for 10 s — press them; did the system HUD appear? Did the volume change?"
                      : "Listening 10 s — press volume and brightness keys…")
     CFRunLoopRunInMode(.defaultMode, 10, false)
-    let n = keyCount.withLock { $0 }
-    if n == 0 { print("VERDICT: tap created but 0 media keys received — events are not delivered without permission (or none pressed)") }
-    else if swallowing { print("VERDICT: received \(n) key presses while swallowing — report whether the system HUD still appeared") }
-    else { print("VERDICT: received \(n) media key presses — observation works") }
+    let n = keyCount.withLock { $0 }, swallowed = swallowedCount.withLock { $0 }
+    if n == 0 { print("VERDICT: tap created but 0 volume/brightness keys received — not delivered without permission (or none pressed)") }
+    else if swallowing { print("VERDICT: saw \(n) volume/brightness presses, swallowed \(swallowed). Suppression works only if the system HUD did NOT appear and the level did NOT change — note what you saw.") }
+    else { print("VERDICT: saw \(n) volume/brightness presses — observation works") }
 }
 
 // MARK: Spike D — Focus state

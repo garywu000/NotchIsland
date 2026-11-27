@@ -12,32 +12,36 @@ CONFIG="${CONFIG:-release}"
 SIGN_IDENTITY="${SIGN_IDENTITY:--}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 case "$APP_NAME" in ""|.|..|*/*) echo "bundle.sh: invalid app name '$APP_NAME'" >&2; exit 2;; esac
+[[ "$BUNDLE_ID" =~ ^[A-Za-z0-9.-]+$ ]] || { echo "bundle.sh: invalid bundle id '$BUNDLE_ID'" >&2; exit 2; }
 
 swift build -c "$CONFIG" --product "$PRODUCT" --package-path "$ROOT"
 BIN="$(swift build -c "$CONFIG" --product "$PRODUCT" --package-path "$ROOT" --show-bin-path)/$PRODUCT"
 
 mkdir -p "$ROOT/dist"
-FINAL="$ROOT/dist/$APP_NAME.app"
-APP="$(mktemp -d "$ROOT/dist/.staging.XXXXXX")/$APP_NAME.app"   # build in staging, swap in at the end
+DIST="$(cd "$ROOT/dist" && pwd -P)"
+[[ "$DIST" == "$(cd "$ROOT" && pwd -P)/dist" ]] || { echo "bundle.sh: dist/ must be a real folder inside the repo" >&2; exit 2; }
+FINAL="$DIST/$APP_NAME.app"
+APP="$(mktemp -d "$DIST/.staging.XXXXXX")/$APP_NAME.app"   # build in staging, swap in at the end
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/$APP_NAME"
-cat > "$APP/Contents/Info.plist" <<PLIST
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-  <key>CFBundleExecutable</key><string>$APP_NAME</string>
-  <key>CFBundleIdentifier</key><string>$BUNDLE_ID</string>
-  <key>CFBundleName</key><string>$APP_NAME</string>
-  <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.0.1</string>
-  <key>CFBundleVersion</key><string>1</string>
-  <key>LSMinimumSystemVersion</key><string>27.0</string>
-  <key>LSUIElement</key><true/>
-  <key>NSHighResolutionCapable</key><true/>
-  <key>NSAppleEventsUsageDescription</key><string>Reads what Spotify, Music and QuickTime are playing so it can show it in the notch.</string>
-  <key>NSCalendarsFullAccessUsageDescription</key><string>Shows your next event in the notch.</string>
-</dict></plist>
-PLIST
+# Info.plist built with plutil so names are escaped properly.
+P="$APP/Contents/Info.plist"
+plutil -create xml1 "$P"
+plutil -insert CFBundleExecutable -string "$APP_NAME" "$P"
+plutil -insert CFBundleIdentifier -string "$BUNDLE_ID" "$P"
+plutil -insert CFBundleName -string "$APP_NAME" "$P"
+plutil -insert CFBundlePackageType -string APPL "$P"
+plutil -insert CFBundleShortVersionString -string 0.0.1 "$P"
+plutil -insert CFBundleVersion -string 1 "$P"
+plutil -insert LSMinimumSystemVersion -string 27.0 "$P"
+plutil -insert LSUIElement -bool true "$P"
+plutil -insert NSHighResolutionCapable -bool true "$P"
+plutil -insert NSAppleEventsUsageDescription -string "Reads what Spotify, Music and QuickTime are playing so it can show it in the notch." "$P"
+plutil -insert NSCalendarsFullAccessUsageDescription -string "Shows your next event in the notch." "$P"
+plutil -lint "$P" >/dev/null
 codesign --force --sign "$SIGN_IDENTITY" --timestamp=none "$APP"
-rm -rf "$FINAL"; mv "$APP" "$FINAL"; rmdir "$(dirname "$APP")"
+# Rollback-safe swap: keep the old bundle until the new one is in place.
+if [[ -e "$FINAL" ]]; then mv "$FINAL" "$FINAL.old"; fi
+if mv "$APP" "$FINAL"; then rm -rf "$FINAL.old"; else [[ -e "$FINAL.old" ]] && mv "$FINAL.old" "$FINAL"; exit 1; fi
+rmdir "$(dirname "$APP")"
 echo "$FINAL"
