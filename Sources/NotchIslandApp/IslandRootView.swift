@@ -1,70 +1,72 @@
 import IslandCore
 import SwiftUI
 
-/// Everything drawn inside the fixed panel: the black silhouette and its content.
+/// Everything drawn inside the fixed panel: the menu bar blur, the black silhouette and its content.
 struct IslandRootView: View {
     let controller: IslandController
-    /// Motion blur on the island's content while it morphs (the iPhone smears content mid-transition).
+    /// Motion blur on content as it pours out of the notch (only when opening; iPhone frame 5).
     @State private var contentBlur: CGFloat = 0
 
-    /// How much the menu bar items beside the island blur away: fully when expanded, a little while
-    /// the island "notices" the pointer or is pressed.
-    private var veilIntensity: CGFloat {
-        switch controller.presentation {
-        case .expanded: 1
-        case .anticipation: 0.45
-        default: controller.pressed ? 0.3 : 0
-        }
-    }
-
     var body: some View {
-        let spec = controller.spec
-        let ear = spec.earRadius
-        let shape = IslandSilhouette(bottomRadius: spec.bottomRadius, earRadius: ear)
+        let d = controller.spec   // target; the springs below carry the shape there, width and height separately
+        let geometry = controller.geometry
         let presentation = controller.presentation
+        let shape = IslandSilhouette(bottomRadius: d.bottomRadius, earRadius: d.earRadius,
+                                     minBodyWidth: geometry.notchRect.width, minHeight: geometry.notchRect.height)
         let lifted = presentation != .idle || controller.launchPulse   // rim + shadow only when not hiding as the notch
-        // The panel is centred on the notch; asymmetric wings shift the shape sideways.
-        let offsetX = spec.frame.midX - controller.geometry.notchRect.midX
-
-        // Island body in panel coordinates (panel is centred on the notch, top-left origin).
-        let bodyInPanel = CGRect(x: IslandPanel.size.width / 2 + offsetX - spec.frame.width / 2, y: 0,
-                                 width: spec.frame.width, height: spec.frame.height)
+        let offsetX = d.frame.midX - geometry.notchRect.midX           // panel is centred on the notch
+        let bodyInPanel = CGRect(x: IslandPanel.size.width / 2 + offsetX - d.frame.width / 2, y: 0,
+                                 width: d.frame.width, height: d.frame.height)
+        // Pressing a collapsed island: from idle it bulges out of the bezel (squeezing would hide behind it);
+        // from compact it squeezes in.
+        let press: CGSize = !controller.pressed ? CGSize(width: 1, height: 1)
+            : presentation == .idle ? CGSize(width: 1.04, height: 1.14) : CGSize(width: 0.95, height: 0.92)
 
         ZStack(alignment: .topLeading) {
-            NeighbourVeil(islandFrameInPanel: bodyInPanel, menuBarHeight: controller.geometry.menuBarHeight,
-                          panelWidth: IslandPanel.size.width, intensity: veilIntensity)
+            // Untinted, system-appearance blur over the real menu bar icons beside the island.
+            NeighbourVeil(islandFrameInPanel: bodyInPanel, menuBarHeight: geometry.menuBarHeight,
+                          panelWidth: IslandPanel.size.width, reach: controller.veilReach,
+                          intensity: controller.veilIntensity)
+                .animation(controller.motion.horizontal, value: bodyInPanel)
+                .animation(controller.motion.veil, value: controller.veilIntensity)
+
             shape
                 .fill(.black)
                 .overlay {
-                    // Faint inner rim so the card doesn't dissolve into dark apps (design review #11),
-                    // fading out towards the top ears.
-                    shape.stroke(LinearGradient(colors: [.white.opacity(0), .white.opacity(0.12)],
-                                                startPoint: .top, endPoint: .bottom), lineWidth: 1)
+                    // Inner rim (1 pt after clipping) so the card doesn't dissolve into dark apps; fades near the ears.
+                    shape.stroke(LinearGradient(stops: [.init(color: .white.opacity(0), location: 0),
+                                                        .init(color: .white.opacity(0.10), location: 0.14),
+                                                        .init(color: .white.opacity(0.14), location: 1)],
+                                                startPoint: .top, endPoint: .bottom), lineWidth: 2)
                         .opacity(lifted ? 1 : 0)
                 }
                 .overlay(alignment: .top) {
                     IslandContent(controller: controller)
-                        .frame(width: spec.frame.width, height: spec.frame.height)
                         .blur(radius: contentBlur)
                 }
                 .clipShape(shape)
                 .shadow(color: .black.opacity(presentation.isExpanded ? 0.45 : 0), radius: 18, y: 8)
-                .frame(width: spec.frame.width + 2 * ear, height: spec.frame.height)
-                // Press: squeeze slightly towards the top before opening (released → springs out).
-                .scaleEffect(x: controller.pressed ? 0.95 : 1, y: controller.pressed ? 0.9 : 1, anchor: .top)
+                // Height (and corner radii) on the vertical spring…
+                .frame(height: d.frame.height)
+                .animation(controller.motion.vertical, value: d.frame.height)
+                // …width and position on the horizontal one, so the aspect ratio flexes like liquid.
+                .frame(width: d.frame.width + 2 * d.earRadius)
+                .scaleEffect(x: press.width, y: press.height, anchor: .top)
                 .frame(width: IslandPanel.size.width, alignment: .top)
                 .offset(x: offsetX)
+                .animation(controller.motion.horizontal, value: d.frame.width)
+                .animation(controller.motion.horizontal, value: offsetX)
+                .environment(\.colorScheme, .dark)
                 .accessibilityElement(children: .contain)
                 .accessibilityLabel("Notch Island")
         }
         .frame(width: IslandPanel.size.width, height: IslandPanel.size.height, alignment: .topLeading)
-        .environment(\.colorScheme, .dark)
-        .onChange(of: controller.presentation) { _, _ in
-            guard !controller.reduceMotion else { return }
-            // Smear the content at the start of every morph, then let it come back into focus.
+        .onChange(of: presentation.isExpanded) { was, now in
+            // Blur only when content pours *out*; never on collapse, tab switches or hover→pinned.
+            guard now, !was, !controller.reduceMotion else { return }
             var t = Transaction(); t.disablesAnimations = true
-            withTransaction(t) { contentBlur = 7 }
-            withAnimation(.easeOut(duration: 0.38).delay(0.04)) { contentBlur = 0 }
+            withTransaction(t) { contentBlur = 11 }
+            withAnimation(.easeOut(duration: 0.24).delay(0.03)) { contentBlur = 0 }
         }
     }
 }
@@ -73,18 +75,24 @@ private struct IslandContent: View {
     let controller: IslandController
 
     var body: some View {
+        let target = controller.machine.currentSpec.frame
         switch controller.presentation {
         case let .expanded(mode, tab):
+            // Fixed size: content never reflows or gets squeezed while the shape animates around it.
             ExpandedView(controller: controller, mode: mode, tab: tab)
+                .frame(width: 480, height: 170)
                 .transition(AnyTransition.asymmetric(
-                    insertion: AnyTransition(.blurReplace).combined(with: .scale(scale: 0.95, anchor: .top))
-                        .animation(.easeOut(duration: 0.22).delay(0.08)),
-                    removal: AnyTransition.opacity.animation(.easeIn(duration: 0.08))))
+                    insertion: AnyTransition.opacity.combined(with: .scale(scale: 0.84, anchor: .top))
+                        .combined(with: .offset(y: -8))
+                        .animation(.easeOut(duration: 0.24).delay(0.06)),
+                    removal: AnyTransition.opacity.combined(with: .scale(scale: 0.90, anchor: .top))
+                        .animation(.easeOut(duration: 0.08))))
         case .compact:
             CompactView(controller: controller)
+                .frame(width: target.width, height: target.height)
                 .transition(AnyTransition.opacity.animation(.easeOut(duration: 0.15).delay(0.08)))
         case .idle, .anticipation:
-            Color.clear
+            Color.clear.frame(width: 1, height: 1)
         }
     }
 }
@@ -142,7 +150,8 @@ private struct ExpandedView: View {
             EmptyStateView(tab: tab)
                 .id(tab)
                 .transition(AnyTransition.opacity.combined(with: .offset(y: 4)))
-                .frame(maxHeight: .infinity)
+                .padding(.top, 8)
+                .frame(maxHeight: .infinity, alignment: .top)
 
             // Pinned cue + close target (design review #3).
             Capsule()

@@ -26,25 +26,36 @@ final class DebugBridge {
         switch parts.first {
         case "pin": if !island.presentation.isExpanded { island.togglePinned() }
         case "close": if island.presentation.isExpanded { island.togglePinned() }
-        case "hover": island.send(.timerFired(.dwellOpen))   // only works while a dwell is pending
+        case "anticipate":   // simulate the pointer resting on the notch (real timers then run)
+            let n = island.geometry.notchRect
+            island.send(.pointerMoved(CGPoint(x: n.midX, y: n.midY), time: ProcessInfo.processInfo.systemUptime, buttonsDown: false))
+        case "hover":        // simulate a completed dwell: hover-opened (no grabber)
+            let n = island.geometry.notchRect
+            island.send(.pointerMoved(CGPoint(x: n.midX, y: n.midY), time: ProcessInfo.processInfo.systemUptime, buttonsDown: false))
+            island.send(.timerFired(.dwellOpen))
+        case "wings":        // e.g. wings:38.5 or wings:67.5:0 — preview measured wings without Accessibility
+            let l = parts.count > 1 ? Double(parts[1]) ?? 38.5 : 38.5
+            let r = parts.count > 2 ? Double(parts[2]) ?? l : l
+            island.compactOverride = .wings(leading: l, trailing: r)
+        case "backdrop-dark": showBackdrop(true, white: 0.12)
         case "demo-on": island.setDemoActivity(true)
         case "demo-off": island.setDemoActivity(false)
         case "chin-on": island.previewChin = true
         case "chin-off": island.previewChin = false
         case "tab": if let t = parts.dropFirst().first.flatMap(ExpandedTab.init(rawValue:)) { island.send(.selectTab(t)) }
-        case "backdrop-on": showBackdrop(true)
+        case "backdrop-on": showBackdrop(true, white: 0.55)
         case "backdrop-off": showBackdrop(false)
         default: NSLog("NotchIsland debug: unknown command \(command)")
         }
     }
 
     /// A plain window just under the menu bar, so screenshots show the island but none of the user's windows.
-    private func showBackdrop(_ on: Bool) {
-        if !on { backdrop?.orderOut(nil); backdrop = nil; return }
-        guard backdrop == nil, let screen = NSScreen.screens.first(where: { $0.safeAreaInsets.top > 0 }) else { return }
+    private func showBackdrop(_ on: Bool, white: CGFloat = 0.55) {
+        backdrop?.orderOut(nil); backdrop = nil
+        guard on, let screen = NSScreen.screens.first(where: { $0.safeAreaInsets.top > 0 }) else { return }
         let w = NSWindow(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
         w.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.mainMenuWindow)) - 1)
-        w.backgroundColor = NSColor(calibratedWhite: 0.55, alpha: 1)
+        w.backgroundColor = NSColor(calibratedWhite: white, alpha: 1)
         w.ignoresMouseEvents = true
         w.collectionBehavior = [.canJoinAllSpaces, .stationary]
         w.orderFrontRegardless()

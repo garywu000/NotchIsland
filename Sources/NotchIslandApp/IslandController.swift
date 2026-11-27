@@ -10,7 +10,7 @@ final class IslandPanel: NSPanel {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
 
-    static let size = CGSize(width: 680, height: 300)
+    static let size = CGSize(width: 760, height: 300)   // room for the menu bar blur beside an expanded card
 
     init(geometry: NotchGeometry) {
         super.init(contentRect: IslandPanel.frame(for: geometry),
@@ -32,6 +32,14 @@ final class IslandPanel: NSPanel {
     }
 }
 
+/// The springs for the current transition. Width and height use different springs so the island's
+/// aspect ratio flexes as it moves (Gemini visual QA, compared against the iPhone recording).
+struct Motion {
+    var horizontal: Animation = .spring(response: 0.3, dampingFraction: 0.85)
+    var vertical: Animation = .spring(response: 0.3, dampingFraction: 0.85)
+    var veil: Animation = .easeOut(duration: 0.3)
+}
+
 /// Owns the interaction state machine and connects it to real input, timers, haptics and the panel.
 @MainActor @Observable
 final class IslandController {
@@ -41,8 +49,12 @@ final class IslandController {
     private(set) var launchPulse = false
     /// Mouse is held down on a collapsed island: it squeezes, then opens on release (like a tap on iPhone).
     private(set) var pressed = false
-    /// Debug: force the chin layout regardless of the menu bar.
-    var previewChin = false { didSet { refreshMenuBarLayout() } }
+    /// Debug: force a compact layout regardless of the menu bar (nil = measure the real menu bar).
+    var compactOverride: CompactStyle? { didSet { refreshMenuBarLayout() } }
+    var previewChin: Bool {
+        get { compactOverride == .chin }
+        set { compactOverride = newValue ? .chin : nil }
+    }
     var reduceMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 
     @ObservationIgnored let panel: IslandPanel
@@ -50,8 +62,29 @@ final class IslandController {
     @ObservationIgnored private var monitors: [Any] = []
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
     @ObservationIgnored private let scanner = MenuBarScanner()
+    /// Keeps the island fixed during three-finger Space swipes (private API; `defaults write
+    /// dev.notchisland.app StickyIsland -bool NO` turns it off).
+    @ObservationIgnored private var sticky: StickySpace?
 
     var presentation: IslandPresentation { machine.presentation }
+    private(set) var motion = Motion()
+
+    /// Menu bar blur beside the island: fully when expanded, a little while it notices the pointer or is pressed.
+    var veilIntensity: CGFloat {
+        switch presentation {
+        case .expanded: 1
+        case .anticipation: 0.45
+        default: pressed ? 0.3 : 0
+        }
+    }
+    /// How far the blur reaches beyond the island; animated outward with the expand (a "push" wave).
+    var veilReach: CGFloat {
+        switch presentation {
+        case .expanded: 120
+        case .anticipation: 50
+        default: pressed ? 40 : 0
+        }
+    }
     var isPinned: Bool { if case .expanded(.pinned, _) = presentation { true } else { false } }
 
     /// The shape to draw: the machine's target spec, or the anticipation size during the launch breath.
@@ -71,6 +104,10 @@ final class IslandController {
         host.sizingOptions = []
         panel.contentView = host
         panel.orderFrontRegardless()
+        if UserDefaults.standard.object(forKey: "StickyIsland") as? Bool ?? true {
+            sticky = StickySpace()
+            sticky?.attach(panel)
+        }
         installMonitors()
         installObservers()
         refreshFullScreen()
@@ -84,8 +121,9 @@ final class IslandController {
         let before = machine.presentation
         var next = machine
         let effects = next.send(input)
-        let animation = animation(from: before, to: next.presentation, swiping: next.stretch != machine.stretch)
-        withAnimation(animation) { machine = next }
+        let swiping = next.stretch != machine.stretch
+        motion = Self.motion(from: before, to: next.presentation, swiping: swiping, reduceMotion: reduceMotion)
+        withAnimation(motion.horizontal) { machine = next }
         effects.forEach(apply)
         updateMouseHandling()
     }
@@ -119,13 +157,31 @@ final class IslandController {
         if panel.ignoresMouseEvents != ignore { panel.ignoresMouseEvents = ignore }
     }
 
-    func animation(from: IslandPresentation, to: IslandPresentation, swiping: Bool) -> Animation {
-        if reduceMotion { return .easeOut(duration: 0.18) }
-        if swiping { return .interactiveSpring(response: 0.15, dampingFraction: 0.86) }
+    static func motion(from: IslandPresentation, to: IslandPresentation, swiping: Bool, reduceMotion: Bool) -> Motion {
+        if reduceMotion {
+            let e = Animation.easeOut(duration: 0.18)
+            return Motion(horizontal: e, vertical: e, veil: e)
+        }
+        if swiping {
+            let s = Animation.interactiveSpring(response: 0.15, dampingFraction: 0.86)
+            return Motion(horizontal: s, vertical: s, veil: .easeOut(duration: 0.2))
+        }
         switch (from.isExpanded, to.isExpanded) {
-        case (false, true): return .spring(response: 0.36, dampingFraction: 0.74)   // springs out, overshoots a little
-        case (true, false): return .spring(response: 0.42, dampingFraction: 0.68)   // tucks back past its size, then settles (iPhone squish)
-        default: return .spring(response: 0.25, dampingFraction: 0.85)              // anticipation, compact, tabs
+        case (false, true):   // springs out of the notch, overshooting a little; height lags width slightly
+            return Motion(horizontal: .spring(response: 0.33, dampingFraction: 0.76),
+                          vertical: .spring(response: 0.38, dampingFraction: 0.72),
+                          veil: .spring(response: 0.33, dampingFraction: 0.9))
+        case (true, false) where to == .compact:   // tucks back into the wings with a visible squish
+            return Motion(horizontal: .spring(response: 0.38, dampingFraction: 0.72),
+                          vertical: .spring(response: 0.38, dampingFraction: 0.72),
+                          veil: .easeOut(duration: 0.3))
+        case (true, false):   // tucks into the bare notch: sides pull in first, no rebound (it would hide behind the bezel)
+            return Motion(horizontal: .spring(response: 0.28, dampingFraction: 0.88),
+                          vertical: .spring(response: 0.34, dampingFraction: 0.84),
+                          veil: .easeOut(duration: 0.3))
+        default:              // anticipation, compact changes, tabs
+            let s = Animation.spring(response: 0.25, dampingFraction: 0.85)
+            return Motion(horizontal: s, vertical: s, veil: .easeOut(duration: 0.25))
         }
     }
 
@@ -237,6 +293,7 @@ final class IslandController {
         timers.removeAll()
         panel.setFrame(IslandPanel.frame(for: g), display: true)
         panel.orderFrontRegardless()
+        sticky?.attach(panel)
         refreshFullScreen()
         refreshMenuBarLayout()
     }
@@ -257,18 +314,19 @@ final class IslandController {
 
     /// Wing clearance from the real menu bar (needs Accessibility; otherwise default wings).
     private func refreshMenuBarLayout() {
-        if previewChin {
-            if machine.compactStyle != .chin { send(.compactStyleChanged(.chin)) }
+        if let forced = compactOverride {
+            if machine.compactStyle != forced { send(.compactStyleChanged(forced)) }
             return
         }
         let g = geometry
         Task { [scanner, weak self] in
             let snapshot = await scanner.scan(geometry: g)
             let style = snapshot.map {
-                g.compactStyle(leftMaxX: $0.appMenusMaxX, rightMinX: MenuBarLayout.rightOccupancy($0.items, geometry: g))
+                // padding 12 = ear radius (8) + 4 pt breathing room, so the ears never touch an icon (visual QA #8)
+                g.compactStyle(leftMaxX: $0.appMenusMaxX, rightMinX: MenuBarLayout.rightOccupancy($0.items, geometry: g), padding: 12)
             } ?? .chin   // can't see the menu bar without Accessibility: never risk covering icons
             await MainActor.run {
-                guard let self, !self.previewChin, style != self.machine.compactStyle else { return }
+                guard let self, self.compactOverride == nil, style != self.machine.compactStyle else { return }
                 self.send(.compactStyleChanged(style))
             }
         }

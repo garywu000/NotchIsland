@@ -8,13 +8,21 @@ import SwiftUI
 struct IslandSilhouette: Shape {
     var bottomRadius: CGFloat
     var earRadius: CGFloat
+    /// Never draw the body smaller than the hardware notch: a spring undershooting below it would be
+    /// hidden behind the bezel and then "twitch" back out (Gemini visual QA #2).
+    var minBodyWidth: CGFloat = 0
+    var minHeight: CGFloat = 0
 
     var animatableData: AnimatablePair<CGFloat, CGFloat> {
         get { AnimatablePair(bottomRadius, earRadius) }
         set { bottomRadius = newValue.first; earRadius = newValue.second }
     }
 
-    func path(in rect: CGRect) -> Path {
+    func path(in proposed: CGRect) -> Path {
+        let ear0 = max(0, earRadius)
+        let bodyW = max(proposed.width - 2 * ear0, minBodyWidth)
+        let rect = CGRect(x: proposed.midX - bodyW / 2 - ear0, y: proposed.minY,
+                          width: bodyW + 2 * ear0, height: max(proposed.height, minHeight))
         let ear = max(0, min(earRadius, rect.width / 4, rect.height / 2))
         let bodyMinX = rect.minX + ear, bodyMaxX = rect.maxX - ear
         let r = max(0, min(bottomRadius, (bodyMaxX - bodyMinX) / 2, rect.height - ear))

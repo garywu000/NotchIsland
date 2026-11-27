@@ -4,15 +4,45 @@ import SwiftUI
 /// Blurs whatever is *behind* the panel (the real menu bar icons and app menus beside the notch).
 /// Like the iPhone's status bar items blurring away as the island grows into their space.
 struct BehindWindowBlur: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSVisualEffectView {
-        let v = NSVisualEffectView()
-        v.blendingMode = .behindWindow
-        v.material = .hudWindow
-        v.state = .active
-        v.isEmphasized = false
-        return v
+    func makeNSView(context: Context) -> NSView {
+        PureBackdropBlurView(radius: 14) ?? {
+            // Fallback: the lightest system material (adds a slight tint).
+            let v = NSVisualEffectView()
+            v.blendingMode = .behindWindow
+            v.material = .headerView
+            v.state = .active
+            return v
+        }()
     }
-    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {}
+    func updateNSView(_ nsView: NSView, context: Context) {}
+}
+
+/// An untinted blur of what's behind the window: the window server's backdrop layer with only a
+/// gaussian blur (what system materials are built on, minus their tint and vibrancy).
+/// PRIVATE API (CABackdropLayer, CAFilter): returns nil if either class is unavailable.
+final class PureBackdropBlurView: NSView {
+    init?(radius: CGFloat) {
+        guard let backdropClass = NSClassFromString("CABackdropLayer") as? CALayer.Type,
+              let filterClass = NSClassFromString("CAFilter") as? NSObject.Type,
+              let blur = filterClass.perform(NSSelectorFromString("filterWithType:"), with: "gaussianBlur")?
+                .takeUnretainedValue() as? NSObject
+        else { return nil }
+        super.init(frame: .zero)
+        wantsLayer = true
+        let backdrop = backdropClass.init()
+        backdrop.setValue(true, forKey: "windowServerAware")   // sample other windows, not just our own
+        blur.setValue(radius, forKey: "inputRadius")
+        blur.setValue(true, forKey: "inputNormalizeEdges")
+        backdrop.filters = [blur]
+        backdrop.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
+        layer?.addSublayer(backdrop)
+    }
+    required init?(coder: NSCoder) { nil }
+
+    override func layout() {
+        super.layout()
+        layer?.sublayers?.first?.frame = bounds
+    }
 }
 
 /// Two blur strips over the menu bar, one on each side of the island, strongest at the island's edge
@@ -21,8 +51,8 @@ struct NeighbourVeil: View {
     let islandFrameInPanel: CGRect   // island body in panel coordinates (top-left origin)
     let menuBarHeight: CGFloat
     let panelWidth: CGFloat
+    let reach: CGFloat               // how far beyond the island the blur reaches (animated: sweeps outward)
     let intensity: CGFloat
-    var reach: CGFloat = 130           // how far beyond the island the blur reaches
 
     var body: some View {
         let left = max(0, islandFrameInPanel.minX)
@@ -32,17 +62,17 @@ struct NeighbourVeil: View {
             Color.clear.frame(width: islandFrameInPanel.width)
             strip(width: right, islandOnTrailingSide: false)
         }
-        .frame(width: panelWidth, height: menuBarHeight + 6, alignment: .leading)
-        // Feather the bottom edge so the blur dissolves into the menu bar instead of ending in a hard line.
-        .mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.7),
+        .frame(width: panelWidth, height: menuBarHeight, alignment: .leading)
+        // Feather the bottom edge inside the menu bar so the blur never spills below it.
+        .mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.75),
                                      .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
-        .opacity(intensity * 0.92)
+        .opacity(intensity)
         .allowsHitTesting(false)
     }
 
     /// Opaque next to the island, clear `reach` points away from it.
     private func strip(width: CGFloat, islandOnTrailingSide: Bool) -> some View {
-        let r = width > 0 ? min(1, reach / width) : 1          // fraction of the strip the blur covers
+        let r = width > 0 ? max(0.001, min(1, reach / width)) : 1   // fraction of the strip the blur covers
         let stops: [Gradient.Stop] = islandOnTrailingSide
             ? [.init(color: .clear, location: 1 - r), .init(color: .black, location: 1 - r * 0.45), .init(color: .black, location: 1)]
             : [.init(color: .black, location: 0), .init(color: .black, location: r * 0.45), .init(color: .clear, location: r)]
