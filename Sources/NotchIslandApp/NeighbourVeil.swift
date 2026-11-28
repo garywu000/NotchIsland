@@ -48,18 +48,12 @@ final class PureBackdropBlurView: NSView {
 
 /// Two blur strips over the menu bar, one on each side of the island, strongest at the island's edge
 /// and fading outward. `intensity` 0…1 is animated with the island's own spring.
-struct NeighbourVeil: View, Animatable {
+struct NeighbourVeil: View {
     let islandFrameInPanel: CGRect   // island body in panel coordinates (top-left origin)
     let menuBarHeight: CGFloat
     let panelWidth: CGFloat
     var reach: CGFloat               // how far beyond the island the blur reaches (animated: sweeps outward)
     var intensity: CGFloat
-
-    /// Reach and intensity interpolate together, so the blur eases away on collapse instead of snapping off.
-    nonisolated var animatableData: AnimatablePair<CGFloat, CGFloat> {
-        get { AnimatablePair(reach, intensity) }
-        set { reach = newValue.first; intensity = newValue.second }
-    }
 
     var body: some View {
         let left = max(0, islandFrameInPanel.minX)
@@ -79,12 +73,18 @@ struct NeighbourVeil: View, Animatable {
 
     /// Opaque next to the island, clear `reach` points away from it.
     private func strip(width: CGFloat, islandOnTrailingSide: Bool) -> some View {
-        let r = width > 0 ? max(0.001, min(1, reach / width)) : 1   // fraction of the strip the blur covers
-        let stops: [Gradient.Stop] = islandOnTrailingSide
-            ? [.init(color: .clear, location: 1 - r), .init(color: .black, location: 1 - r * 0.45), .init(color: .black, location: 1)]
-            : [.init(color: .black, location: 0), .init(color: .black, location: r * 0.45), .init(color: .clear, location: r)]
+        let edge: Alignment = islandOnTrailingSide ? .trailing : .leading
         return BehindWindowBlur()
-            .frame(width: width)
-            .mask(LinearGradient(stops: stops, startPoint: .leading, endPoint: .trailing))
+            .frame(width: 120, height: menuBarHeight)
+            .mask(alignment: edge) {
+                LinearGradient(stops: [.init(color: .black, location: 0),
+                                       .init(color: .black, location: 0.45),
+                                       .init(color: .clear, location: 1)],
+                               startPoint: islandOnTrailingSide ? .trailing : .leading,
+                               endPoint: islandOnTrailingSide ? .leading : .trailing)
+                    .frame(width: max(0, min(width, reach)))
+            }
+            .frame(width: width, alignment: edge)
+            .clipped()
     }
 }

@@ -66,7 +66,7 @@ final class ActivityHub {
         // so ours stays quiet — never both at once (user: "eliminate the doubling up").
         keys.shouldPassThrough = { [weak self] in
             guard let island = self?.island else { return true }
-            return island.machine.isFullScreen || island.presentation == .dropTarget
+            return island.machine.isFullScreen || island.presentation == .dropTarget || island.isMeasuringAnimation
         }
         started = true
         if island != nil { keys.start() }
@@ -139,13 +139,26 @@ final class ActivityHub {
 
     var showCalendarConnect: Bool { calendarAccess == .notAsked && !calendarPromptDismissed }
 
-    /// Debug/QA: a sample track replaces the real one, so screenshots never show what the user is playing.
-    @ObservationIgnored var sampleNowPlaying: NowPlayingInfo? { didSet { nowPlayingChanged(sampleNowPlaying) } }
+    @ObservationIgnored private var liveNowPlaying: NowPlayingInfo?
+    /// Debug/QA can show a sample or an empty island. Keep receiving real updates underneath.
+    @ObservationIgnored var sampleNowPlaying: NowPlayingInfo? { didSet { refreshNowPlaying() } }
+    @ObservationIgnored var hidesNowPlayingForIdleCheck = false { didSet { refreshNowPlaying() } }
 
-    private func nowPlayingChanged(_ real: NowPlayingInfo?) {
-        guard settings.nowPlayingEnabled else { return }
-        let info = sampleNowPlaying ?? real
-        if let info { center.update(.nowPlaying(info), now: .now) } else { center.remove(.nowPlaying) }
+    var mediaDiagnostics: String {
+        "enabled=\(settings.nowPlayingEnabled), systemMedia=\(liveNowPlaying != nil), playing=\(liveNowPlaying?.isPlaying == true), sample=\(sampleNowPlaying != nil), idleCheck=\(hidesNowPlayingForIdleCheck)"
+    }
+
+    private func nowPlayingChanged(_ info: NowPlayingInfo?) {
+        liveNowPlaying = settings.nowPlayingEnabled ? info : nil
+        refreshNowPlaying()
+    }
+
+    private func refreshNowPlaying() {
+        let live = settings.nowPlayingEnabled && !hidesNowPlayingForIdleCheck ? liveNowPlaying : nil
+        let displayed = sampleNowPlaying ?? live
+        let activity = displayed.map(LiveActivity.nowPlaying)
+        guard center.activities[.nowPlaying] != activity else { return }
+        if let activity { center.update(activity, now: .now) } else { center.remove(.nowPlaying) }
         changed()
     }
 
@@ -156,7 +169,11 @@ final class ActivityHub {
         keys.takesBrightnessKeys = value.shows(.brightness)
         if previous.nowPlayingEnabled != value.nowPlayingEnabled {
             if value.nowPlayingEnabled { nowPlaying?.start() }
-            else { nowPlaying?.stop(); center.remove(.nowPlaying) }
+            else {
+                nowPlaying?.stop()
+                liveNowPlaying = nil
+            }
+            refreshNowPlaying()
         }
         for island in islands { island.applySettings(value) }
         changed()

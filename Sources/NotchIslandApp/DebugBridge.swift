@@ -1,6 +1,7 @@
 import AppKit
 import IslandCore
 import IslandPlatform
+import os.signpost
 
 /// Milestone 1 debug channel for visual QA, off unless enabled with
 /// `defaults write dev.notchisland.app DebugCommands -bool YES`.
@@ -11,6 +12,8 @@ final class DebugBridge {
     private let island: IslandController
     private let settings: SettingsStore
     private var backdrop: NSWindow?
+    private var idleCheck: Task<Void, Never>?
+    private var benchmark: Task<Void, Never>?
     private var observer: NSObjectProtocol?
 
     init?(island: IslandController, settings: SettingsStore) {
@@ -26,6 +29,8 @@ final class DebugBridge {
 
     /// Stops listening (called when the island is torn down) (Codex r2 #8).
     func invalidate() {
+        benchmark?.cancel()
+        stopIdleCheck()
         if let observer { DistributedNotificationCenter.default().removeObserver(observer) }
         observer = nil
         showBackdrop(false)
@@ -36,6 +41,21 @@ final class DebugBridge {
         guard UserDefaults.standard.bool(forKey: "DebugCommands") else { return }
         let parts = command.split(separator: ":").map(String.init)
         switch parts.first {
+        case "animation-check":
+            let cycles = parts.count == 1 ? 50 : Int(parts[1]) ?? 0
+            if (1...50).contains(cycles) { startAnimationCheck(cycles) }
+        case "animation-check-stop": benchmark?.cancel()
+        case "idle-check":
+            stopIdleCheck()
+            if parts.last == "on", benchmark == nil {
+                island.hub.hidesNowPlayingForIdleCheck = true
+                idleCheck = Task { @MainActor [weak self] in
+                    do { try await Task.sleep(for: .seconds(620)) } catch { return }
+                    self?.stopIdleCheck()
+                }
+            }
+        case "media-diagnostics":
+            UserDefaults.standard.set(island.hub.mediaDiagnostics, forKey: "LastMediaDiagnostics")
         case "shelf-drop-target": island.send(.fileDragApproached)
         case "shelf-cancel": island.send(.fileDragExited)
         case "external-pill":
@@ -103,6 +123,59 @@ final class DebugBridge {
         case "backdrop-on": showBackdrop(true, white: 0.55)
         case "backdrop-off": showBackdrop(false)
         default: NSLog("NotchIsland debug: unknown command \(command)")
+        }
+    }
+
+    private func stopIdleCheck() {
+        idleCheck?.cancel()
+        idleCheck = nil
+        if island.hub.hidesNowPlayingForIdleCheck { island.hub.hidesNowPlayingForIdleCheck = false }
+    }
+
+    /// One signposted interval, counted at the state machine after each real open and close.
+    private func startAnimationCheck(_ cycles: Int) {
+        guard benchmark == nil, !island.machine.isFullScreen else { return }
+        stopIdleCheck()
+        benchmark = Task { @MainActor in
+            island.isMeasuringAnimation = true
+            defer {
+                island.isMeasuringAnimation = false
+                island.updateMouseHandling()
+                benchmark = nil
+            }
+            let log = OSLog(subsystem: "dev.notchisland.app", category: .pointsOfInterest)
+            let id = OSSignpostID(log: log)
+            let sample = island.hub.sampleNowPlaying
+            let style = island.compactOverride
+            let tab = island.machine.lastTab
+            defer {
+                island.close()
+                island.send(.selectTab(tab))
+                island.compactOverride = style
+                island.hub.sampleNowPlaying = sample
+            }
+            island.send(.escape)
+            island.close()
+            run("sample-track")
+            run("wings:40:40")
+            island.send(.selectTab(.now))
+            do { try await Task.sleep(for: .seconds(0.8)) } catch { return }
+            var count = 0
+            os_signpost(.begin, log: log, name: "Island animation check", signpostID: id)
+            for cycle in 0..<cycles {
+                guard island.presentation == .compact else { break }
+                island.togglePinned()
+                guard island.presentation == .expanded(.pinned, .now) else { break }
+                // Every fifth open reverses in flight. Other transitions have time to settle.
+                do { try await Task.sleep(for: .milliseconds(cycle.isMultiple(of: 5) ? 150 : 550)) } catch { break }
+                guard island.presentation == .expanded(.pinned, .now) else { break }
+                island.togglePinned()
+                do { try await Task.sleep(for: .milliseconds(550)) } catch { break }
+                guard island.presentation == .compact else { break }
+                count += 1
+            }
+            os_signpost(.end, log: log, name: "Island animation check", signpostID: id, "cycles=%d", count)
+            UserDefaults.standard.set(count, forKey: "LastAnimationCheckCycles")
         }
     }
 

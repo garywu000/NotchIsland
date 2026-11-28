@@ -13,6 +13,9 @@ struct IslandSilhouette: Shape {
     var minBodyWidth: CGFloat = 0
     var minHeight: CGFloat = 0
     var isFloating = false
+    /// The drawing disappears once the animated footprint fits behind the hardware.
+    /// Hit testing leaves this unset so the physical notch can still open the island.
+    var hardwareTolerance: CGFloat?
 
     var animatableData: AnimatablePair<CGFloat, CGFloat> {
         get { AnimatablePair(bottomRadius, earRadius) }
@@ -24,6 +27,12 @@ struct IslandSilhouette: Shape {
             return RoundedRectangle(cornerRadius: bottomRadius, style: .continuous).path(in: proposed)
         }
         let ear0 = max(0, earRadius)
+        if let tolerance = hardwareTolerance,
+           ear0 <= tolerance,
+           proposed.width <= minBodyWidth + tolerance,
+           proposed.height <= minHeight + tolerance {
+            return Path()
+        }
         let bodyW = max(proposed.width - 2 * ear0, minBodyWidth)
         let rect = CGRect(x: proposed.midX - bodyW / 2 - ear0, y: proposed.minY,
                           width: bodyW + 2 * ear0, height: max(proposed.height, minHeight))

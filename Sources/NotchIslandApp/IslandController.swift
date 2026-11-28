@@ -43,7 +43,27 @@ struct Motion {
 /// Owns the interaction state machine and connects it to real input, timers, haptics and the panel.
 @MainActor @Observable
 final class IslandController: TrayHost {
-    private(set) var machine: IslandStateMachine
+    @ObservationIgnored private var storedMachine: IslandStateMachine
+    private(set) var machine: IslandStateMachine {
+        get {
+            access(keyPath: \.machine)
+            return storedMachine
+        }
+        set {
+            // Pointer samples and dwell bookkeeping must advance without invalidating every
+            // SwiftUI view that reads the island. Publish only changes visible to observers.
+            let old = storedMachine
+            if old.presentation == newValue.presentation, old.stretch == newValue.stretch,
+               old.compactStyle == newValue.compactStyle, old.currentTransient == newValue.currentTransient,
+               old.lastTab == newValue.lastTab, old.expandedHeight == newValue.expandedHeight,
+               old.hasLiveActivity == newValue.hasLiveActivity, old.isFullScreen == newValue.isFullScreen {
+                storedMachine = newValue
+            } else {
+                withMutation(keyPath: \.machine) { storedMachine = newValue }
+            }
+        }
+    }
+    @ObservationIgnored var isMeasuringAnimation = false
     let geometry: NotchGeometry
     let displayID: CGDirectDisplayID
     /// Launch "ready" breath (design review #10): briefly draws the anticipation size.
@@ -115,7 +135,7 @@ final class IslandController: TrayHost {
         _ = m.send(.fullScreenChanged(fullScreen))
         _ = m.send(.compactStyleChanged(geometry.isFloating ? .wings(leading: 50, trailing: 50) : .chin))   // nothing measured yet: never start with wings (Codex r2 #2)
         _ = m.send(.preferencesChanged(hub.settings.interaction, disabledPopups: hub.settings.disabledPopups))
-        self.machine = m
+        self.storedMachine = m
         self.panel = IslandPanel(geometry: geometry)
         let host = NSHostingView(rootView: IslandRootView(controller: self))
         host.safeAreaRegions = []
@@ -164,7 +184,7 @@ final class IslandController: TrayHost {
 
     /// Pop-ups: shown by the state machine; announced for VoiceOver because they replace system HUDs.
     func showTransient(_ event: TransientEvent) {
-        guard hub.settings.shows(event.kind) else { return }
+        guard !isMeasuringAnimation, hub.settings.shows(event.kind) else { return }
         send(.transient(event))
         guard machine.currentTransient == event else { return }   // rejected by priority: don't announce (review #12)
         NSAccessibility.post(element: panel, notification: .announcementRequested,
@@ -207,6 +227,12 @@ final class IslandController: TrayHost {
     // MARK: Input → state machine → effects
 
     func send(_ input: IslandInput) {
+        if isMeasuringAnimation {
+            switch input {
+            case .pointerMoved, .click, .fileDragApproached, .scroll: return
+            default: break
+            }
+        }
         if machine.isFullScreen, case .pointerMoved = input { return }
         let before = machine.presentation
         let beforeSpec = spec
@@ -280,8 +306,8 @@ final class IslandController: TrayHost {
     }
 
     /// Clicks pass through everywhere except the island itself.
-    private func updateMouseHandling() {
-        let ignore = !pointerOverIsland
+    func updateMouseHandling() {
+        let ignore = isMeasuringAnimation || !pointerOverIsland
         if panel.ignoresMouseEvents != ignore { panel.ignoresMouseEvents = ignore }
     }
 
