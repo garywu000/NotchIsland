@@ -47,6 +47,7 @@ enum PrivacyCopy {
                 parts.append("Microphone in use by \(appList)")
             }
         }
+        if usage.microphoneOn && usage.microphoneMuteState == .unknown { parts.append("Mute state unavailable") }
         if usage.cameraOn {
             if let likely = usage.cameraLikelyApp {
                 let trimmed = likely.name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -250,13 +251,14 @@ struct PrivacyInUseRow: View {
 
     private var muteButton: some View {
         let muted = usage.microphoneMuted
+        let unknown = usage.microphoneMuteState == .unknown
         return Button {
             muteError = onToggleMute() ? nil : (muted ? "Couldn't unmute" : "Couldn't mute")
         } label: {
             HStack(spacing: 4) {
                 Image(systemName: muted ? "mic.fill" : "mic.slash.fill")
                     .font(.system(size: 9.5, weight: .bold))
-                Text(muteError ?? (muted ? "Unmute" : "Mute"))
+                Text(unknown ? "Mute" : (muteError ?? (muted ? "Unmute" : "Mute")))
                     .font(.system(size: 11, weight: .semibold))
             }
             .foregroundStyle(muted ? Color.black : Color.orange)
@@ -272,7 +274,8 @@ struct PrivacyInUseRow: View {
             .contentShape(Capsule())
         }
         .buttonStyle(IslandPressButtonStyle())
-        .disabled(!canMute)
+        .disabled(!canMute || unknown)
+        .help(unknown ? "Mute state unavailable" : (muted ? "Unmute microphone" : "Mute microphone"))
         .task(id: muteError) {
             guard muteError != nil else { return }
             do { try await Task.sleep(for: .seconds(4)) } catch { return }

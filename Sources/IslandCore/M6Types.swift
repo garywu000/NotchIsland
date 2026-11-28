@@ -10,20 +10,28 @@ public struct CaptureApp: Hashable, Sendable, Codable {
     public init(pid: Int32, bundleID: String?, name: String) { self.pid = pid; self.bundleID = bundleID; self.name = name }
 }
 
+public enum InputMuteState: Hashable, Sendable {
+    case muted, unmuted, unknown
+}
+
 /// What is capturing right now. `cameraLikelyApp` is a guess and must be labelled as such in the UI.
 public struct PrivacyUsage: Hashable, Sendable {
     public var microphoneApps: [CaptureApp]
-    /// The input device is running but no process could be attributed (fallback path without process objects).
+    /// Input activity whose physical microphone use or process attribution cannot be confirmed.
     public var microphoneInUseUnattributed: Bool
     public var cameraOn: Bool
     public var cameraLikelyApp: CaptureApp?
     public var cameraSharedWithMirror: Bool
     public var screenRecording: Bool
-    public var microphoneMuted: Bool
+    public var microphoneMuteState: InputMuteState
+    public var microphoneMuted: Bool {
+        get { microphoneMuteState == .muted }
+        set { microphoneMuteState = newValue ? .muted : .unmuted }
+    }
     public init(microphoneApps: [CaptureApp] = [], microphoneInUseUnattributed: Bool = false, cameraOn: Bool = false, cameraLikelyApp: CaptureApp? = nil,
-                screenRecording: Bool = false, microphoneMuted: Bool = false, cameraSharedWithMirror: Bool = false) {
+                screenRecording: Bool = false, microphoneMuted: Bool = false, cameraSharedWithMirror: Bool = false, microphoneMuteState: InputMuteState? = nil) {
         self.microphoneApps = microphoneApps; self.microphoneInUseUnattributed = microphoneInUseUnattributed; self.cameraOn = cameraOn; self.cameraLikelyApp = cameraLikelyApp
-        self.cameraSharedWithMirror = cameraSharedWithMirror; self.screenRecording = screenRecording; self.microphoneMuted = microphoneMuted
+        self.cameraSharedWithMirror = cameraSharedWithMirror; self.screenRecording = screenRecording; self.microphoneMuteState = microphoneMuteState ?? (microphoneMuted ? .muted : .unmuted)
     }
     public var microphoneOn: Bool { !microphoneApps.isEmpty || microphoneInUseUnattributed }
     public var isEmpty: Bool { !microphoneOn && !cameraOn && !screenRecording }

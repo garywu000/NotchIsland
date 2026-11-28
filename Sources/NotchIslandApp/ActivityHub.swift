@@ -20,6 +20,7 @@ final class ActivityHub {
     @ObservationIgnored lazy var quickControls = QuickControlsService(privacy: privacy, activityAPI: activityAPI)
     var privacyUsage: PrivacyUsage { settings.privacyIndicatorEnabled ? privacy.usage : .none }
     @ObservationIgnored private var controlObservers: [NSObjectProtocol] = []
+    @ObservationIgnored private var appActivationObserver: NSObjectProtocol?
     @ObservationIgnored lazy var screenshots = ScreenshotService(shelf: shelf)
     private(set) var settings = AppSettings()
     private(set) var center = ActivityCenter()
@@ -115,6 +116,9 @@ final class ActivityHub {
                 MainActor.assumeIsolated { self?.quickControls.refresh() }
             })
         }
+        appActivationObserver = NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.quickControls.refresh() }
+        }
         screenshots.start(settings: settings)
         listen(activityAPI.updates) { hub, activities in
             hub.center.setExternalActivities(activities)
@@ -170,6 +174,8 @@ final class ActivityHub {
         quickControls.stop(); privacy.stop()
         for observer in controlObservers { NSWorkspace.shared.notificationCenter.removeObserver(observer) }
         controlObservers = []
+        if let appActivationObserver { NotificationCenter.default.removeObserver(appActivationObserver) }
+        appActivationObserver = nil
         clipboard.stop(); activityAPI.stop(); camera.setMirrorVisible(false); screenshots.stop()
         tasks.forEach { $0.cancel() }
         tasks.removeAll()

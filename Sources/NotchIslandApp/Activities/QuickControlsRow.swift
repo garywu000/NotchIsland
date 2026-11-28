@@ -127,6 +127,7 @@ private struct QuickControlButton: View {
     private var caption: String {
         switch state.control {
         case .muteMicrophone:
+            if state.availability == .unavailable("Mute state unavailable") { return "Mute" }
             return state.isOn ? "Muted" : state.control.shortCaption
         case .keepAwake, .focus:
             if state.isOn, let detail = state.detail, !detail.isEmpty {
@@ -176,10 +177,10 @@ private struct QuickControlButton: View {
                 suppressNextTap = false
                 return
             }
-            if needsAttention {
-                onOpenSettings()
-            } else if isAvailable {
-                onToggle()
+            switch state.availability {
+            case .needsSetup: onOpenSettings()
+            case .available, .needsPermission: onToggle()
+            case .unavailable: break
             }
         } label: {
             VStack(spacing: 3) {
@@ -299,7 +300,8 @@ private struct QuickControlButton: View {
     }
 
     private var accessibilityHint: String {
-        if needsAttention { return "Opens Settings" }
+        if case .needsSetup = state.availability { return "Opens Settings" }
+        if case .needsPermission = state.availability { return "Retries permission, then opens Settings if needed" }
         if state.control == .keepAwake && isAvailable {
             return "Click to toggle, or right-click to choose duration"
         }

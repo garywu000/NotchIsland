@@ -20,6 +20,8 @@ import Testing
     ]
     let apps = CaptureMapping.microphoneApps(processes, ownPID: 11) { $0 == 10 ? zoom : nil }
     #expect(apps == [zoom, CaptureApp(pid: 12, bundleID: other.bundleID, name: "com.example.other")])
+    #expect(CaptureMapping.hasUnattributedInput(processes, ownPID: 11))
+    #expect(!CaptureMapping.hasUnattributedInput(Array(processes.dropLast()), ownPID: 11))
     #expect(CaptureMapping.microphoneApps([processes[0]], ownPID: 11) { pid in
         CaptureApp(pid: pid, bundleID: nil, name: "Unknown app")
     } == [CaptureApp(pid: 10, bundleID: "us.zoom.xos", name: "us.zoom.xos")])
@@ -29,6 +31,35 @@ import Testing
     #expect(CaptureMapping.likelyCameraApp(cameraOn: true, microphoneApps: apps, frontmost: other) == nil)
 }
 
+@Test func m6AggregateCaptureMapping() {
+    let transports: [AudioObjectID: UInt32] = [
+        1: kAudioDeviceTransportTypeAggregate, 2: kAudioDeviceTransportTypeUSB,
+        3: kAudioDeviceTransportTypeVirtual, 4: kAudioDeviceTransportTypeAggregate
+    ]
+    func resolve(_ members: [AudioObjectID], inputs: [AudioObjectID: Bool]) -> [UInt32] {
+        CaptureMapping.inputTransports(device: 1, transport: { transports[$0] },
+            hasInput: { inputs[$0] }, constituents: { $0 == 1 ? members : [1] })
+    }
+    func process(_ resolved: [UInt32], pid: Int32 = 10) -> CaptureProcess {
+        CaptureProcess(pid: pid, bundleID: "com.example.capture", runningInput: true, inputTransports: resolved)
+    }
+    let physical = process(resolve([2, 3], inputs: [2: true, 3: true]))
+    #expect(CaptureMapping.microphoneApps([physical], ownPID: 11) { _ in nil }.map(\.pid) == [10])
+    #expect(!CaptureMapping.hasUnattributedInput([physical], ownPID: 11))
+
+    let virtualOnly = process(resolve([2, 3], inputs: [2: false, 3: true]))
+    #expect(CaptureMapping.microphoneApps([virtualOnly], ownPID: 11) { _ in nil }.isEmpty)
+    #expect(!CaptureMapping.hasUnattributedInput([virtualOnly], ownPID: 11))
+
+    for unresolved in [resolve([2], inputs: [:]), resolve([], inputs: [:]),
+                       resolve([4], inputs: [1: true, 4: true])] {
+        #expect(CaptureMapping.microphoneApps([process(unresolved)], ownPID: 11) { _ in nil }.isEmpty)
+        #expect(CaptureMapping.hasUnattributedInput([process(unresolved)], ownPID: 11))
+        #expect(!CaptureMapping.hasUnattributedInput([process(unresolved, pid: 11)], ownPID: 11))
+    }
+    #expect(CaptureMapping.hasUnattributedInput([process([])], ownPID: 11))
+}
+
 @Test func m6MuteFallback() throws {
     let name = "M6VolumeTest-" + UUID().uuidString
     let defaults = try #require(UserDefaults(suiteName: name))
@@ -36,22 +67,79 @@ import Testing
     let recovery = MicrophoneVolumeRecovery(defaults: defaults)
     var volume: Float = 0.7
     let muted = recovery.mute(uid: "usb", volume: volume) {
-        #expect(recovery.saved["usb"] == 0.7)
+        #expect(recovery.saved.isEmpty)
         volume = $0
         return true
     }
     #expect(muted)
     #expect(volume == 0 && recovery.saved["usb"] == 0.7)
     let reopened = MicrophoneVolumeRecovery(defaults: try #require(UserDefaults(suiteName: name)))
-    #expect(!reopened.restore(uid: "usb") { _ in false })
+    #expect(!reopened.restore(uid: "usb", currentVolume: nil) { _ in
+        Issue.record("Must not write when the current volume is unknown")
+        return false
+    })
+    #expect(!reopened.restore(uid: "usb", currentVolume: volume) { _ in false })
     #expect(reopened.saved["usb"] == 0.7)
-    #expect(reopened.restore(uid: "usb") { volume = $0; return true })
+    #expect(reopened.restore(uid: "usb", currentVolume: volume) { volume = $0; return true })
     #expect(volume == 0.7 && reopened.saved.isEmpty)
     #expect(!reopened.mute(uid: "usb", volume: volume) { _ in false })
-    #expect(reopened.saved["usb"] == 0.7)
+    #expect(reopened.saved.isEmpty)
+
+    #expect(reopened.mute(uid: "usb", volume: volume) { volume = $0; return true })
+    volume = 0.4 // The user changed gain after the original mute.
+    #expect(reopened.restore(uid: "usb", currentVolume: volume) { _ in
+        Issue.record("Must not overwrite a subsequent user volume change")
+        return false
+    })
+    #expect(volume == 0.4 && reopened.saved.isEmpty)
+
+    #expect(reopened.mute(uid: "usb", volume: volume) { volume = $0; return true })
+    volume = 0.6
+    #expect(reopened.mute(uid: "usb", volume: volume) { volume = $0; return true })
+    #expect(reopened.saved["usb"] == 0.6)
+    #expect(reopened.restore(uid: "usb", currentVolume: volume) { volume = $0; return true })
+    #expect(volume == 0.6)
+}
+
+@Test @MainActor func m6UnknownMuteState() {
     #expect(InputMuteState.read(mute: 1, volume: nil) == .muted)
     #expect(InputMuteState.read(mute: nil, volume: nil) == .unknown)
     #expect(InputMuteState.read(mute: 0, volume: 0) == .muted)
+    #expect(InputMuteState.read(mute: nil, volume: 0.5, muteRequired: true) == .unknown)
+    #expect(InputMuteState.read(mute: 0, volume: nil, volumeRequired: true) == .unknown)
+    #expect(InputMuteState.read(mute: nil, volume: 0.5) == .unmuted)
+    #expect(!InputMuteState.unknown.confirms(false))
+    #expect(!InputMuteState.unknown.confirms(true))
+    #expect(InputMuteState.unmuted.confirms(false))
+    #expect(InputMuteState.muted.confirms(true))
+
+    let privacy = PrivacyMonitor()
+    #expect(privacy.microphoneMuteState == .unknown)
+    #expect(!privacy.canMuteMicrophone)
+    #expect(!privacy.setMicrophoneMuted(false))
+    let service = QuickControlsService(privacy: privacy, activityAPI: ActivityAPIService(),
+        now: Date.init, acquire: { nil }, release: { _ in kIOReturnSuccess })
+    service.refresh()
+    #expect(service.states.first { $0.control == .muteMicrophone }?.availability == .unavailable("Mute state unavailable"))
+    let usage = PrivacyUsage(microphoneInUseUnattributed: true, microphoneMuteState: .unknown)
+    #expect(usage.microphoneMuteState == .unknown)
+    #expect(usage != PrivacyUsage(microphoneInUseUnattributed: true))
+}
+
+@Test func m6CameraDiscoveryAndMirrorDisconnect() {
+    #expect(CameraDiscovery(formats: [false]).isVideo == false)
+    #expect(CameraDiscovery(formats: [false]).incomplete == false)
+    #expect(CameraDiscovery(formats: [nil, false]).incomplete)
+    #expect(CameraDiscovery(formats: [true, nil]).isVideo)
+    #expect(CameraDiscovery(formats: [true, nil]).incomplete)
+    #expect(CameraDiscovery(formats: nil).incomplete)
+    let snapshot = MirrorCameraSnapshot(deviceUID: "camera", wasRunning: true, likelyApp: nil, deviceID: 12)
+    #expect(snapshot.remainsConnected(to: [12], deviceUIDs: ["camera"], completeUIDs: true))
+    #expect(snapshot.remainsConnected(to: [12], deviceUIDs: [], completeUIDs: false))
+    #expect(!snapshot.remainsConnected(to: [13], deviceUIDs: [], completeUIDs: false))
+    #expect(!snapshot.remainsConnected(to: [13], deviceUIDs: ["camera"], completeUIDs: true))
+    #expect(snapshot.matches(id: 12, uid: nil))
+    #expect(!snapshot.matches(id: 13, uid: "camera"))
 }
 
 @Test func m6FinderDesktopRecoveryAcrossLaunches() throws {
@@ -123,19 +211,80 @@ import Testing
 @Test @MainActor func m6KeepAwakeReleaseFailure() async {
     var now = Date(timeIntervalSince1970: 10_000)
     var shouldFail = true
+    var releases: [UInt32] = []
     let activityAPI = ActivityAPIService(now: { now })
     let service = QuickControlsService(privacy: PrivacyMonitor(), activityAPI: activityAPI, now: { now },
-        acquire: { 12 }, release: { _ in shouldFail ? kIOReturnError : kIOReturnSuccess })
+        acquire: { 12 }, release: { id in
+            releases.append(id)
+            return shouldFail ? kIOReturnError : kIOReturnSuccess
+        })
     service.refresh()
     service.startKeepAwake(minutes: 60)
     now.addTimeInterval(3600)
     service.refresh()
+    #expect(releases == [12])
     #expect(service.states.first { $0.control == .keepAwake }?.isOn == true)
     #expect(service.states.first { $0.control == .keepAwake }?.availability == .available)
     #expect(service.lastError[.keepAwake] != nil)
     #expect(activityAPI.activities.first?.id == "keep-awake")
-    shouldFail = false
-    await service.toggle(.keepAwake)
+    for (index, delay) in [1.0, 5.0, 30.0, 60.0, 60.0].enumerated() {
+        now.addTimeInterval(delay - 0.1)
+        service.refresh()
+        #expect(releases.count == index + 1)
+        now.addTimeInterval(0.1)
+        if index == 4 { shouldFail = false }
+        service.refresh()
+        #expect(releases.count == index + 2)
+        if shouldFail {
+            #expect(service.states.first { $0.control == .keepAwake }?.isOn == true)
+            #expect(service.lastError[.keepAwake] != nil)
+        }
+    }
+    #expect(releases.allSatisfy { $0 == 12 })
     #expect(service.states.first { $0.control == .keepAwake }?.isOn == false)
+    #expect(service.lastError[.keepAwake] == nil)
     #expect(activityAPI.activities.isEmpty)
+    service.stop()
+}
+
+@Test @MainActor func m6DarkModePermissionRetry() async {
+    var attempts = 0
+    var opened: [QuickControl] = []
+    let service = QuickControlsService(privacy: PrivacyMonitor(), activityAPI: ActivityAPIService(),
+        now: Date.init, acquire: { nil }, release: { _ in kIOReturnSuccess },
+        automationAllowed: { false }, toggleAppearance: {
+            attempts += 1
+            return attempts < 3 ? -1743 : nil
+        }, openPermissionSettings: { opened.append($0) })
+    defer { service.stop() }
+    service.refresh()
+    await service.toggle(.darkMode)
+    #expect(attempts == 1 && opened.isEmpty)
+    #expect(service.states.first { $0.control == .darkMode }?.availability == .needsPermission("Allow NotchIsland to control System Events"))
+    await service.toggle(.darkMode)
+    #expect(attempts == 2 && opened == [.darkMode])
+    await service.toggle(.darkMode)
+    #expect(attempts == 3 && opened == [.darkMode])
+    #expect(service.states.first { $0.control == .darkMode }?.availability == .available)
+}
+
+@Test @MainActor func m6DarkModePermissionRevalidation() async throws {
+    var attempts = 0
+    let service = QuickControlsService(privacy: PrivacyMonitor(), activityAPI: ActivityAPIService(),
+        now: Date.init, acquire: { nil }, release: { _ in kIOReturnSuccess },
+        automationAllowed: { true }, toggleAppearance: {
+            attempts += 1
+            return -1743
+        }, openPermissionSettings: { _ in Issue.record("Refresh must not open Settings") })
+    defer { service.stop() }
+    service.refresh()
+    await service.toggle(.darkMode)
+    // The non-prompting permission check runs off the main actor.
+    service.refresh()
+    for _ in 0..<100 {
+        if service.states.first(where: { $0.control == .darkMode })?.availability == .available { break }
+        try await Task.sleep(for: .milliseconds(5))
+    }
+    #expect(attempts == 1)
+    #expect(service.states.first { $0.control == .darkMode }?.availability == .available)
 }
