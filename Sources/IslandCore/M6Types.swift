@@ -57,7 +57,14 @@ public struct QuickControlState: Hashable, Sendable {
     /// e.g. "Until 3:40 PM" for Keep Awake, the Focus name.
     public var detail: String?
     public var lastError: String?
-    public init(control: QuickControl, isOn: Bool, availability: Availability = .available, detail: String? = nil, lastError: String? = nil) {
+    /// Timed controls (Keep Awake): when the current session started and when it ends (nil end = until off).
+    public var startedAt: Date?
+    public var endsAt: Date?
+    /// The control's subject is live right now (e.g. the microphone is in use while not muted).
+    public var isLive: Bool = false
+    public init(control: QuickControl, isOn: Bool, availability: Availability = .available, detail: String? = nil, lastError: String? = nil,
+                startedAt: Date? = nil, endsAt: Date? = nil, isLive: Bool = false) {
         self.control = control; self.isOn = isOn; self.availability = availability; self.detail = detail; self.lastError = lastError
+        self.startedAt = startedAt; self.endsAt = endsAt; self.isLive = isLive
     }
 }

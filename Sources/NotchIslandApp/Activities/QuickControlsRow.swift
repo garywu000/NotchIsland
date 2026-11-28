@@ -18,7 +18,7 @@ extension QuickControl {
     var shortCaption: String {
         switch self {
         case .focus: "Focus"
-        case .keepAwake: "Awake"
+        case .keepAwake: "Keep Awake"
         case .muteMicrophone: "Mute Mic"
         case .darkMode: "Dark Mode"
         case .wifi: "Wi‑Fi"
@@ -73,7 +73,7 @@ struct QuickControlsRow: View {
                 }
             }
             .frame(maxWidth: .infinity)
-            .frame(height: 50)
+            .frame(height: 58)
             .overlay(alignment: .top) {
                 if let error = states.compactMap(\.lastError).first {
                     Text(error)
@@ -128,8 +128,10 @@ private struct QuickControlButton: View {
         switch state.control {
         case .muteMicrophone:
             if state.availability == .unavailable("Mute state unavailable") { return "Mute" }
-            return state.isOn ? "Muted" : state.control.shortCaption
-        case .keepAwake, .focus:
+            return state.isOn ? "Mic Muted" : state.control.shortCaption
+        case .keepAwake:
+            return state.isOn ? Self.remainingText(until: state.endsAt, now: Date()) : state.control.shortCaption
+        case .focus:
             if state.isOn, let detail = state.detail, !detail.isEmpty {
                 return detail
             }
@@ -147,6 +149,7 @@ private struct QuickControlButton: View {
             return .white.opacity(isHovered ? 0.16 : 0.09)
         }
         if state.isOn {
+            if state.control == .muteMicrophone { return .orange.opacity(isHovered ? 0.88 : 1.0) }
             return .white.opacity(isHovered ? 0.92 : 1.0)
         }
         return .white.opacity(isHovered ? 0.18 : 0.11)
@@ -160,14 +163,14 @@ private struct QuickControlButton: View {
             return .white.opacity(0.62)
         }
         if state.isOn {
-            return state.control == .muteMicrophone ? .orange : .black
+            return state.control == .muteMicrophone ? .white : .black
         }
         return .white.opacity(isHovered ? 0.96 : 0.86)
     }
 
     private var captionForeground: Color {
         if isUnavailable { return .white.opacity(0.30) }
-        if state.isOn && isAvailable { return .white.opacity(0.90) }
+        if state.isOn && isAvailable { return state.control == .muteMicrophone ? .orange : .white.opacity(0.90) }
         return .white.opacity(isHovered ? 0.78 : 0.56)
     }
 
@@ -183,7 +186,7 @@ private struct QuickControlButton: View {
             case .unavailable: break
             }
         } label: {
-            VStack(spacing: 3) {
+            VStack(spacing: 1) {
                 ZStack {
                     Circle()
                         .fill(circleFill)
@@ -193,20 +196,40 @@ private struct QuickControlButton: View {
                         .font(.system(size: 14.5, weight: .semibold))
                         .foregroundStyle(symbolForeground)
                         .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
+                        .symbolEffect(.bounce, options: .speed(1.4), value: reduceMotion ? false : state.isOn)
+                }
+                .background {
+                    // Keep Awake: a thin ring around the button empties as the session runs out.
+                    if state.control == .keepAwake && state.isOn {
+                        KeepAwakeRing(startedAt: state.startedAt, endsAt: state.endsAt, reduceMotion: reduceMotion)
+                            .frame(width: 43, height: 43)
+                            .transition(.scale(scale: 0.86).combined(with: .opacity))
+                    }
                 }
                 .overlay(alignment: .topTrailing) {
                     if needsAttention {
                         attentionBadge
                             .offset(x: 2, y: -1)
+                    } else if state.control == .muteMicrophone && state.isLive && !state.isOn {
+                        // The microphone is live right now (iPhone-style orange dot).
+                        Circle().fill(.orange).frame(width: 7, height: 7)
+                            .shadow(color: .orange.opacity(0.7), radius: 3)
+                            .offset(x: 1, y: 1)
+                            .transition(.scale.combined(with: .opacity))
                     }
                 }
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: state.isOn)
+                .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.78), value: state.isOn)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: state.isLive)
+                .frame(width: 44, height: 44)
 
                 Text(caption)
                     .font(.system(size: 10, weight: .medium))
+                    .monospacedDigit()
                     .foregroundStyle(captionForeground)
                     .lineLimit(1)
                     .truncationMode(.tail)
+                    .contentTransition(.numericText())
+                    .frame(maxWidth: .infinity)
                     .frame(height: 11)
             }
             .contentShape(Rectangle())
@@ -243,6 +266,13 @@ private struct QuickControlButton: View {
         } else {
             baseButton
         }
+    }
+
+    static func remainingText(until end: Date?, now: Date) -> String {
+        guard let end else { return "On" }
+        let minutes = max(0, Int((end.timeIntervalSince(now) / 60).rounded(.up)))
+        if minutes >= 60 { return minutes % 60 == 0 ? "\(minutes / 60)h left" : "\(minutes / 60)h \(minutes % 60)m left" }
+        return "\(minutes)m left"
     }
 
     private var attentionBadge: some View {
@@ -362,5 +392,30 @@ private final class KeepAwakeMenuTarget: NSObject {
 
     @objc func turnOff(_ sender: NSMenuItem) {
         onTurnOff()
+    }
+}
+
+/// Remaining-time ring for Keep Awake; a faint full ring when it runs until turned off.
+private struct KeepAwakeRing: View {
+    let startedAt: Date?
+    let endsAt: Date?
+    let reduceMotion: Bool
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 20)) { context in
+            let fraction: Double = {
+                guard let startedAt, let endsAt, endsAt > startedAt else { return 1 }
+                return min(1, max(0, endsAt.timeIntervalSince(context.date) / endsAt.timeIntervalSince(startedAt)))
+            }()
+            ZStack {
+                Circle().stroke(.white.opacity(0.14), lineWidth: 2)
+                Circle()
+                    .trim(from: 0, to: fraction)
+                    .stroke(.white.opacity(endsAt == nil ? 0.45 : 0.95), style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.6), value: fraction)
+            }
+        }
+        .accessibilityHidden(true)
     }
 }

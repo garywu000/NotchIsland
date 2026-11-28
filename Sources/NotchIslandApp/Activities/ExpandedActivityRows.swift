@@ -43,6 +43,7 @@ private struct IdentifiedActivity: Identifiable {
 }
 
 struct NowTabView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let activities: [LiveActivity]
     let showCalendarConnect: Bool
     let showTimerPresets: Bool
@@ -112,6 +113,7 @@ struct NowTabView: View {
                         return controller?.hub.privacy.setMicrophoneMuted(!privacy.microphoneMuted) == true
                     }
                 }
+                .transition(.move(edge: .top).combined(with: .opacity))
             }
 
             if !hasNowPlaying && !urgentEventFirst {
@@ -218,6 +220,8 @@ struct NowTabView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
+        // The in-use row slides in from the top; the card's own spring grows the island to match.
+        .animation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.86), value: resolvedPrivacyUsage.isEmpty)
         .onAppear {
             controller?.hub.quickControls.refresh()
         }

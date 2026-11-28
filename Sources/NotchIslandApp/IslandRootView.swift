@@ -401,7 +401,8 @@ private struct CompactActivity: View {
         case let .timer(info)?: TimerCompactView(info: info, style: style, notchWidth: notchWidth) { dots(usage) }
         case let .upcomingEvent(info)?: EventCompactView(info: info, style: style, notchWidth: notchWidth) { dots(usage) }
         case let .external(info)?: ExternalActivityCompactView(info: info, style: style, notchWidth: notchWidth) { dots(usage) }
-        case nil: Color.clear
+        case nil:
+            if usage.isEmpty { Color.clear } else { PrivacyCompactView(usage: usage, style: style, notchWidth: notchWidth) }
         }
     }
 

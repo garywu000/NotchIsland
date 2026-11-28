@@ -75,6 +75,7 @@ enum PrivacyCopy {
 
 /// Compact iPhone-style privacy indicator dots (green = camera, orange = microphone).
 struct PrivacyDotsView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let usage: PrivacyUsage
     var dotSize: CGFloat = 6
     var spacing: CGFloat = 3
@@ -90,14 +91,21 @@ struct PrivacyDotsView: View {
             HStack(spacing: spacing) {
                 if usage.cameraOn {
                     dot(color: .green, opacity: 1.0)
+                        .transition(.scale(scale: 0.2).combined(with: .opacity))
                 }
                 if usage.microphoneOn {
                     dot(color: .orange, opacity: usage.microphoneMuted ? 0.55 : 1.0)
+                        .transition(.scale(scale: 0.2).combined(with: .opacity))
                 }
                 if usage.screenRecording {
                     dot(color: .red, opacity: 1.0)
+                        .transition(.scale(scale: 0.2).combined(with: .opacity))
                 }
             }
+            // Dots pop in like iOS's, and dim (not vanish) when the microphone is muted.
+            .animation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.62), value: usage.cameraOn)
+            .animation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.62), value: usage.microphoneOn)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: usage.microphoneMuted)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(PrivacyCopy.accessibilitySummary(for: usage))
         }
