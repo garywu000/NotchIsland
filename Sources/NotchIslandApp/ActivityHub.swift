@@ -1,5 +1,6 @@
 import AppKit
 import EventKit
+import CoreBluetooth
 import ApplicationServices
 import IslandCore
 import IslandPlatform
@@ -87,6 +88,7 @@ final class ActivityHub {
                 if self.island != nil, !self.keys.isActive, AXIsProcessTrusted() { self.keys.start() }
                 self.reconcileTimer()
                 self.reconcileCalendarAccess()
+                if CBManager.authorization == .allowedAlways { self.bluetooth.start() }
                 self.changed()
             }
         }
@@ -244,6 +246,12 @@ final class ActivityHub {
             NSWorkspace.shared.openApplication(at: url, configuration: .init())
         }
         island?.close()
+    }
+
+    func requestBluetoothAccess() {
+        if CBManager.authorization == .denied || CBManager.authorization == .restricted {
+            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Bluetooth") { NSWorkspace.shared.open(url) }
+        } else { bluetooth.start(requestPermission: true) }
     }
 
     func connectCalendar() {

@@ -12,6 +12,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let hub = ActivityHub()
     private let settings = SettingsStore()
     private let settingsWindow = SettingsWindow()
+    private let onboarding = OnboardingWindow()
     private var debug: DebugBridge?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -31,6 +32,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.delegate = self
         item.menu = menu
         statusItem = item
+        if !settings.value.onboardingCompleted { openOnboarding() }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -60,6 +62,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(withTitle: info, action: nil, keyEquivalent: "")
         menu.addItem(.separator())
         add(menu, "Settings…", #selector(openSettings), ",", enabled: true)
+        add(menu, "Permission Guide…", #selector(openOnboarding), "", enabled: true)
         let live = island?.machine.hasLiveActivity ?? false
         add(menu, live ? "End demo activity" : "Start demo activity", #selector(toggleDemo), "d", enabled: hasNotch)
         add(menu, island?.presentation.isExpanded == true ? "Close island" : "Pin open", #selector(togglePinned), "p", enabled: hasNotch)
@@ -101,6 +104,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard let tray = island?.tray else { return }
         if tray.tucking { tray.showTuckedIcons() } else { tray.setTucking(true) }
     }
+
+    @objc private func openOnboarding() { onboarding.show(store: settings, hub: hub) }
 
     @objc private func openSettings() { settingsWindow.show(store: settings, hub: hub) }
 
