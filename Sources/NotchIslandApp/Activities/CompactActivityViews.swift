@@ -42,48 +42,63 @@ struct TimerCompactView: View {
     let notchWidth: CGFloat
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 0.5)) { ctx in
-            let remaining = info.remaining(at: ctx.date)
-            let text = ActivityFormat.timerCompact(remaining)
+        if info.isPaused {
+            compactContent(at: .now)
+        } else {
+            TimelineView(.periodic(from: .now, by: 0.5)) { ctx in
+                compactContent(at: ctx.date)
+            }
+        }
+    }
 
-            CompactSlotLayout(style: style, notchWidth: notchWidth) {
-                Image(systemName: MediaSymbols.timer)
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(.orange)
-            } trailing: {
+    private func compactContent(at date: Date) -> some View {
+        let paused = info.isPaused
+        let remaining = info.remaining(at: date)
+        let text = ActivityFormat.timerCompact(remaining)
+        let tint = Color.orange.opacity(paused ? 0.65 : 1.0)
+        let symbol = paused ? MediaSymbols.pause : MediaSymbols.timer
+        let title = info.label.isEmpty ? "Timer" : info.label
+        let accessibilityText = paused
+            ? "\(title), \(text) remaining, paused"
+            : "\(title), \(text) remaining"
+
+        return CompactSlotLayout(style: style, notchWidth: notchWidth) {
+            Image(systemName: symbol)
+                .font(.system(size: paused ? 12 : 14, weight: .semibold))
+                .foregroundStyle(tint)
+        } trailing: {
+            Text(text)
+                .font(.system(size: 13, weight: .semibold, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(tint)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+        } singleWing: {
+            HStack(spacing: 3) {
+                Image(systemName: symbol)
+                    .font(.system(size: paused ? 10 : 11, weight: .semibold))
+                    .foregroundStyle(tint)
                 Text(text)
-                    .font(.system(size: 13, weight: .semibold, design: .rounded))
+                    .font(.system(size: 12, weight: .semibold, design: .rounded))
                     .monospacedDigit()
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(tint)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
-            } singleWing: {
-                HStack(spacing: 3) {
-                    Image(systemName: MediaSymbols.timer)
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.orange)
-                    Text(text)
-                        .font(.system(size: 12, weight: .semibold, design: .rounded))
-                        .monospacedDigit()
-                        .foregroundStyle(.orange)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                }
-            } chin: {
-                HStack(spacing: 4) {
-                    Image(systemName: MediaSymbols.timer)
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(.orange)
-                    Text(text)
-                        .font(.system(size: 12, weight: .semibold, design: .rounded))
-                        .monospacedDigit()
-                        .foregroundStyle(.orange)
-                        .lineLimit(1)
-                }
             }
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel("\(info.label.isEmpty ? "Timer" : info.label), \(text) remaining")
+        } chin: {
+            HStack(spacing: 4) {
+                Image(systemName: symbol)
+                    .font(.system(size: paused ? 10.5 : 11.5, weight: .semibold))
+                    .foregroundStyle(tint)
+                Text(text)
+                    .font(.system(size: 12, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(tint)
+                    .lineLimit(1)
+            }
         }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(accessibilityText)
     }
 }
 

@@ -151,6 +151,27 @@ final class ActivityHub {
         changed()
     }
 
+    /// M3: pause freezes the remaining time; resume sets a new end date from it.
+    func pauseResumeTimer() {
+        guard case var .timer(info)? = center.activities[.timer] else { return }
+        if let left = info.pausedRemaining {
+            info.endDate = Date().addingTimeInterval(left)
+            info.pausedRemaining = nil
+            info.pausedAt = nil
+            center.update(.timer(info), now: .now)
+            timerFinish?.cancel()
+            let item = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.timerFinished(info) } }
+            timerFinish = item
+            DispatchQueue.main.asyncAfter(deadline: .now() + left, execute: item)
+        } else {
+            info.pausedRemaining = info.remaining(at: .now)
+            info.pausedAt = .now
+            timerFinish?.cancel()
+            center.update(.timer(info), now: .now)
+        }
+        changed()
+    }
+
     func cancelTimer() {
         timerFinish?.cancel()
         center.remove(.timer)

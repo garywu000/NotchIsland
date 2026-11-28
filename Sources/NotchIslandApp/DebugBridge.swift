@@ -60,6 +60,7 @@ final class DebugBridge {
         case "sample-off": island.hub.sampleNowPlaying = nil
         case "timer": island.hub.startTimer(parts.count > 1 ? Double(parts[1]) ?? 300 : 300)
         case "timer-cancel": island.hub.cancelTimer()
+        case "timer-pause": island.hub.pauseResumeTimer()
         case "transient":   // e.g. transient:volume:0.6, transient:charging, transient:bluetooth …
             let v = parts.count > 2 ? Double(parts[2]) ?? 0.6 : 0.6
             let event: TransientEvent? = switch parts.dropFirst().first {
@@ -72,6 +73,8 @@ final class DebugBridge {
             case "bluetooth": .bluetoothConnected(name: "AirPods Pro", symbol: "airpods.pro", batteryPercent: 85)
             case "input": .inputSource(name: "Pinyin – Simplified", shortName: "拼")
             case "done": .timerFinished(label: "5 min")
+            case "full": .fullyCharged(percent: 100)
+            case "hold": .notCharging(percent: 80)
             default: nil
             }
             if let event { island.showTransient(event) }

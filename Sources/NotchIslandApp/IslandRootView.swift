@@ -309,6 +309,7 @@ extension ExpandedView {
                     showTimerPresets = false
                     hub.startTimer(duration)
                 },
+                pauseResumeTimer: { hub.pauseResumeTimer() },
                 cancelTimer: { hub.cancelTimer() },
                 join: { hub.join($0) },
                 openCalendar: { hub.openCalendar() },
@@ -317,7 +318,20 @@ extension ExpandedView {
                 interacted: { controller.send(.backgroundTapped) }))   // using a control pins a hover-opened island
             .padding(.horizontal, 22)   // one grid with the header (QA #2)
         } else {
-            EmptyStateView(tab: tab)
+            if tab == .menuBar {
+                let tray = controller.tray
+                MenuBarTabView(state: tray.state, actions: MenuBarTabActions(
+                    open: { tray.open($0) },
+                    setTucking: { tray.setTucking($0) },
+                    placeDivider: { tray.placeDivider() },
+                    openAccessibilitySettings: { tray.openAccessibilitySettings() },
+                    dividerPlaced: { tray.confirmDividerPlaced() },
+                    interacted: { controller.send(.backgroundTapped) }))
+                .padding(.horizontal, 22)
+                .onAppear { tray.refresh() }
+            } else {
+                EmptyStateView(tab: tab)
+            }
         }
     }
 }
