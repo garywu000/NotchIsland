@@ -49,6 +49,7 @@ private struct OnboardingView: View {
     @State private var page: Page = .permissions
     @State private var refresh = Date.now
     @State private var showManagedScreenshotsSheet = false
+    @State private var managedScreenshots = ManagedScreenshotConfirmation()
     private let clock = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
     var body: some View {
@@ -77,8 +78,7 @@ private struct OnboardingView: View {
             ManagedScreenshotsConfirmationSheet(
                 onCancel: { showManagedScreenshotsSheet = false },
                 onConfirm: {
-                    Task { await hub.screenshots.enableManaged() }
-                    store.value.screenshotsManaged = true
+                    Task { await managedScreenshots.enable(hub.screenshots) }
                     showManagedScreenshotsSheet = false
                 }
             )
@@ -147,8 +147,7 @@ private struct OnboardingView: View {
                     Spacer(minLength: 8)
                     if store.value.screenshotsManaged {
                         Button("Restore") {
-                            hub.screenshots.restoreDefaults()
-                            store.value.screenshotsManaged = false
+                            managedScreenshots.restore(hub.screenshots)
                         }
                     } else {
                         Button("Set Up…") {
@@ -193,6 +192,9 @@ private struct OnboardingView: View {
                 )
             }
 
+            if let error = managedScreenshots.error {
+                Text(error).font(.caption).foregroundStyle(.red)
+            }
             Text("You can also disable Screenshot Inbox or adjust the tidy-up schedule anytime in Settings.")
                 .font(.caption).foregroundStyle(.secondary)
             Spacer(minLength: 0)

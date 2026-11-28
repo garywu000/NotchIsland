@@ -89,9 +89,14 @@ import Testing
 @MainActor private final class FakeScreenshotPreferences: ScreenshotPreferences {
     var value: AppSettings.ScreenshotDefaults
     var reloads = 0
+    var rejectWrites = false
     init(_ value: AppSettings.ScreenshotDefaults) { self.value = value }
     func read() -> AppSettings.ScreenshotDefaults { value }
-    func write(_ value: AppSettings.ScreenshotDefaults) -> Bool { self.value = value; return true }
+    func write(_ value: AppSettings.ScreenshotDefaults) -> Bool {
+        guard !rejectWrites else { return false }
+        self.value = value
+        return true
+    }
     func reloadSystemUI() { reloads += 1 }
 }
 
@@ -106,12 +111,27 @@ import Testing
         let service = ScreenshotService(directory: root, preferences: preferences, home: root)
         service.settingsStore = store
         service.applySettings(store.value)
-        #expect(await service.enableManaged())
+        let confirmation = ManagedScreenshotConfirmation()
+        preferences.rejectWrites = true
+        await confirmation.enable(service)
+        #expect(confirmation.error == "Couldn't change the screenshot settings.")
+        #expect(!store.value.screenshotsManaged)
+        preferences.rejectWrites = false
+        await confirmation.enable(service)
+        #expect(confirmation.error == nil)
+        #expect(store.value.screenshotsManaged)
         #expect(preferences.value.location == root.appendingPathComponent("Screenshots").path)
         #expect(preferences.value.showThumbnail == false)
         #expect(SettingsStore(file: file).value.screenshotPreviousDefaults == previous)
         #expect(preferences.reloads == 0)
-        #expect(service.restoreDefaults())
+        preferences.rejectWrites = true
+        confirmation.restore(service)
+        #expect(confirmation.error == "Couldn't change the screenshot settings.")
+        #expect(store.value.screenshotsManaged)
+        #expect(store.value.screenshotPreviousDefaults == previous)
+        preferences.rejectWrites = false
+        confirmation.restore(service)
+        #expect(confirmation.error == nil)
         #expect(preferences.value == previous)
         #expect(store.value.screenshotPreviousDefaults == nil)
         #expect(!store.value.screenshotsManaged)
@@ -159,4 +179,169 @@ import Testing
     item.setString("file:///tmp/sample.png", forType: .fileURL)
     service.capture(items: [text, item], source: nil)
     #expect(service.entries.first?.kind == .files)
+}
+
+@Test @MainActor func m5CameraPermissionAfterCollapse() async {
+    var authorization = CameraMirrorService.Authorization.notDetermined
+    var permission: CheckedContinuation<Void, Never>?
+    let service = CameraMirrorService(authorizationStatus: { authorization }, accessRequest: {
+        await withCheckedContinuation { permission = $0 }
+    })
+    service.setMirrorVisible(true)
+    let task = Task { await service.requestAccess() }
+    while permission == nil { await Task.yield() }
+    service.setMirrorVisible(false)
+    authorization = .authorized
+    permission?.resume()
+    await task.value
+    #expect(service.authorization == .authorized)
+    #expect(!service.mirrorVisible)
+    #expect(!service.isRunning)
+}
+
+@Test @MainActor func m5SafeActivityOpening() {
+    for name in ["test.app", "test.command", "test.sh", "test.pkg", "executable"] {
+        let file = URL(fileURLWithPath: "/tmp/" + name)
+        #expect(SafeURLOpener.activityAction(for: file) == .reveal(file))
+    }
+    for raw in ["zoommtg://zoom.us/join?confno=123", "msteams:/l/meetup-join/x", "custom://run", "javascript:alert(1)", "file://remote/tmp/a"] {
+        let url = URL(string: raw)!
+        #expect(SafeURLOpener.activityAction(for: url) == nil)
+        var request = URLComponents(string: "notchisland://activity")!
+        request.queryItems = [.init(name: "id", value: "x"), .init(name: "title", value: "X"), .init(name: "open", value: raw)]
+        #expect(ExternalActivityRequest.parse(request.url!) == .failure(.invalidOpenURL))
+    }
+    let web = URL(string: "https://example.com")!
+    #expect(SafeURLOpener.activityAction(for: web) == .browser(web))
+    #expect(CalendarService.webJoinURL(for: URL(string: "zoommtg://zoom.us/join?confno=123&pwd=abc")!)?.absoluteString == "https://zoom.us/j/123?pwd=abc")
+}
+
+@Test @MainActor func m5ClipboardSourceSwitchRace() {
+    let service = ClipboardHistoryService(directory: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+    let excluded = ClipboardHistoryService.SourceApp(pid: 11, bundleID: "com.1password.1password")
+    let first = ClipboardHistoryService.SourceApp(pid: 12, bundleID: "com.example.first")
+    let second = ClipboardHistoryService.SourceApp(pid: 13, bundleID: "com.example.second")
+    let item = NSPasteboardItem()
+    item.setString("Secret", forType: .string)
+    func process(_ app: ClipboardHistoryService.SourceApp) {
+        service.processChange(frontmost: app) { source in
+            service.capture(items: [item], source: source)
+        }
+    }
+    service.resetSources(excluded)
+    service.recordActivation(first)
+    process(first)
+    #expect(service.entries.isEmpty)
+    service.recordActivation(second)
+    process(second)
+    #expect(service.entries.isEmpty)
+    process(second)
+    #expect(service.entries.first?.sourceBundleID == second.bundleID)
+}
+
+@Test @MainActor func m5ClipboardDiskConsentAndRepresentationLimits() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let service = ClipboardHistoryService(directory: root)
+    let item = NSPasteboardItem()
+    item.setString("small", forType: .string)
+    item.setData(Data(count: 21_000_001), forType: .rtf)
+    service.capture(items: [item], source: nil)
+    let id = try #require(service.entries.first?.id)
+    let payload = root.appendingPathComponent(id.uuidString).appendingPathComponent("payload.plist")
+    #expect(!FileManager.default.fileExists(atPath: payload.path))
+    service.pin(id, true)
+    let stored = try PropertyListDecoder().decode([[String: Data]].self, from: Data(contentsOf: payload))
+    #expect(stored == [[NSPasteboard.PasteboardType.string.rawValue: Data("small".utf8)]])
+    service.pin(id, false)
+    #expect(!FileManager.default.fileExists(atPath: payload.path))
+    var settings = AppSettings()
+    settings.clipboardPersistHistory = true
+    service.applySettings(settings)
+    #expect(FileManager.default.fileExists(atPath: payload.path))
+    settings.clipboardPersistHistory = false
+    service.applySettings(settings)
+    #expect(!FileManager.default.fileExists(atPath: payload.path))
+    #expect(service.entries.first?.id == id)
+    let big = NSPasteboardItem()
+    big.setData(Data(count: 20_000_001), forType: .png)
+    service.capture(items: [big], source: nil)
+    #expect(service.entries.count == 1)
+    big.setString(String(repeating: "x", count: 1_000_001), forType: .string)
+    service.capture(items: [big], source: nil)
+    #expect(service.entries.count == 1)
+}
+
+@Test @MainActor func m5ClipboardPasteCancellation() async throws {
+    let service = ClipboardHistoryService(directory: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+    var changeCount = 0
+    service.pasteboardChangeCount = { changeCount }
+    service.writePasteboardItems = { items in
+        #expect(items.first?.string(forType: .string) == "example")
+        changeCount += 1
+        return true
+    }
+    service.axTrusted = { true }
+    service.frontmostPID = { 123 }
+    var collapsed = true
+    service.isIslandCollapsed = { collapsed }
+    var posts = 0
+    service.postPaste = { _ in posts += 1; return true }
+    let item = NSPasteboardItem()
+    item.setString("example", forType: .string)
+    service.capture(items: [item], source: nil)
+    let id = try #require(service.entries.first?.id)
+    service.collapse = { collapsed = false }
+    #expect(await service.paste(id) == .copied)
+    #expect(posts == 0)
+    service.collapse = {
+        collapsed = true
+        var settings = AppSettings()
+        settings.clipboardPasteDirectly = false
+        service.applySettings(settings)
+    }
+    #expect(await service.paste(id) == .copied)
+    #expect(posts == 0)
+    service.applySettings(AppSettings())
+    service.collapse = { collapsed = true; changeCount += 1 }
+    #expect(await service.paste(id) == .copied)
+    var pid: pid_t = 123
+    service.frontmostPID = { pid }
+    service.collapse = { pid = 456 }
+    #expect(await service.paste(id) == .copied)
+    var trusted = true
+    service.axTrusted = { trusted }
+    service.collapse = { trusted = false }
+    #expect(await service.paste(id) == .copied)
+    #expect(posts == 0)
+    trusted = true
+    service.collapse = { collapsed = true }
+    #expect(await service.paste(id) == .pasted)
+    #expect(posts == 1)
+}
+
+@Test @MainActor func m5KeptIdentitySurvivesRenameAndMoveBack() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let folder = root.appendingPathComponent("Screenshots")
+    let keptFolder = folder.appendingPathComponent("Kept")
+    try FileManager.default.createDirectory(at: keptFolder, withIntermediateDirectories: true)
+    let original = keptFolder.appendingPathComponent("original.png")
+    try Data("sample".utf8).write(to: original)
+    let inode = try #require(try FileManager.default.attributesOfItem(atPath: original.path)[.systemFileNumber] as? NSNumber)
+    let volume = try #require(try original.resourceValues(forKeys: [.volumeUUIDStringKey]).volumeUUIDString)
+    // Seed the same persisted identity that keep() writes.
+    let records: [[String: Any]] = [["url": original.absoluteString, "inode": inode, "volumeUUID": volume]]
+    try JSONSerialization.data(withJSONObject: records).write(to: root.appendingPathComponent("Screenshots.json"))
+    let moved = folder.appendingPathComponent("renamed.png")
+    try FileManager.default.moveItem(at: original, to: moved)
+    let service = ScreenshotService(directory: root, preferences: FakeScreenshotPreferences(.init(location: folder.path, showThumbnail: false)), home: root)
+    #expect(service.isKept(moved))
+    let other = folder.appendingPathComponent("tagged.png")
+    try Data("sample".utf8).write(to: other)
+    var tagged = other
+    var tags = URLResourceValues()
+    tags.tagNames = ["Kept"]
+    try tagged.setResourceValues(tags)
+    #expect(service.isKept(other))
 }

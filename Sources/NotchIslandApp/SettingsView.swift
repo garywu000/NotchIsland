@@ -39,6 +39,7 @@ struct SettingsView: View {
     @State private var axTrusted = AXIsProcessTrusted()
     @State private var cameraAuth = AVCaptureDevice.authorizationStatus(for: .video)
     @State private var showManagedScreenshotsSheet = false
+    @State private var managedScreenshots = ManagedScreenshotConfirmation()
     @State private var cliStatusMessage: String?
     @State private var cliShowPathHint = false
     @State private var cliError: String?
@@ -150,8 +151,7 @@ struct SettingsView: View {
                             Text("~/Screenshots")
                                 .foregroundStyle(.secondary)
                             Button("Restore macOS Defaults") {
-                                hub.screenshots.restoreDefaults()
-                                store.value.screenshotsManaged = false
+                                managedScreenshots.restore(hub.screenshots)
                             }
                         }
                     }
@@ -176,6 +176,9 @@ struct SettingsView: View {
                             .controlSize(.small)
                         }
                     }
+                }
+                if let error = managedScreenshots.error {
+                    Text(error).font(.caption).foregroundStyle(.red)
                 }
             }
 
@@ -312,8 +315,7 @@ struct SettingsView: View {
             ManagedScreenshotsConfirmationSheet(
                 onCancel: { showManagedScreenshotsSheet = false },
                 onConfirm: {
-                    Task { await hub.screenshots.enableManaged() }
-                    store.value.screenshotsManaged = true
+                    Task { await managedScreenshots.enable(hub.screenshots) }
                     showManagedScreenshotsSheet = false
                 }
             )

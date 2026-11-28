@@ -12,6 +12,14 @@ public struct ExternalActivityRequest: Sendable, Equatable {
     public var state: ExternalActivity.State
     public var openURL: URL?
 
+    public static func isAllowedOpenURL(_ url: URL) -> Bool {
+        switch url.scheme?.lowercased() {
+        case "http", "https": return url.host?.isEmpty == false
+        case "file": return url.isFileURL && (url.host == nil || url.host == "" || url.host == "localhost") && url.path.hasPrefix("/")
+        default: return false
+        }
+    }
+
     public static func parse(_ url: URL) -> Result<Self, Error> {
         guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
               parts.scheme?.lowercased() == "notchisland", parts.host == "activity",
@@ -31,8 +39,7 @@ public struct ExternalActivityRequest: Sendable, Equatable {
         guard let state = ExternalActivity.State(rawValue: value("state") ?? "running") else { return .failure(.invalidState) }
         var openURL: URL?
         if let raw = value("open") {
-            guard let target = URL(string: raw), let scheme = target.scheme?.lowercased(),
-                  !["notchisland", "javascript", "data"].contains(scheme) else { return .failure(.invalidOpenURL) }
+            guard let target = URL(string: raw), isAllowedOpenURL(target) else { return .failure(.invalidOpenURL) }
             openURL = target
         }
         return .success(Self(id: id, action: action, title: title.map { String($0.prefix(60)) },

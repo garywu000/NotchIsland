@@ -1,18 +1,44 @@
 import AppKit
 import ApplicationServices
 import IslandCore
+import ImageIO
 import UniformTypeIdentifiers
 
 @MainActor @Observable
 public final class ClipboardHistoryService {
-    public enum PasteResult { case pasted, copied }
+    public enum PasteResult: Sendable { case pasted, copied }
     private typealias Representations = [[String: Data]]
     public private(set) var entries: [ClipboardEntry] = []
     @ObservationIgnored private var payloads: [UUID: Representations] = [:]
+    @ObservationIgnored private var dirtyPayloads: Set<UUID> = []
     @ObservationIgnored private var thumbnails: [UUID: NSImage] = [:]
     @ObservationIgnored private var debugIDs: Set<UUID> = []
     @ObservationIgnored private var timer: Timer?
     @ObservationIgnored private var lastChange = 0
+    @ObservationIgnored private var activationObserver: NSObjectProtocol?
+    struct SourceApp: Hashable, Sendable {
+        let pid: pid_t
+        let bundleID: String?
+    }
+    @ObservationIgnored private var sourceApps: Set<SourceApp> = []
+    @ObservationIgnored private var sourceUnknown = false
+    @ObservationIgnored var pasteboardChangeCount: () -> Int = { NSPasteboard.general.changeCount }
+    @ObservationIgnored var writePasteboardItems: ([NSPasteboardItem]) -> Bool = { items in
+        NSPasteboard.general.clearContents()
+        return NSPasteboard.general.writeObjects(items)
+    }
+    @ObservationIgnored var axTrusted: () -> Bool = { AXIsProcessTrusted() }
+    @ObservationIgnored var frontmostPID: () -> pid_t? = { NSWorkspace.shared.frontmostApplication?.processIdentifier }
+    @ObservationIgnored var postPaste: (pid_t) -> Bool = { pid in
+        guard let down = CGEvent(keyboardEventSource: nil, virtualKey: 9, keyDown: true),
+              let up = CGEvent(keyboardEventSource: nil, virtualKey: 9, keyDown: false) else { return false }
+        for event in [down, up] {
+            event.flags = .maskCommand
+            event.postToPid(pid)
+        }
+        return true
+    }
+    @ObservationIgnored public var isIslandCollapsed: (() -> Bool)?
     @ObservationIgnored private var indexReadable = true
     @ObservationIgnored private let directory: URL
     @ObservationIgnored private let ownership: ShelfStore
@@ -32,6 +58,7 @@ public final class ClipboardHistoryService {
         self.settings = settings
         entries.removeAll { !debugIDs.contains($0.id) }
         payloads = payloads.filter { debugIDs.contains($0.key) }
+        dirtyPayloads = []
         let indexAttributes = try? FileManager.default.attributesOfItem(atPath: index.path)
         let records = (indexAttributes?[.type] as? FileAttributeType == .typeRegular ? try? Data(contentsOf: index) : nil)
             .flatMap { try? JSONDecoder().decode([ClipboardEntry].self, from: $0) }
@@ -50,16 +77,26 @@ public final class ClipboardHistoryService {
         for path in (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? [] {
             if indexReadable, let id = UUID(uuidString: path), !keep.contains(id) { ownership.discardCacheFolder(for: id) }
         }
-        lastChange = NSPasteboard.general.changeCount
+        lastChange = pasteboardChangeCount()
+        resetSources(frontmostSource())
+        activationObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
+        ) { [weak self] notification in
+            let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            let source = app.map { SourceApp(pid: $0.processIdentifier, bundleID: $0.bundleIdentifier) }
+            MainActor.assumeIsolated { self?.recordActivation(source) }
+        }
         applySettings(settings)
-        let timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.poll() } }
-        timer.tolerance = 0.2
+        let timer = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.poll() } }
+        timer.tolerance = 0.05
         self.timer = timer
         RunLoop.main.add(timer, forMode: .common)
     }
     public func stop() {
         timer?.invalidate()
         timer = nil
+        if let activationObserver { NSWorkspace.shared.notificationCenter.removeObserver(activationObserver) }
+        activationObserver = nil
         if !settings.clipboardPersistHistory { clearUnpinned() }
         save()
     }
@@ -68,12 +105,33 @@ public final class ClipboardHistoryService {
         trim()
         save()
     }
+    private func frontmostSource() -> SourceApp? {
+        NSWorkspace.shared.frontmostApplication.map { SourceApp(pid: $0.processIdentifier, bundleID: $0.bundleIdentifier) }
+    }
+    func recordActivation(_ app: SourceApp?) {
+        if let app { sourceApps.insert(app) }
+        else { sourceUnknown = true }
+    }
+    func resetSources(_ app: SourceApp?) {
+        sourceApps = []
+        sourceUnknown = false
+        recordActivation(app)
+    }
+    func processChange(frontmost: SourceApp?, capture: (String) -> Void) {
+        recordActivation(frontmost)
+        if !sourceUnknown, sourceApps.count == 1, let app = sourceApps.first, let bundleID = app.bundleID,
+           !settings.clipboardExcludedBundleIDs.contains(where: { $0.caseInsensitiveCompare(bundleID) == .orderedSame }) {
+            capture(bundleID)
+        }
+        resetSources(frontmost)
+    }
     private func poll() {
         let board = NSPasteboard.general
+        let source = frontmostSource()
+        recordActivation(source)
         guard board.changeCount != lastChange else { return }
         lastChange = board.changeCount
-        guard settings.clipboardEnabled else { return }
-        capture(board, source: NSWorkspace.shared.frontmostApplication?.bundleIdentifier)
+        processChange(frontmost: source) { capture(board, source: $0) }
     }
     func capture(_ board: NSPasteboard, source: String?) {
         guard Self.ignoredTypes.isDisjoint(with: (board.types ?? []).map(\.rawValue)) else { return }
@@ -83,24 +141,53 @@ public final class ClipboardHistoryService {
         guard settings.clipboardEnabled,
               source.map({ source in !settings.clipboardExcludedBundleIDs.contains { $0.caseInsensitiveCompare(source) == .orderedSame } }) ?? true,
               Self.ignoredTypes.isDisjoint(with: items.flatMap { $0.types.map(\.rawValue) }) else { return }
-        let payload = items.map { item in
-            Dictionary(uniqueKeysWithValues: item.types.compactMap { type in item.data(forType: type).map { (type.rawValue, $0) } })
+        var total = 0
+        func read(_ item: NSPasteboardItem, _ type: NSPasteboard.PasteboardType) -> Data? {
+            guard total < 40_000_000, item.types.contains(type), let data = item.data(forType: type) else { return nil }
+            let remaining = 40_000_000 - total
+            total += min(data.count, remaining)
+            guard data.count <= 20_000_000, data.count <= remaining else { return nil }
+            return data
         }
-        let urls = items.compactMap { $0.string(forType: .fileURL).flatMap(URL.init(string:)) }.filter(\.isFileURL)
+        var urls: [URL] = []
+        var files: Representations = []
+        for item in items {
+            if let data = read(item, .fileURL), let string = String(data: data, encoding: .utf8),
+               let url = URL(string: string), url.isFileURL {
+                urls.append(url)
+                files.append([NSPasteboard.PasteboardType.fileURL.rawValue: data])
+            }
+        }
         if !urls.isEmpty {
-            add(kind: .files, preview: urls.count == 1 ? urls[0].lastPathComponent : "\(urls.count) files", payload: payload, source: source)
-        } else if let imageIndex = items.firstIndex(where: { $0.data(forType: .png) != nil }) ?? items.firstIndex(where: { $0.data(forType: .tiff) != nil }) {
-            let item = items[imageIndex]
-            guard let bytes = item.data(forType: .png) ?? item.data(forType: .tiff), bytes.count <= 20_000_000,
-                  let image = NSBitmapImageRep(data: bytes), let png = image.representation(using: .png, properties: [:]), png.count <= 20_000_000 else { return }
-            var stored = payload
-            if item.data(forType: .png) == nil { stored[imageIndex][NSPasteboard.PasteboardType.png.rawValue] = png }
-            add(kind: .image, preview: "Image \(image.pixelsWide)×\(image.pixelsHigh)", payload: stored, source: source)
-        } else if let string = items.lazy.compactMap({ $0.string(forType: .string) }).first {
-            guard string.utf8.count <= 1_000_000 else { return }
-            let url = URL(string: string)
-            let link = !string.contains(where: \.isWhitespace) && ["http", "https"].contains(url?.scheme?.lowercased() ?? "") && url?.host != nil
-            add(kind: link ? .link : .text, preview: String(string.prefix(120)).replacingOccurrences(of: "\n", with: " "), payload: payload, source: source)
+            add(kind: .files, preview: urls.count == 1 ? urls[0].lastPathComponent : "\(urls.count) files", payload: files, source: source)
+            return
+        }
+        for type in [NSPasteboard.PasteboardType.png, .tiff] {
+            for item in items where item.types.contains(type) {
+                guard let bytes = read(item, type) else { continue }
+                guard let imageSource = CGImageSourceCreateWithData(bytes as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
+                      let image = CGImageSourceCreateThumbnailAtIndex(imageSource, 0, [
+                        kCGImageSourceCreateThumbnailFromImageAlways: true,
+                        kCGImageSourceThumbnailMaxPixelSize: 8192,
+                        kCGImageSourceCreateThumbnailWithTransform: true
+                      ] as CFDictionary),
+                      let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]),
+                      png.count <= 20_000_000 else { continue }
+                add(kind: .image, preview: "Image \(image.width)×\(image.height)", payload: [[NSPasteboard.PasteboardType.png.rawValue: png]], source: source)
+                return
+            }
+        }
+        for type in [NSPasteboard.PasteboardType.string, .URL] {
+            for item in items where item.types.contains(type) {
+                guard let data = read(item, type), data.count <= 1_000_000,
+                      let string = String(data: data, encoding: .utf8) else { continue }
+                let url = URL(string: string)
+                let link = !string.contains(where: \.isWhitespace) && ["http", "https"].contains(url?.scheme?.lowercased() ?? "") && url?.host != nil
+                guard type == .string || link else { continue }
+                add(kind: link ? .link : .text, preview: String(string.prefix(120)).replacingOccurrences(of: "\n", with: " "),
+                    payload: [[NSPasteboard.PasteboardType.string.rawValue: data]], source: source)
+                return
+            }
         }
     }
     private func identity(_ payload: Representations, kind: ClipboardEntry.Kind) -> [Data] {
@@ -117,11 +204,7 @@ public final class ClipboardHistoryService {
                 payloads[$0.id].map { identity($0, kind: kind) } == identity(payload, kind: kind)
         }) {
             var entry = entries[i]
-            if !debug {
-                guard ownership.hasOwnedCacheFolder(entry.id),
-                      let data = try? PropertyListEncoder().encode(payload),
-                      (try? data.write(to: file(entry.id), options: .atomic)) != nil else { return }
-            }
+            if payloads[entry.id] != payload { dirtyPayloads.insert(entry.id) }
             payloads[entry.id] = payload
             thumbnails[entry.id] = nil
             entries.remove(at: i)
@@ -131,12 +214,7 @@ public final class ClipboardHistoryService {
         } else {
             let entry = ClipboardEntry(kind: kind, preview: preview, sourceBundleID: source)
             if debug { debugIDs.insert(entry.id) }
-            else {
-                do {
-                    _ = try ownership.makeCacheFolder(for: entry.id)
-                    try PropertyListEncoder().encode(payload).write(to: file(entry.id), options: .atomic)
-                } catch { ownership.discardCacheFolder(for: entry.id); return }
-            }
+            else { dirtyPayloads.insert(entry.id) }
             payloads[entry.id] = payload
             entries.insert(entry, at: 0)
         }
@@ -149,7 +227,22 @@ public final class ClipboardHistoryService {
     @discardableResult private func save() -> Bool {
         guard indexReadable else { return false }
         let saved = entries.filter { !debugIDs.contains($0.id) && ($0.isPinned || settings.clipboardPersistHistory) }
+        let savedIDs = Set(saved.map(\.id))
+        for path in (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? [] {
+            if let id = UUID(uuidString: path), !savedIDs.contains(id) { ownership.discardCacheFolder(for: id) }
+        }
         do {
+            for entry in saved {
+                guard let payload = payloads[entry.id] else { return false }
+                if !ownership.hasOwnedCacheFolder(entry.id) {
+                    _ = try ownership.makeCacheFolder(for: entry.id)
+                    dirtyPayloads.insert(entry.id)
+                }
+                if dirtyPayloads.contains(entry.id) || !FileManager.default.fileExists(atPath: file(entry.id).path) {
+                    try PropertyListEncoder().encode(payload).write(to: file(entry.id), options: .atomic)
+                    dirtyPayloads.remove(entry.id)
+                }
+            }
             if saved.isEmpty {
                 if FileManager.default.fileExists(atPath: index.path) { try FileManager.default.removeItem(at: index) }
             } else {
@@ -166,8 +259,9 @@ public final class ClipboardHistoryService {
     public func remove(_ id: UUID) {
         entries.removeAll { $0.id == id }
         payloads[id] = nil
+        dirtyPayloads.remove(id)
         thumbnails[id] = nil
-        if debugIDs.remove(id) == nil, save() { ownership.discardCacheFolder(for: id) }
+        if debugIDs.remove(id) == nil { ownership.discardCacheFolder(for: id); save() }
     }
     public func clearUnpinned() { for id in entries.filter({ !$0.isPinned }).map(\.id) { remove(id) } }
     public func search(_ query: String) -> [ClipboardEntry] {
@@ -185,28 +279,26 @@ public final class ClipboardHistoryService {
         }
     }
     public func copy(_ id: UUID) {
-        let items = writers(id)
-        guard !items.isEmpty else { return }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.writeObjects(items)
-        lastChange = NSPasteboard.general.changeCount
+        _ = writeToPasteboard(id)
     }
-    @discardableResult public func paste(_ id: UUID) -> PasteResult {
-        guard payloads[id] != nil else { return .copied }
-        copy(id)
-        let changeCount = NSPasteboard.general.changeCount
-        guard settings.clipboardPasteDirectly, AXIsProcessTrusted(), let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier else { return .copied }
+    private func writeToPasteboard(_ id: UUID) -> Bool {
+        let items = writers(id)
+        guard !items.isEmpty else { return false }
+        let success = writePasteboardItems(items)
+        lastChange = pasteboardChangeCount()
+        resetSources(frontmostSource())
+        return success
+    }
+    @discardableResult public func paste(_ id: UUID) async -> PasteResult {
+        guard writeToPasteboard(id) else { return .copied }
+        let changeCount = pasteboardChangeCount()
+        guard settings.clipboardPasteDirectly, axTrusted(), let pid = frontmostPID() else { return .copied }
         collapse?()
-        Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(150))
-            guard AXIsProcessTrusted(), NSPasteboard.general.changeCount == changeCount, NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return }
-            for down in [true, false] {
-                let event = CGEvent(keyboardEventSource: nil, virtualKey: 9, keyDown: down)
-                event?.flags = .maskCommand
-                event?.postToPid(pid)
-            }
-        }
-        return .pasted
+        do { try await Task.sleep(for: .milliseconds(150)) }
+        catch { return .copied }
+        guard settings.clipboardPasteDirectly, axTrusted(), isIslandCollapsed?() == true,
+              pasteboardChangeCount() == changeCount, frontmostPID() == pid else { return .copied }
+        return postPaste(pid) ? .pasted : .copied
     }
     public func thumbnail(for entry: ClipboardEntry) -> NSImage {
         if let cached = thumbnails[entry.id] { return cached }

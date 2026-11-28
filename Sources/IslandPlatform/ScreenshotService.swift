@@ -9,6 +9,7 @@ public final class ScreenshotService {
     private struct Kept: Codable, Equatable {
         let url: URL
         let inode: UInt64
+        var volumeUUID: String? = nil
         var originalURL: URL? = nil
     }
     public private(set) var items: [ScreenshotItem] = []
@@ -126,9 +127,18 @@ public final class ScreenshotService {
     private func isRegular(_ url: URL) -> Bool {
         (try? FileManager.default.attributesOfItem(atPath: url.path)[.type] as? FileAttributeType) == .typeRegular
     }
-    private func isKept(_ url: URL) -> Bool {
+    private func volumeUUID(_ url: URL) -> String? {
+        try? url.resourceValues(forKeys: [.volumeUUIDStringKey]).volumeUUIDString
+    }
+    private func matches(_ record: Kept, url: URL, inode id: UInt64) -> Bool {
+        guard record.inode == id else { return false }
+        if let volume = record.volumeUUID { return volumeUUID(url) == volume }
+        return record.url == url || record.originalURL == url
+    }
+    func isKept(_ url: URL) -> Bool {
+        if (try? url.resourceValues(forKeys: [.tagNamesKey]).tagNames)?.contains("Kept") == true { return true }
         guard let id = inode(url) else { return false }
-        if kept.contains(where: { $0.inode == id && ($0.url == url || $0.originalURL == url) }) { return true }
+        if kept.contains(where: { matches($0, url: url, inode: id) }) { return true }
         return url.deletingLastPathComponent().path == folder.appendingPathComponent("Kept", isDirectory: true).path
     }
     private func refresh() {
@@ -145,7 +155,7 @@ public final class ScreenshotService {
             }
             query.enableUpdates()
         }
-        captures.formUnion(kept.filter { inode($0.url) == $0.inode && isRegular($0.url) }.map(\.url))
+        captures.formUnion(kept.filter { matches($0, url: $0.url, inode: inode($0.url) ?? 0) && isRegular($0.url) }.map(\.url))
         let keptFolder = folder.appendingPathComponent("Kept", isDirectory: true)
         if (try? FileManager.default.attributesOfItem(atPath: keptFolder.path)[.type] as? FileAttributeType) == .typeDirectory {
             let files = (try? FileManager.default.contentsOfDirectory(at: keptFolder, includingPropertiesForKeys: nil)) ?? []
@@ -177,7 +187,7 @@ public final class ScreenshotService {
             return
         }
         guard items.contains(where: { $0.url == url }), isRegular(url), let id = inode(url) else { return }
-        let existing = kept.first { ($0.url == url || $0.originalURL == url) && $0.inode == id }
+        let existing = kept.first { matches($0, url: url, inode: id) }
         guard isKept(url) != value else { return }
         let fm = FileManager.default
         let before = kept
@@ -192,13 +202,13 @@ public final class ScreenshotService {
             }
             destination = uniqueDestination(in: keptFolder, name: url.lastPathComponent)
             // Persist the identity before moving, so an interrupted move still leaves a recoverable record.
-            kept.append(Kept(url: destination, inode: id, originalURL: url))
+            kept.append(Kept(url: destination, inode: id, volumeUUID: volumeUUID(url), originalURL: url))
         } else {
             let parent = existing?.originalURL?.deletingLastPathComponent() ?? folder
             guard (try? fm.attributesOfItem(atPath: parent.path)[.type] as? FileAttributeType) == .typeDirectory else { return }
             destination = uniqueDestination(in: parent, name: existing?.originalURL?.lastPathComponent ?? url.lastPathComponent)
             if url.deletingLastPathComponent().path == parent.path { destination = url }
-            kept.removeAll { ($0.url == url || $0.originalURL == url) && $0.inode == id }
+            kept.removeAll { matches($0, url: url, inode: id) }
         }
         if value, !saveKept() { kept = before; return }
         if destination != url {
@@ -326,13 +336,17 @@ public final class ScreenshotService {
         guard !changingDefaults, let store = settingsStore, let previous = store.value.screenshotPreviousDefaults else { return false }
         changingDefaults = true
         defer { changingDefaults = false }
-        guard preferences.write(previous), preferences.read() == previous else { return false }
+        let managed = preferences.read()
+        guard preferences.write(previous), preferences.read() == previous else {
+            _ = preferences.write(managed)
+            return false
+        }
         var value = store.value
         value.screenshotsManaged = false
         value.screenshotPreviousDefaults = nil
         let before = store.value
         store.value = value
-        guard store.error == nil else { store.value = before; return false }
+        guard store.error == nil else { store.value = before; _ = preferences.write(managed); return false }
         stop(); start(settings: value)
         return true
     }

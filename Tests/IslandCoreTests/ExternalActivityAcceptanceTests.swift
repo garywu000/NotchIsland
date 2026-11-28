@@ -404,9 +404,6 @@ struct ExternalActivityAcceptanceTests {
             "https://example.com/builds/1",
             "http://localhost:3000/status",
             "file:///Users/test/output.log",
-            "vscode://file/Users/test/project",
-            "slack://open?team=T123",
-            "zed://file/tmp/main.swift",
         ]
         for raw in allowedOpenURLs {
             let url = try makeActivityURL(queryItems: [
@@ -420,6 +417,11 @@ struct ExternalActivityAcceptanceTests {
 
         // Forbidden schemes (lowercase and mixed/uppercase) + scheme-less / malformed values
         let rejectedOpenURLs = [
+            "vscode://file/Users/test/project",
+            "slack://open?team=T123",
+            "zed://file/tmp/main.swift",
+            "zoommtg://zoom.us/join?confno=123",
+            "msteams:/l/meetup-join/abc",
             "notchisland://activity?id=loop&title=Loop",
             "NotchIsland://activity?id=loop&title=Loop",
             "NOTCHISLAND://settings",

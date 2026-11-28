@@ -1,7 +1,9 @@
 import AppKit
 import IslandCore
+import IslandPlatform
 import SwiftUI
 
+@MainActor
 struct NowTabActions {
     var send: (MediaCommand) -> Void
     var openApp: (String) -> Void
@@ -13,7 +15,7 @@ struct NowTabActions {
     var connectCalendar: () -> Void
     var dismissCalendarConnect: () -> Void
     var interacted: () -> Void
-    var openExternalURL: (URL) -> Void = { NSWorkspace.shared.open($0) }
+    var openExternalURL: (URL) -> Void = { SafeURLOpener.openActivity($0) }
     var openMirror: (() -> Void)? = nil
 }
 
@@ -187,7 +189,7 @@ struct ExternalActivityRow: View {
     @State private var isOpenHovered = false
     @State private var indeterminatePhase: CGFloat = -0.35
 
-    init(info: ExternalActivity, onOpen: @escaping (URL) -> Void = { NSWorkspace.shared.open($0) }) {
+    init(info: ExternalActivity, onOpen: @escaping (URL) -> Void = { SafeURLOpener.openActivity($0) }) {
         self.info = info
         self.onOpen = onOpen
     }

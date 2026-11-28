@@ -124,6 +124,24 @@ public final class CalendarService {
         return nil
     }
 
+    // Normalize calendar-provided native links before generating a trusted native target.
+    static nonisolated func webJoinURL(for url: URL) -> URL? {
+        if url.scheme?.lowercased() == "zoommtg" {
+            guard url.host?.lowercased() == "zoom.us", url.path == "/join",
+                  let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
+                  let number = items.first(where: { $0.name == "confno" })?.value,
+                  !number.isEmpty, number.utf8.allSatisfy({ (48...57).contains($0) }) else { return nil }
+            var components = URLComponents()
+            components.scheme = "https"
+            components.host = "zoom.us"
+            components.path = "/j/" + number
+            components.queryItems = items.filter { $0.name == "pwd" }
+            return components.url
+        }
+        guard ["http", "https"].contains(url.scheme?.lowercased() ?? ""), url.host?.isEmpty == false else { return nil }
+        return url
+    }
+
     public func nativeJoinURL(for url: URL) -> URL {
         Self.nativeJoinURL(for: url) { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) != nil }
     }

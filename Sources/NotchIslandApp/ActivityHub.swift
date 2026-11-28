@@ -82,6 +82,14 @@ final class ActivityHub {
         }
         started = true
         clipboard.collapse = { [weak self] in self?.islands.forEach { $0.close() } }
+        clipboard.isIslandCollapsed = { [weak self] in
+            guard let self else { return false }
+            return self.islands.allSatisfy {
+                if case .expanded = $0.presentation { return false }
+                if case .dropTarget = $0.presentation { return false }
+                return true
+            }
+        }
         clipboard.start(settings: settings)
         activityAPI.enabled = settings.activityAPIEnabled
         activityAPI.start()
@@ -137,7 +145,7 @@ final class ActivityHub {
 
     func stop() {
         shelf.flush()
-        clipboard.stop(); activityAPI.stop(); camera.stop(); screenshots.stop()
+        clipboard.stop(); activityAPI.stop(); camera.setMirrorVisible(false); screenshots.stop()
         tasks.forEach { $0.cancel() }
         tasks.removeAll()
         nowPlaying?.stop()
@@ -298,16 +306,15 @@ final class ActivityHub {
     }
 
     func join(_ url: URL) {
-        let native = calendar.nativeJoinURL(for: url)
-        if !NSWorkspace.shared.open(native), native != url { NSWorkspace.shared.open(url) }
+        SafeURLOpener.openMeeting(url, calendar: calendar)
         island?.close()
     }
 
     func updateCameraVisibility() {
-        if islands.contains(where: {
+        camera.setMirrorVisible(islands.contains(where: {
             if case .expanded(_, .mirror) = $0.presentation { return !$0.machine.isFullScreen }
             return false
-        }) { camera.start() } else { camera.stop() }
+        }))
     }
 
     func openApp(_ bundleID: String) {

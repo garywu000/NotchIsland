@@ -663,7 +663,7 @@ private struct TransientContentRow: View {
                         if let controller {
                             controller.hub.join(joinURL)
                         } else {
-                            NSWorkspace.shared.open(joinURL)
+                            SafeURLOpener.openMeeting(joinURL, calendar: CalendarService())
                         }
                         onDismiss()
                     } label: {
@@ -761,7 +761,7 @@ private struct TransientContentRow: View {
         .contentShape(Rectangle())
         .onTapGesture {
             if let openURL = activity.openURL {
-                NSWorkspace.shared.open(openURL)
+                SafeURLOpener.openActivity(openURL)
             }
             onDismiss()
         }

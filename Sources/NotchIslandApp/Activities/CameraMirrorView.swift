@@ -33,13 +33,7 @@ struct CameraMirrorView: View {
                     detail: "Check yourself before a call. Video stays on your Mac and is never recorded.",
                     buttonTitle: "Allow Camera"
                 ) {
-                    controller.send(.backgroundTapped)
-                    Task { @MainActor in
-                        _ = await service.requestAccess()
-                        if service.authorization == .authorized {
-                            service.start()
-                        }
-                    }
+                    Task { await service.requestAccess() }
                 }
             case .denied:
                 permissionCard(
@@ -57,19 +51,6 @@ struct CameraMirrorView: View {
         }
         .padding(.horizontal, 22)
         .frame(maxWidth: .infinity)
-        .onAppear {
-            if service.authorization == .authorized {
-                service.start()
-            }
-        }
-        .onChange(of: service.authorization) { _, status in
-            if status == .authorized {
-                service.start()
-            }
-        }
-        .onDisappear {
-            service.stop()
-        }
     }
 
     private var authorizedPreview: some View {

@@ -39,36 +39,46 @@ public final class CameraMirrorService {
         layer.videoGravity = .resizeAspectFill
         return layer
     }()
-    @ObservationIgnored private var visible = false
+    @ObservationIgnored public private(set) var mirrorVisible = false
     @ObservationIgnored private var requestedRunning = false
     @ObservationIgnored private var generation = 0
 
-    public init() { refreshAuthorization() }
+    @ObservationIgnored private let authorizationStatus: () -> Authorization
+    @ObservationIgnored private let accessRequest: () async -> Void
+
+    public convenience init() {
+        self.init(authorizationStatus: {
+            switch AVCaptureDevice.authorizationStatus(for: .video) {
+            case .authorized: .authorized
+            case .notDetermined: .notDetermined
+            default: .denied
+            }
+        }, accessRequest: {
+            guard Bundle.main.object(forInfoDictionaryKey: "NSCameraUsageDescription") != nil else { return }
+            _ = await AVCaptureDevice.requestAccess(for: .video)
+        })
+    }
+
+    init(authorizationStatus: @escaping () -> Authorization, accessRequest: @escaping () async -> Void) {
+        self.authorizationStatus = authorizationStatus
+        self.accessRequest = accessRequest
+        refreshAuthorization()
+    }
     private func refreshAuthorization() {
-        authorization = switch AVCaptureDevice.authorizationStatus(for: .video) {
-        case .authorized: .authorized
-        case .notDetermined: .notDetermined
-        default: .denied
-        }
+        authorization = authorizationStatus()
     }
     public func requestAccess() async {
-        guard Bundle.main.object(forInfoDictionaryKey: "NSCameraUsageDescription") != nil else { return }
-        if authorization == .notDetermined {
-            _ = await AVCaptureDevice.requestAccess(for: .video)
-        }
+        if authorization == .notDetermined { await accessRequest() }
         refreshAuthorization()
-        if visible { start() }
+        setRunning(mirrorVisible && authorization == .authorized)
     }
-    public func start() {
-        visible = true
+    public func setMirrorVisible(_ visible: Bool) {
+        mirrorVisible = visible
         refreshAuthorization()
-        guard authorization == .authorized else { return }
-        setRunning(true)
+        setRunning(visible && authorization == .authorized)
     }
-    public func stop() {
-        visible = false
-        setRunning(false)
-    }
+    public func start() { setMirrorVisible(true) }
+    public func stop() { setMirrorVisible(false) }
     private func setRunning(_ running: Bool) {
         guard requestedRunning != running else { return }
         requestedRunning = running

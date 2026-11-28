@@ -155,7 +155,7 @@ struct ClipboardTabView: View {
                                 service: service,
                                 onPaste: {
                                     controller.send(.backgroundTapped)
-                                    let _ = service.paste(entry.id)
+                                    Task { _ = await service.paste(entry.id) }
                                 },
                                 onCopy: {
                                     controller.send(.backgroundTapped)
@@ -190,7 +190,7 @@ struct ClipboardTabView: View {
                                 service: service,
                                 onPaste: {
                                     controller.send(.backgroundTapped)
-                                    let _ = service.paste(entry.id)
+                                    Task { _ = await service.paste(entry.id) }
                                 },
                                 onCopy: {
                                     controller.send(.backgroundTapped)
