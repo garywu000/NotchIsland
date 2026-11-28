@@ -12,40 +12,40 @@ struct ShelfView: View {
             HStack {
                 Text("File Shelf").font(.system(size: 13, weight: .semibold))
                 Spacer()
-                if !service.shelf.files.isEmpty {
+                if !service.shelf.items.isEmpty {
                     Button("Clear") { service.clear() }.buttonStyle(.plain)
                         .foregroundStyle(.secondary)
                 }
             }
-            if service.shelf.files.isEmpty {
+            if service.shelf.items.isEmpty {
                 Label("Drag files onto the notch", systemImage: "tray.and.arrow.down")
                     .font(.system(size: 13)).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, minHeight: 58)
             } else {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 10) {
-                        ForEach(service.shelf.files, id: \.self) { url in
+                        ForEach(service.shelf.items) { item in
                             VStack(spacing: 5) {
                                 ZStack(alignment: .topTrailing) {
-                                    Image(nsImage: service.thumbnails[url] ?? NSWorkspace.shared.icon(forFile: url.path))
+                                    Image(nsImage: service.thumbnail(for: item))
                                         .resizable().aspectRatio(contentMode: .fit)
                                         .frame(width: 52, height: 48)
-                                    Button { service.remove(url) } label: {
+                                    Button { service.remove([item.id]) } label: {
                                         Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
                                     }.buttonStyle(.plain).accessibilityLabel("Remove file")
                                 }
-                                Text(url.lastPathComponent).font(.system(size: 10))
+                                Text(item.displayName).font(.system(size: 10))
                                     .lineLimit(1).frame(width: 76)
                             }
                             .padding(6)
                             .background(RoundedRectangle(cornerRadius: 10).fill(.white.opacity(0.08)))
                             .onDrag {
                                 controller.send(.backgroundTapped)
-                                return NSItemProvider(object: url as NSURL)
+                                return NSItemProvider(object: item.url as NSURL)
                             }
                             .contextMenu {
-                                Button("AirDrop…") { service.airDrop(url) }
-                                Button("Remove from Shelf") { service.remove(url) }
+                                Button("AirDrop…") { service.airDrop([item.id]) }
+                                Button("Remove from Shelf") { service.remove([item.id]) }
                             }
                         }
                     }
@@ -76,7 +76,7 @@ final class ShelfDropPanel: NSPanel, NSDraggingDestination {
         hasShadow = false
         hidesOnDeactivate = false
         animationBehavior = .none
-        registerForDraggedTypes([.fileURL])
+        registerForDraggedTypes(ShelfService.acceptedDragTypes)
     }
 
     func show(covering region: CGRect) {
@@ -92,6 +92,7 @@ final class ShelfDropPanel: NSPanel, NSDraggingDestination {
             controller?.leaveShelfDrop()
             return []
         }
+        controller.dropPreview = controller.hub.shelf.preview(of: sender.draggingPasteboard)
         controller.enterShelfDrop()
         return .copy
     }
@@ -104,15 +105,13 @@ final class ShelfDropPanel: NSPanel, NSDraggingDestination {
 
     func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
         guard canAccept(sender), let controller else { return false }
-        let urls = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self],
-            options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
-        return controller.acceptShelfDrop(urls)
+        return controller.acceptShelfDrop(pasteboard: sender.draggingPasteboard)
     }
 
     private func canAccept(_ sender: NSDraggingInfo) -> Bool {
         guard let controller, sender.draggingSource == nil,
-              sender.draggingSourceOperationMask.contains(.copy) else { return false }
+              !sender.draggingSourceOperationMask.intersection([.copy, .generic]).isEmpty else { return false }
         return controller.isShelfDropPoint(convertPoint(toScreen: sender.draggingLocation))
-            && sender.draggingPasteboard.availableType(from: [.fileURL]) != nil
+            && sender.draggingPasteboard.availableType(from: ShelfService.acceptedDragTypes) != nil
     }
 }

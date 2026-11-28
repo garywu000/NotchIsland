@@ -94,6 +94,9 @@ final class IslandController: TrayHost {
     @ObservationIgnored private(set) var shelfApproaches = 0
     @ObservationIgnored private(set) var shelfDragCallbacks = 0
 
+    var dropPreview: ShelfDropPreview?
+    private(set) var shelfDropAccepting = false
+
     var presentation: IslandPresentation { machine.presentation }
     private(set) var motion = Motion()
     /// Live activities, pop-ups and the services behind them (M2). Owned by the app delegate so a
@@ -191,20 +194,34 @@ final class IslandController: TrayHost {
     func recordNativeShelfDrag() { shelfDragCallbacks += 1 }
 
     func enterShelfDrop() {
+        if !shelfDropAccepting {
+            shelfDropAccepting = true
+            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+        }
         if case .expanded(_, .shelf) = presentation { return }
         if presentation != .dropTarget { send(.fileDragApproached) }
     }
 
     func leaveShelfDrop() {
+        dropPreview = nil
+        shelfDropAccepting = false
         if presentation == .dropTarget { send(.fileDragExited) }
     }
 
-    func acceptShelfDrop(_ urls: [URL]) -> Bool {
-        let files = urls.filter(\.isFileURL)
-        guard !machine.isFullScreen, !isMeasuringAnimation, !files.isEmpty else { return false }
+    func acceptShelfDrop(pasteboard: NSPasteboard) -> Bool {
+        guard !machine.isFullScreen, !isMeasuringAnimation else { return false }
         if presentation != .dropTarget { send(.fileDragApproached) }
-        hub.shelf.add(files)
+        dropPreview = nil
+        shelfDropAccepting = false
         send(.filesDropped)
+        // Start reading the drag pasteboard while the native drag callback is still active.
+        Task.immediate { @MainActor in
+            let count = await hub.shelf.accept(pasteboard)
+            if count > 0 {
+                showTransient(.notice(title: count == 1 ? "Added to Shelf" : "Added \(count) items to Shelf",
+                                      symbol: "tray.and.arrow.down.fill"))
+            }
+        }
         // Keep the native panel ordered until AppKit finishes the drag callback.
         return true
     }
@@ -212,6 +229,7 @@ final class IslandController: TrayHost {
     private func disarmShelfDrop() {
         guard shelfDropArmed else { return }
         shelfDropArmed = false
+        leaveShelfDrop()
         shelfDropPanel.orderOut(nil)
         updateMouseHandling()
     }
@@ -310,6 +328,10 @@ final class IslandController: TrayHost {
             storedMachine = next
         }
         effects.forEach(apply)
+        if case .expanded(_, .shelf) = presentation,
+           before != .expanded(.hover, .shelf), before != .expanded(.pinned, .shelf) {
+            hub.shelf.refreshMissing()
+        }
         if case .selectTab = input { updateExpandedHeight() }
         if case .filesDropped = input { updateExpandedHeight() }
         updateMouseHandling()

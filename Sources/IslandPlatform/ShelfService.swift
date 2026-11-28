@@ -1,45 +1,342 @@
 import AppKit
 import IslandCore
+import UniformTypeIdentifiers
 @preconcurrency import QuickLookThumbnailing
+@preconcurrency import Quartz
 
 @MainActor @Observable
 public final class ShelfService {
     public private(set) var shelf = FileShelf()
-    public private(set) var thumbnails: [URL: NSImage] = [:]
-    @ObservationIgnored private var requests: [URL: QLThumbnailGenerator.Request] = [:]
+    public private(set) var thumbnails: [UUID: NSImage] = [:]
+    public var removeAfterDragOut: Bool {
+        didSet { defaults.set(removeAfterDragOut, forKey: "ShelfRemoveAfterDragOut") }
+    }
 
-    public init() {}
+    @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private let store: ShelfStore
+    @ObservationIgnored private var requests: [UUID: QLThumbnailGenerator.Request] = [:]
+    @ObservationIgnored private var failedThumbnails: Set<UUID> = []
+    @ObservationIgnored private var thumbnailOrder: [UUID] = []
+    @ObservationIgnored private var icons: [UTType: NSImage] = [:]
+    @ObservationIgnored private let previewSource = ShelfPreviewSource()
+    @ObservationIgnored private var sharingPicker: NSSharingServicePicker?
+    @ObservationIgnored private var airDropService: NSSharingService?
 
-    public func add(_ urls: [URL]) {
-        for url in shelf.add(urls) {
-            let request = QLThumbnailGenerator.Request(fileAt: url, size: CGSize(width: 96, height: 96),
+    public static let acceptedDragTypes: [NSPasteboard.PasteboardType] =
+        [.fileURL] + NSFilePromiseReceiver.readableDraggedTypes.map { NSPasteboard.PasteboardType($0) }
+        + [.png, .tiff, .string, .URL]
+
+    public init(store: ShelfStore = ShelfStore(), defaults: UserDefaults = .standard) {
+        self.store = store
+        self.defaults = defaults
+        removeAfterDragOut = defaults.bool(forKey: "ShelfRemoveAfterDragOut")
+        shelf.add(store.load())
+    }
+
+    public func flush() { store.flush() }
+
+    public func thumbnail(for item: ShelfItem) -> NSImage {
+        if let image = thumbnails[item.id] {
+            touchThumbnail(item.id)
+            return image
+        }
+        if !item.isMissing, requests[item.id] == nil, !failedThumbnails.contains(item.id) {
+            let request = QLThumbnailGenerator.Request(fileAt: item.url, size: CGSize(width: 96, height: 96),
                                                        scale: 2, representationTypes: .all)
-            requests[url] = request
+            requests[item.id] = request
             QLThumbnailGenerator.shared.generateBestRepresentation(for: request) { [weak self] representation, _ in
                 let cgImage = representation?.cgImage
                 Task { @MainActor [weak self] in
-                    guard let self, self.requests[url] === request else { return }
-                    self.requests[url] = nil
-                    if let cgImage { self.thumbnails[url] = NSImage(cgImage: cgImage, size: .zero) }
+                    guard let self, self.requests[item.id] === request else { return }
+                    self.requests[item.id] = nil
+                    guard let cgImage else { self.failedThumbnails.insert(item.id); return }
+                    let size = CGSize(width: CGFloat(cgImage.width) / 2, height: CGFloat(cgImage.height) / 2)
+                    self.thumbnails[item.id] = NSImage(cgImage: cgImage, size: size)
+                    self.touchThumbnail(item.id)
+                    if self.thumbnailOrder.count > 64 {
+                        self.thumbnails.removeValue(forKey: self.thumbnailOrder.removeFirst())
+                    }
                 }
             }
         }
-    }
-
-    public func remove(_ url: URL) {
-        if let request = requests.removeValue(forKey: url) {
-            QLThumbnailGenerator.shared.cancel(request)
+        let type: UTType = switch item.kind {
+        case .image: .image
+        case .text: .plainText
+        case .link: .url
+        case .file, .promisedFile: UTType(filenameExtension: item.url.pathExtension) ?? .item
         }
-        thumbnails[url] = nil
-        shelf.remove(url)
+        if let icon = icons[type] { return icon }
+        let icon = NSWorkspace.shared.icon(for: type)
+        icons[type] = icon
+        return icon
     }
 
-    public func clear() {
-        for url in shelf.files { remove(url) }
+    private func touchThumbnail(_ id: UUID) {
+        thumbnailOrder.removeAll { $0 == id }
+        thumbnailOrder.append(id)
     }
 
-    public func airDrop(_ url: URL) {
-        NSSharingService(named: .sendViaAirDrop)?.perform(withItems: [url])
+    private func invalidateThumbnail(_ id: UUID) {
+        if let request = requests.removeValue(forKey: id) { QLThumbnailGenerator.shared.cancel(request) }
+        thumbnails[id] = nil
+        thumbnailOrder.removeAll { $0 == id }
+        failedThumbnails.remove(id)
+    }
+
+    private func fileURLs(in pasteboard: NSPasteboard) -> [URL] {
+        (pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? [])
+            .filter(\.isFileURL)
+    }
+
+    private func promiseReceivers(in pasteboard: NSPasteboard) -> [NSFilePromiseReceiver] {
+        pasteboard.readObjects(forClasses: [NSFilePromiseReceiver.self]) as? [NSFilePromiseReceiver] ?? []
+    }
+
+    private func webURL(_ value: String?) -> URL? {
+        guard let value, let url = URL(string: value), let scheme = url.scheme?.lowercased(),
+              ["http", "https"].contains(scheme), url.host != nil else { return nil }
+        return url
+    }
+
+    public func preview(of pasteboard: NSPasteboard) -> ShelfDropPreview? {
+        let files = fileURLs(in: pasteboard)
+        if !files.isEmpty { return .init(count: files.count, kind: .file) }
+        let promises = promiseReceivers(in: pasteboard)
+        if !promises.isEmpty {
+            return .init(count: promises.reduce(0) { $0 + max(1, $1.fileTypes.count) }, kind: .promisedFile)
+        }
+        return preview(items: pasteboard.pasteboardItems ?? [])
+    }
+
+    func preview(items: [NSPasteboardItem]) -> ShelfDropPreview? {
+        let imageCount = items.filter { $0.types.contains(.png) || $0.types.contains(.tiff) }.count
+        if imageCount > 0 { return .init(count: imageCount, kind: .image) }
+        let links = items.filter { webURL($0.string(forType: .URL)) != nil }.count
+        if links > 0 { return .init(count: links, kind: .link) }
+        let texts = items.filter { $0.types.contains(.string) }.count
+        return texts > 0 ? .init(count: texts, kind: .text) : nil
+    }
+
+    @discardableResult
+    public func accept(_ pasteboard: NSPasteboard) async -> Int {
+        let files = fileURLs(in: pasteboard)
+        if !files.isEmpty { return await accept(fileURLs: files, items: []) }
+        let promises = promiseReceivers(in: pasteboard)
+        if !promises.isEmpty { return addItems(await receive(promises)) }
+        return await accept(fileURLs: [], items: pasteboard.pasteboardItems ?? [])
+    }
+
+    // Process the captured pasteboard representations separately from the pasteboard server.
+    func accept(fileURLs: [URL], items: [NSPasteboardItem]) async -> Int {
+        if !fileURLs.isEmpty {
+            await Task.yield()
+            return addItems(fileURLs.map(fileItem))
+        }
+        let images = items.filter { $0.types.contains(.png) || $0.types.contains(.tiff) }
+        if !images.isEmpty {
+            let data = images.compactMap { item -> Data? in
+                item.data(forType: .png) ?? item.data(forType: .tiff)
+            }
+            await Task.yield()
+            return addItems(data.compactMap { data in
+                guard let bitmap = NSBitmapImageRep(data: data),
+                      let png = bitmap.representation(using: .png, properties: [:]) else { return nil }
+                return saveOwned(png, kind: .image, name: "Image.png", displayName: "Image.png")
+            })
+        }
+        let links = items.compactMap { webURL($0.string(forType: .URL)) }
+        if !links.isEmpty {
+            await Task.yield()
+            return addItems(links.compactMap { url in
+                guard let data = try? PropertyListSerialization.data(fromPropertyList: ["URL": url.absoluteString],
+                                                                      format: .xml, options: 0) else { return nil }
+                return saveOwned(data, kind: .link, name: "Link.webloc", displayName: (url.host ?? "") + url.path)
+            })
+        }
+        let texts = items.compactMap { $0.string(forType: .string) }
+        await Task.yield()
+        return addItems(texts.compactMap { text in
+            let bytes = text.utf8.prefix(1_000_000)
+            // Avoid splitting a UTF-8 scalar at the byte cap.
+            var data = Data(bytes)
+            while String(data: data, encoding: .utf8) == nil { data.removeLast() }
+            return saveOwned(data, kind: .text, name: "Text.txt", displayName: "“\(text.prefix(40))”")
+        })
+    }
+
+    private func fileItem(_ url: URL) -> ShelfItem {
+        let url = url.standardizedFileURL
+        return ShelfItem(kind: .file, displayName: url.lastPathComponent, url: url,
+                         isMissing: !FileManager.default.fileExists(atPath: url.path))
+    }
+
+    private func saveOwned(_ data: Data, kind: ShelfItem.Kind, name: String, displayName: String) -> ShelfItem? {
+        let id = UUID()
+        do {
+            let url = try store.makeCacheFolder(for: id).appendingPathComponent(name)
+            try data.write(to: url, options: .atomic)
+            return ShelfItem(id: id, kind: kind, displayName: displayName, url: url)
+        } catch {
+            store.discardCacheFolder(for: id)
+            return nil
+        }
+    }
+
+    private func receive(_ receivers: [NSFilePromiseReceiver]) async -> [ShelfItem] {
+        let stagingID = UUID()
+        guard let staging = try? store.makeCacheFolder(for: stagingID) else { return [] }
+        defer { store.discardCacheFolder(for: stagingID) }
+        let cache = store.cacheDirectory
+        let (stream, continuation) = AsyncStream<ShelfItem?>.makeStream()
+        let queue = OperationQueue()
+        queue.maxConcurrentOperationCount = 1
+        var expected = 0
+        for receiver in receivers {
+            receiver.receivePromisedFiles(atDestination: staging, options: [:], operationQueue: queue) { url, error in
+                guard error == nil else { continuation.yield(nil); return }
+                let id = UUID()
+                let folder = cache.appendingPathComponent(id.uuidString, isDirectory: true)
+                let destination = folder.appendingPathComponent(url.lastPathComponent)
+                do {
+                    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                    try FileManager.default.copyItem(at: url, to: destination)
+                    let item = ShelfItem(id: id, kind: .promisedFile, displayName: url.lastPathComponent,
+                                         url: destination)
+                    if case .terminated = continuation.yield(item) {
+                        try? FileManager.default.removeItem(at: folder)
+                    }
+                } catch {
+                    try? FileManager.default.removeItem(at: folder)
+                    continuation.yield(nil)
+                }
+            }
+            expected += max(1, receiver.fileNames.isEmpty ? receiver.fileTypes.count : receiver.fileNames.count)
+        }
+        var added: [ShelfItem] = []
+        var completed = 0
+        for await item in stream {
+            if let item { added.append(item) }
+            completed += 1
+            if completed >= expected { continuation.finish() }
+        }
+        continuation.finish()
+        return added
+    }
+
+    private func addItems(_ items: [ShelfItem]) -> Int {
+        let added = shelf.add(items)
+        if !added.isEmpty { store.save(shelf.items) }
+        return added.count
+    }
+
+    public func add(fileURLs: [URL]) {
+        _ = addItems(fileURLs.filter(\.isFileURL).map(fileItem))
+    }
+
+    public func remove(_ ids: Set<UUID>) {
+        let removed = shelf.remove(ids)
+        for item in removed {
+            invalidateThumbnail(item.id)
+            store.deleteOwnedFiles(for: item)
+        }
+        if !removed.isEmpty { store.save(shelf.items) }
+    }
+
+    public func clear() { remove(Set(shelf.items.map(\.id))) }
+    public func select(_ id: UUID, gesture: ShelfSelectionGesture) { shelf.select(id, gesture: gesture) }
+    public func selectAll() { shelf.selectAll() }
+    public func deselectAll() { shelf.deselectAll() }
+
+    private func available(_ ids: Set<UUID>) -> [ShelfItem] {
+        shelf.items.filter { ids.contains($0.id) && !$0.isMissing }
+    }
+
+    public func open(_ ids: Set<UUID>) {
+        for item in available(ids) { NSWorkspace.shared.open(item.url) }
+    }
+
+    public func reveal(_ ids: Set<UUID>) {
+        NSWorkspace.shared.activateFileViewerSelecting(available(ids).map(\.url))
+    }
+
+    public func copy(_ ids: Set<UUID>) {
+        let items = available(ids)
+        guard !items.isEmpty else { return }
+        let writers: [NSPasteboardItem] = items.map { item in
+            let writer = NSPasteboardItem()
+            writer.setString(item.url.absoluteString, forType: .fileURL)
+            if item.kind == .text, let text = try? String(contentsOf: item.url, encoding: .utf8) {
+                writer.setString(text, forType: .string)
+            } else if item.kind == .link,
+                      let data = try? Data(contentsOf: item.url),
+                      let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: String],
+                      let link = plist["URL"] {
+                writer.setString(link, forType: .string)
+                writer.setString(link, forType: .URL)
+            }
+            return writer
+        }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.writeObjects(writers)
+    }
+
+    public func share(_ ids: Set<UUID>, from view: NSView, rect: NSRect) {
+        let urls = available(ids).map(\.url)
+        guard !urls.isEmpty else { return }
+        let picker = NSSharingServicePicker(items: urls)
+        sharingPicker = picker
+        picker.show(relativeTo: rect, of: view, preferredEdge: .minY)
+    }
+
+    public func airDrop(_ ids: Set<UUID>) {
+        let urls = available(ids).map(\.url)
+        guard !urls.isEmpty else { return }
+        airDropService = NSSharingService(named: .sendViaAirDrop)
+        airDropService?.perform(withItems: urls)
+    }
+
+    public func quickLook(_ ids: Set<UUID>) {
+        let urls = available(ids).map(\.url)
+        guard !urls.isEmpty, let panel = QLPreviewPanel.shared() else { return }
+        previewSource.urls = urls
+        panel.dataSource = previewSource
+        panel.reloadData()
+        panel.currentPreviewItemIndex = 0
+        panel.makeKeyAndOrderFront(nil)
+    }
+
+    public func draggingItems(for id: UUID) -> [NSDraggingItem] {
+        shelf.dragSet(for: id).filter { !$0.isMissing }.map { item in
+            let dragging = NSDraggingItem(pasteboardWriter: item.url as NSURL)
+            dragging.setDraggingFrame(NSRect(x: 0, y: 0, width: 64, height: 64), contents: thumbnail(for: item))
+            return dragging
+        }
+    }
+
+    public func dragEnded(ids: [UUID], operation: NSDragOperation) {
+        if removeAfterDragOut, !operation.isEmpty { remove(Set(ids)) }
+    }
+
+    public func refreshMissing() {
+        for item in shelf.items {
+            let resolved = store.resolve(item)
+            if item != resolved {
+                invalidateThumbnail(item.id)
+                shelf.updateURL(item.id, resolved.url)
+                shelf.markMissing(item.id, resolved.isMissing)
+            }
+        }
+        // Persist renewed bookmarks even when the resolved path did not change.
+        store.save(shelf.items)
+    }
+}
+
+@MainActor
+private final class ShelfPreviewSource: NSObject, @preconcurrency QLPreviewPanelDataSource {
+    var urls: [URL] = []
+    func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int { urls.count }
+    func previewPanel(_ panel: QLPreviewPanel!, previewItemAt index: Int) -> (any QLPreviewItem)! {
+        urls[index] as NSURL
     }
 }
 
@@ -60,8 +357,8 @@ public final class FileDragWatcher {
     private let dragPasteboard = NSPasteboard(name: .drag)
     private let update: @MainActor (CGPoint?) -> Void
 
-    /// What the drop panel accepts today. File promises (Mail, Photos, Safari images) come with the shelf redesign.
-    static let fileTypes: [NSPasteboard.PasteboardType] = [.fileURL]
+    /// Keep the watcher and native drop target in sync.
+    static let fileTypes = ShelfService.acceptedDragTypes
 
     public init(update: @escaping @MainActor (CGPoint?) -> Void) { self.update = update }
 

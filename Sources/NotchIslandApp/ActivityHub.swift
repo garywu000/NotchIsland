@@ -106,6 +106,7 @@ final class ActivityHub {
     }
 
     func stop() {
+        shelf.flush()
         tasks.forEach { $0.cancel() }
         tasks.removeAll()
         nowPlaying?.stop()
