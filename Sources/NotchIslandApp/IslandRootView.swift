@@ -102,7 +102,7 @@ private struct IslandContent: View {
                             .animation(.easeOut(duration: 0.2).delay(0.06)))
             }
         case .dropTarget:
-            ShelfDropTargetView(preview: controller.dropPreview, accepting: controller.dropPreview != nil,
+            ShelfDropTargetView(preview: controller.dropPreview, accepting: controller.shelfDropAccepting,
                                 reduceMotion: controller.reduceMotion)
                 .frame(width: target.width, height: target.height - controller.geometry.notchRect.height)
                 .padding(.top, controller.geometry.notchRect.height)

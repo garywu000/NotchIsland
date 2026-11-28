@@ -36,7 +36,7 @@ final class ShelfDropPanel: NSPanel, NSDraggingDestination {
     func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
         controller?.recordNativeShelfDrag()
         guard canAccept(sender), let controller else {
-            controller?.leaveShelfDrop()
+            controller?.cancelDrop(allowReentry: true)
             return []
         }
         controller.dropPreview = controller.hub.shelf.preview(of: sender.draggingPasteboard)
@@ -44,9 +44,9 @@ final class ShelfDropPanel: NSPanel, NSDraggingDestination {
         return .copy
     }
 
-    func draggingExited(_ sender: NSDraggingInfo?) { controller?.leaveShelfDrop() }
+    func draggingExited(_ sender: NSDraggingInfo?) { controller?.cancelDrop(allowReentry: true) }
 
-    func draggingEnded(_ sender: NSDraggingInfo) { controller?.leaveShelfDrop() }
+    func draggingEnded(_ sender: NSDraggingInfo) { controller?.cancelDrop() }
 
     func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool { canAccept(sender) }
 

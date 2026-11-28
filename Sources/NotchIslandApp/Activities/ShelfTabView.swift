@@ -230,6 +230,7 @@ struct ShelfView: View {
         .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: scrollEdges)
         .frame(maxWidth: .infinity)
         .frame(height: 90)
+        .background(ShelfScrollRegion(controller: controller))
     }
 
     private func handleTileClick(item: ShelfItem, modifiers: NSEvent.ModifierFlags) {
@@ -647,5 +648,20 @@ private final class RemoveHitNSView: NSView {
         if bounds.contains(local) {
             onTap?()
         }
+    }
+}
+
+/// Reports the actual tile viewport in window coordinates without intercepting input.
+private struct ShelfScrollRegion: NSViewRepresentable {
+    let controller: IslandController
+
+    func makeNSView(context: Context) -> NSView {
+        let view = PassThroughAnchorView()
+        controller.shelfScrollRegion = view
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        controller.shelfScrollRegion = nsView
     }
 }

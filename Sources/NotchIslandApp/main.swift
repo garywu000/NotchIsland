@@ -8,7 +8,7 @@ import IslandPlatform
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem?
     private var island: IslandController? { hub.island }
-    private lazy var shortcut = IslandShortcut { [weak self] in self?.togglePinned() }
+    private lazy var shortcut = IslandShortcut { [weak self] in self?.hub.shortcutIsland?.togglePinned() }
     private var observers: [NSObjectProtocol] = []
     private var settledRefresh: DispatchWorkItem?
     /// Activities and services live as long as the app, independent of the notched display.

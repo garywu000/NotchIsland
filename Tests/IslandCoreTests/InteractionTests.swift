@@ -383,3 +383,29 @@ private func hoverOpen(_ m: inout IslandStateMachine) {
     _ = m.send(.selectTab(.menuBar))
     #expect(m.presentation == .expanded(.pinned, .shelf))
 }
+
+@Test func cancelledDropRestoresHoverExitGrace() throws {
+    var m = try machine()
+    _ = m.send(.pointerMoved(inside, time: 0, buttonsDown: false))
+    _ = m.send(.timerFired(.dwellOpen))
+    #expect(m.presentation == .expanded(.hover, .now))
+    _ = m.send(.fileDragApproached)
+    _ = m.send(.pointerMoved(outside, time: 1, buttonsDown: true))
+    #expect(m.send(.fileDragExited) == [.schedule(.exitGrace, after: 0.24)])
+    #expect(m.presentation == .expanded(.hover, .now))
+    _ = m.send(.timerFired(.exitGrace))
+    #expect(m.presentation == .idle)
+}
+
+@Test func cancelledDropInsideRestoresHoverWithoutExitTimer() throws {
+    var m = try machine()
+    _ = m.send(.pointerMoved(inside, time: 0, buttonsDown: false))
+    _ = m.send(.timerFired(.dwellOpen))
+    _ = m.send(.pointerMoved(outside, time: 1, buttonsDown: true))
+    #expect(m.send(.fileDragApproached) == [.cancel(.exitGrace)])
+    _ = m.send(.pointerMoved(inside, time: 2, buttonsDown: true))
+    #expect(m.send(.escape).isEmpty)
+    #expect(m.presentation == .expanded(.hover, .now))
+    _ = m.send(.timerFired(.exitGrace))
+    #expect(m.presentation == .expanded(.hover, .now))
+}

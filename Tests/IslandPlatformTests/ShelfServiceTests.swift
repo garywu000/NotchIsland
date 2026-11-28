@@ -102,3 +102,73 @@ private func withService(_ body: (URL, ShelfService) async throws -> Void) async
         #expect(FileManager.default.fileExists(atPath: file.path))
     }
 }
+
+@MainActor
+private struct FakeShelfPromiseReceiver: ShelfPromiseReceiver {
+    let expectedCount: Int
+    let deliveredNames: [String]
+
+    func receive(at destination: URL, queue: OperationQueue,
+                 completion: @escaping @Sendable (URL?) -> Void) {
+        for name in deliveredNames {
+            let url = destination.appendingPathComponent(name)
+            do {
+                try Data(name.utf8).write(to: url)
+                completion(url)
+            } catch {
+                completion(nil)
+            }
+        }
+    }
+}
+
+@Test @MainActor func shelfServicePromiseTimeoutPublishesPartialDeliveryAndCleansStaging() async throws {
+    try await withService { root, service in
+        let receiver = FakeShelfPromiseReceiver(expectedCount: 3, deliveredNames: ["one.txt", "two.txt"])
+        #expect(await service.accept(promises: [receiver], timeout: .milliseconds(50)) == 2)
+        #expect(service.shelf.items.map(\.displayName) == ["one.txt", "two.txt"])
+        let folders = try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent("Cache").path)
+        #expect(Set(folders) == Set(service.shelf.items.map { $0.id.uuidString }))
+        for item in service.shelf.items {
+            #expect(try Data(contentsOf: item.url) == Data(item.displayName.utf8))
+        }
+    }
+}
+
+@Test @MainActor func shelfServicePromiseTimeoutWithoutDelivery() async throws {
+    try await withService { root, service in
+        let receiver = FakeShelfPromiseReceiver(expectedCount: 1, deliveredNames: [])
+        #expect(await service.accept(promises: [receiver], timeout: .milliseconds(30)) == 0)
+        #expect(service.shelf.items.isEmpty)
+        let folders = try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent("Cache").path)
+        #expect(folders.isEmpty)
+    }
+}
+
+@Test @MainActor func shelfServiceDragOutRetainsExportUntilNextLaunch() async throws {
+    try await withService { root, service in
+        let text = NSPasteboardItem()
+        #expect(text.setString("attachment", forType: .string))
+        #expect(await service.accept(fileURLs: [], items: [text]) == 1)
+        let item = try #require(service.shelf.items.first)
+        service.removeAfterDragOut = true
+        service.dragEnded(ids: [item.id], operation: .copy)
+        #expect(service.shelf.items.isEmpty)
+        #expect(try Data(contentsOf: item.url) == Data("attachment".utf8))
+        let data = try Data(contentsOf: root.appendingPathComponent("Shelf.json"))
+        let inventory = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let pending = try #require(inventory["pendingDelete"] as? [[String: Any]])
+        #expect(pending.first?["id"] as? String == item.id.uuidString)
+        let reopened = ShelfStore(directory: root)
+        #expect(reopened.load().isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: item.url.path))
+    }
+}
+
+@Test @MainActor func shelfServicePromiseFinishesWhenEveryCallbackArrives() async throws {
+    try await withService { _, service in
+        let receiver = FakeShelfPromiseReceiver(expectedCount: 2, deliveredNames: ["first.txt", "second.txt"])
+        #expect(await service.accept(promises: [receiver]) == 2)
+        #expect(service.shelf.items.map(\.displayName) == ["first.txt", "second.txt"])
+    }
+}

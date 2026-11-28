@@ -4,6 +4,30 @@ import UniformTypeIdentifiers
 @preconcurrency import QuickLookThumbnailing
 @preconcurrency import Quartz
 
+/// The native receiver and test doubles report one callback per promised file.
+@MainActor
+protocol ShelfPromiseReceiver {
+    var expectedCount: Int { get }
+    func receive(at destination: URL, queue: OperationQueue,
+                 completion: @escaping @Sendable (URL?) -> Void)
+}
+
+@MainActor
+private struct NativeShelfPromiseReceiver: ShelfPromiseReceiver {
+    let receiver: NSFilePromiseReceiver
+
+    var expectedCount: Int {
+        max(1, receiver.fileNames.isEmpty ? receiver.fileTypes.count : receiver.fileNames.count)
+    }
+
+    func receive(at destination: URL, queue: OperationQueue,
+                 completion: @escaping @Sendable (URL?) -> Void) {
+        receiver.receivePromisedFiles(atDestination: destination, options: [:], operationQueue: queue) { url, error in
+            completion(error == nil ? url : nil)
+        }
+    }
+}
+
 @MainActor @Observable
 public final class ShelfService {
     public private(set) var shelf = FileShelf()
@@ -122,7 +146,7 @@ public final class ShelfService {
         let files = fileURLs(in: pasteboard)
         if !files.isEmpty { return await accept(fileURLs: files, items: []) }
         let promises = promiseReceivers(in: pasteboard)
-        if !promises.isEmpty { return addItems(await receive(promises)) }
+        if !promises.isEmpty { return await accept(promises: promises.map { NativeShelfPromiseReceiver(receiver: $0) }) }
         return await accept(fileURLs: [], items: pasteboard.pasteboardItems ?? [])
     }
 
@@ -182,45 +206,56 @@ public final class ShelfService {
         }
     }
 
-    private func receive(_ receivers: [NSFilePromiseReceiver]) async -> [ShelfItem] {
+    @discardableResult
+    func accept(promises: [any ShelfPromiseReceiver], timeout: Duration = .seconds(30)) async -> Int {
+        guard !promises.isEmpty else { return 0 }
         let stagingID = UUID()
-        guard let staging = try? store.makeCacheFolder(for: stagingID) else { return [] }
-        defer { store.discardCacheFolder(for: stagingID) }
-        let cache = store.cacheDirectory
-        let (stream, continuation) = AsyncStream<ShelfItem?>.makeStream()
+        guard let staging = try? store.makeCacheFolder(for: stagingID) else { return 0 }
+        let (stream, continuation) = AsyncStream<URL?>.makeStream()
         let queue = OperationQueue()
         queue.maxConcurrentOperationCount = 1
-        var expected = 0
-        for receiver in receivers {
-            receiver.receivePromisedFiles(atDestination: staging, options: [:], operationQueue: queue) { url, error in
-                guard error == nil else { continuation.yield(nil); return }
-                let id = UUID()
-                let folder = cache.appendingPathComponent(id.uuidString, isDirectory: true)
-                let destination = folder.appendingPathComponent(url.lastPathComponent)
-                do {
-                    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-                    try FileManager.default.copyItem(at: url, to: destination)
-                    let item = ShelfItem(id: id, kind: .promisedFile, displayName: url.lastPathComponent,
-                                         url: destination)
-                    if case .terminated = continuation.yield(item) {
-                        try? FileManager.default.removeItem(at: folder)
-                    }
-                } catch {
-                    try? FileManager.default.removeItem(at: folder)
-                    continuation.yield(nil)
-                }
+        let expected = promises.reduce(0) { $0 + max(1, $1.expectedCount) }
+        let deadline = Task {
+            do { try await Task.sleep(for: timeout) } catch { return }
+            continuation.finish()
+        }
+        defer {
+            deadline.cancel()
+            continuation.finish()
+            queue.cancelAllOperations()
+            store.discardCacheFolder(for: stagingID)
+        }
+        for receiver in promises {
+            receiver.receive(at: staging, queue: queue) { url in
+                continuation.yield(url)
             }
-            expected += max(1, receiver.fileNames.isEmpty ? receiver.fileTypes.count : receiver.fileNames.count)
         }
         var added: [ShelfItem] = []
         var completed = 0
-        for await item in stream {
-            if let item { added.append(item) }
+        for await url in stream {
+            if let url, let item = copyPromisedFile(url, from: staging) { added.append(item) }
             completed += 1
-            if completed >= expected { continuation.finish() }
+            if completed >= expected { break }
         }
-        continuation.finish()
-        return added
+        return addItems(added)
+    }
+
+    private func copyPromisedFile(_ url: URL, from staging: URL) -> ShelfItem? {
+        let resolved = url.resolvingSymlinksInPath().standardizedFileURL
+        guard url.isFileURL,
+              resolved.deletingLastPathComponent().path == staging.resolvingSymlinksInPath().standardizedFileURL.path else {
+            return nil
+        }
+        let id = UUID()
+        do {
+            let folder = try store.makeCacheFolder(for: id)
+            let destination = folder.appendingPathComponent(url.lastPathComponent)
+            try FileManager.default.copyItem(at: resolved, to: destination)
+            return ShelfItem(id: id, kind: .promisedFile, displayName: url.lastPathComponent, url: destination)
+        } catch {
+            store.discardCacheFolder(for: id)
+            return nil
+        }
     }
 
     private func addItems(_ items: [ShelfItem]) -> Int {
@@ -314,7 +349,11 @@ public final class ShelfService {
     }
 
     public func dragEnded(ids: [UUID], operation: NSDragOperation) {
-        if removeAfterDragOut, !operation.isEmpty { remove(Set(ids)) }
+        guard removeAfterDragOut, !operation.isEmpty else { return }
+        let removed = shelf.remove(Set(ids))
+        guard !removed.isEmpty else { return }
+        for item in removed { invalidateThumbnail(item.id) }
+        store.deferDeletion(of: removed, remaining: shelf.items)
     }
 
     public func refreshMissing() {

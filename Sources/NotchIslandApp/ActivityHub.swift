@@ -31,6 +31,11 @@ final class ActivityHub {
     var island: IslandController? {
         islands.first { $0.geometry.screenFrame.contains(NSEvent.mouseLocation) } ?? notchedIsland ?? islands.first
     }
+    var shortcutIsland: IslandController? {
+        let visible = islands.filter { !$0.machine.isFullScreen }
+        return visible.first { $0.geometry.screenFrame.contains(NSEvent.mouseLocation) }
+            ?? visible.first { !$0.geometry.isFloating } ?? visible.first
+    }
     @ObservationIgnored private var started = false
     @ObservationIgnored private var nowPlaying: NowPlayingService?
     @ObservationIgnored private let keys = HUDKeyService()

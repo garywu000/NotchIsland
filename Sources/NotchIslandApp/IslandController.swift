@@ -91,6 +91,9 @@ final class IslandController: TrayHost {
     @ObservationIgnored private var fileDragWatcher: FileDragWatcher?
     @ObservationIgnored private lazy var shelfDropPanel = ShelfDropPanel(controller: self)
     @ObservationIgnored private var shelfDropArmed = false
+    @ObservationIgnored private var shelfDropSuppressed = false
+    @ObservationIgnored private var dropIntakeID: UUID?
+    @ObservationIgnored weak var shelfScrollRegion: NSView?
     @ObservationIgnored private(set) var shelfApproaches = 0
     @ObservationIgnored private(set) var shelfDragCallbacks = 0
 
@@ -158,9 +161,9 @@ final class IslandController: TrayHost {
         }
         fileDragWatcher = FileDragWatcher { [weak self] point in
             guard let self else { return }
-            if point == nil { self.leaveShelfDrop() }
             let armed = point.map { self.shelfDropRegion.insetBy(dx: -18, dy: -22).contains($0) } == true
                 && !self.machine.isFullScreen && !self.isMeasuringAnimation
+                && !self.shelfDropSuppressed && self.dropIntakeID == nil
             if armed {
                 if !self.shelfDropArmed {
                     self.shelfDropArmed = true
@@ -169,7 +172,7 @@ final class IslandController: TrayHost {
                 }
                 self.shelfDropPanel.show(covering: self.shelfDropRegion)
             } else {
-                self.disarmShelfDrop()
+                self.cancelDrop(allowReentry: point != nil)
             }
         }
         installMonitors()
@@ -188,7 +191,8 @@ final class IslandController: TrayHost {
     }
 
     func isShelfDropPoint(_ point: CGPoint) -> Bool {
-        !machine.isFullScreen && !isMeasuringAnimation && shelfDropRegion.contains(point)
+        !machine.isFullScreen && !isMeasuringAnimation && !shelfDropSuppressed
+            && dropIntakeID == nil && shelfDropRegion.contains(point)
     }
 
     func recordNativeShelfDrag() { shelfDragCallbacks += 1 }
@@ -202,35 +206,50 @@ final class IslandController: TrayHost {
         if presentation != .dropTarget { send(.fileDragApproached) }
     }
 
-    func leaveShelfDrop() {
-        dropPreview = nil
-        shelfDropAccepting = false
-        if presentation == .dropTarget { send(.fileDragExited) }
-    }
-
     func acceptShelfDrop(pasteboard: NSPasteboard) -> Bool {
-        guard !machine.isFullScreen, !isMeasuringAnimation else { return false }
+        guard !machine.isFullScreen, !isMeasuringAnimation, dropIntakeID == nil else { return false }
         if presentation != .dropTarget { send(.fileDragApproached) }
-        dropPreview = nil
-        shelfDropAccepting = false
-        send(.filesDropped)
-        // Start reading the drag pasteboard while the native drag callback is still active.
+        let intakeID = UUID()
+        dropIntakeID = intakeID
+        shelfDropSuppressed = true
+        // Capture the native drag pasteboard before returning from the callback.
         Task.immediate { @MainActor in
             let count = await hub.shelf.accept(pasteboard)
+            await Task.yield()
+            guard dropIntakeID == intakeID else { return }
+            dropIntakeID = nil
             if count > 0 {
+                send(.filesDropped)
+                cancelDrop()
                 showTransient(.notice(title: count == 1 ? "Added to Shelf" : "Added \(count) items to Shelf",
                                       symbol: "tray.and.arrow.down.fill"))
+            } else {
+                cancelDrop()
+                showTransient(.notice(title: "Couldn't add to Shelf", symbol: "exclamationmark.triangle"))
             }
         }
-        // Keep the native panel ordered until AppKit finishes the drag callback.
         return true
     }
 
-    private func disarmShelfDrop() {
-        guard shelfDropArmed else { return }
-        shelfDropArmed = false
-        leaveShelfDrop()
-        shelfDropPanel.orderOut(nil)
+    /// Native exit can arrive while an accepted drop is still being read. Keep its presentation
+    /// until intake finishes; Escape and display teardown explicitly abandon that presentation.
+    func cancelDrop(allowReentry: Bool = false, abandonIntake: Bool = false) {
+        if abandonIntake { dropIntakeID = nil }
+        if !allowReentry {
+            fileDragWatcher?.stop()
+            shelfDropSuppressed = true
+        }
+        if shelfDropArmed {
+            shelfDropArmed = false
+            shelfDropPanel.orderOut(nil)
+        }
+        dropPreview = nil
+        shelfDropAccepting = false
+        if presentation == .dropTarget, dropIntakeID == nil {
+            send(.pointerMoved(NSEvent.mouseLocation, time: ProcessInfo.processInfo.systemUptime,
+                               buttonsDown: NSEvent.pressedMouseButtons != 0))
+            send(.fileDragExited)
+        }
         updateMouseHandling()
     }
 
@@ -281,7 +300,10 @@ final class IslandController: TrayHost {
         let content = contentHeights[machine.lastTab] ?? 64
         let h = min(330, max(176, (content + 96).rounded()))   // tighter chrome (QA #3)
         guard abs(h - machine.expandedHeight) > 0.5 else { return }
-        withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) { machine.expandedHeight = h }
+        let animation: Animation = reduceMotion ? .easeOut(duration: 0.18)
+            : .spring(response: 0.34, dampingFraction: 0.82)
+        if reduceMotion { motion = Self.motion(from: presentation, to: presentation, swiping: false, reduceMotion: true) }
+        withAnimation(animation) { machine.expandedHeight = h }
     }
 
     /// A single wing narrower than 56 pt can't hold an activity: use the chin (design review #5).
@@ -443,7 +465,7 @@ final class IslandController: TrayHost {
         let uptime = { ProcessInfo.processInfo.systemUptime }
         let moved: @MainActor (NSEvent) -> Void = { [weak self] event in
             guard let self else { return }
-            if event.type == .leftMouseDragged, !self.machine.isFullScreen { self.fileDragWatcher?.begin() }
+            if event.type == .leftMouseDragged, !self.machine.isFullScreen, !self.shelfDropSuppressed { self.fileDragWatcher?.begin() }
             self.send(.pointerMoved(NSEvent.mouseLocation, time: uptime(), buttonsDown: NSEvent.pressedMouseButtons != 0))
         }
         // Pointer moves: global while the panel ignores the mouse, local while it doesn't.
@@ -457,7 +479,10 @@ final class IslandController: TrayHost {
         add(NSEvent.addGlobalMonitorForEvents(matching: downTypes) { [weak self] event in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                if event.type == .leftMouseDown, !self.machine.isFullScreen { self.fileDragWatcher?.begin() }
+                if event.type == .leftMouseDown, !self.machine.isFullScreen {
+                    self.shelfDropSuppressed = false
+                    self.fileDragWatcher?.begin()
+                }
                 self.send(.pointerMoved(NSEvent.mouseLocation, time: uptime(), buttonsDown: true))
                 // Clicks that went *through* a passive pop-up belong to the app underneath (Codex review M2 #7).
                 if case let .transient(kind) = self.presentation, !kind.acceptsClicks { return }
@@ -481,6 +506,7 @@ final class IslandController: TrayHost {
                     return
                 }
                 if e.type == .leftMouseDown {
+                    self.shelfDropSuppressed = false
                     self.send(.pointerMoved(NSEvent.mouseLocation, time: uptime(), buttonsDown: true))
                     if self.presentation.isExpanded && onIsland { return }
                     if onIsland {
@@ -510,7 +536,16 @@ final class IslandController: TrayHost {
                 guard let self else { return false }
                 // In the Menu Bar tab two-finger scrolling belongs to the icon list (review decision #1).
                 let listScrolls = self.presentation == .expanded(.pinned, .menuBar) || self.presentation == .expanded(.hover, .menuBar)
-                if phase == .began { self.scrollOwned = e.window === self.panel && self.pointerOverIsland && !listScrolls }
+                let shelfScrolls: Bool
+                if case .expanded(_, .shelf) = self.presentation,
+                   let region = self.shelfScrollRegion, region.window === e.window {
+                    shelfScrolls = region.bounds.contains(region.convert(e.locationInWindow, from: nil))
+                } else {
+                    shelfScrolls = false
+                }
+                if phase == .began {
+                    self.scrollOwned = e.window === self.panel && self.pointerOverIsland && !listScrolls && !shelfScrolls
+                }
                 guard self.scrollOwned else { return false }
                 self.send(.scroll(dx: e.scrollingDeltaX * sign, dy: e.scrollingDeltaY * sign, phase: phase))
                 if phase == .ended || phase == .cancelled { self.scrollOwned = false }
@@ -518,13 +553,19 @@ final class IslandController: TrayHost {
             }
             return consumed ? nil : e
         })
-        // Esc closes the island only while the pointer is over it (needs Accessibility; never consumed).
-        add(NSEvent.addGlobalMonitorForEvents(matching: [.keyDown]) { [weak self] e in
-            guard e.keyCode == 53 else { return }
-            MainActor.assumeIsolated {
-                guard let self, self.presentation == .dropTarget || (self.presentation.isExpanded && self.pointerOverIsland) else { return }
+        // Escape cancels the native drop or closes an expanded island under the pointer.
+        let escape: @MainActor (NSEvent) -> Void = { [weak self] event in
+            guard event.keyCode == 53, let self else { return }
+            if self.shelfDropArmed || self.presentation == .dropTarget || self.dropIntakeID != nil {
+                self.cancelDrop(abandonIntake: true)
+            } else if self.presentation.isExpanded && self.pointerOverIsland {
                 self.send(.escape)
             }
+        }
+        add(NSEvent.addGlobalMonitorForEvents(matching: [.keyDown]) { event in MainActor.assumeIsolated { escape(event) } })
+        add(NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { event in
+            MainActor.assumeIsolated { escape(event) }
+            return event
         })
     }
 
@@ -579,8 +620,7 @@ final class IslandController: TrayHost {
     /// Removes every monitor, observer, timer and the private space, and breaks the panel ↔ controller cycle.
     /// The app delegate calls this when the notched display goes away (Codex review M1 #9, #10).
     func shutdown() {
-        fileDragWatcher?.stop()
-        disarmShelfDrop()
+        cancelDrop(abandonIntake: true)
         monitors.forEach(NSEvent.removeMonitor)
         monitors.removeAll()
         observers.forEach { NSWorkspace.shared.notificationCenter.removeObserver($0); NotificationCenter.default.removeObserver($0) }
@@ -604,8 +644,7 @@ final class IslandController: TrayHost {
         if full {
             panel.ignoresMouseEvents = true
             panel.orderOut(nil)
-            fileDragWatcher?.stop()
-            disarmShelfDrop()
+            cancelDrop(abandonIntake: true)
             pressed = false
             scrollOwned = false
         }

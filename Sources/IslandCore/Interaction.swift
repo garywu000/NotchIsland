@@ -158,7 +158,12 @@ public struct IslandStateMachine: Sendable {
                 presentation = dragPrevious ?? rest
                 if !isExpanded { presentation = rest }
                 dragPrevious = nil
+                if case .expanded(.hover, _) = presentation, let pointer {
+                    return movePointer(to: pointer.point, time: pointer.time, buttonsDown: pointer.buttonsDown)
+                }
                 return []
+            case let .pointerMoved(point, time, buttonsDown):
+                pointer = PointerSample(point: point, time: time, buttonsDown: buttonsDown)
             case .filesDropped:
                 dragPrevious = nil
                 lastTab = .shelf

@@ -14,14 +14,33 @@ public final class ShelfStore {
         var cachePath: String?
     }
 
+    private struct PendingDeletion: Codable {
+        var id: UUID
+        var deadline: Date
+    }
+
+    private struct Inventory: Codable {
+        var items: [Record]
+        var pendingDelete: [PendingDeletion]
+    }
+
     private let directory: URL
     public let cacheDirectory: URL
     private var bookmarks: [UUID: Data] = [:]
     private var pending: [ShelfItem]?
+    private var lastItems: [ShelfItem] = []
     private var writeTask: Task<Void, Never>?
     private var lastWrite: ContinuousClock.Instant?
+    private var pendingDelete: [PendingDeletion] = []
+    private var deletionTask: Task<Void, Never>?
+    private let deletionDelay: TimeInterval
 
-    public init(directory: URL? = nil, cacheDirectory: URL? = nil) {
+    public convenience init(directory: URL? = nil, cacheDirectory: URL? = nil) {
+        self.init(directory: directory, cacheDirectory: cacheDirectory, deletionDelay: 600)
+    }
+
+    init(directory: URL? = nil, cacheDirectory: URL? = nil, deletionDelay: TimeInterval) {
+        self.deletionDelay = deletionDelay
         self.directory = directory ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("NotchIsland", isDirectory: true)
         // A caller injecting a support directory must not accidentally sweep the live application's cache.
@@ -35,12 +54,40 @@ public final class ShelfStore {
     public func load() -> [ShelfItem] {
         let fm = FileManager.default
         bookmarks.removeAll()
-        guard fm.fileExists(atPath: fileURL.path) else {
-            sweep(keeping: [])
+        let data: Data
+        do {
+            data = try Data(contentsOf: fileURL)
+        } catch {
+            // Only a confirmed absent inventory permits first-launch cleanup.
+            if (error as? CocoaError)?.code == .fileReadNoSuchFile,
+               (try? fm.attributesOfItem(atPath: fileURL.path)) == nil,
+               !fm.fileExists(atPath: directory.appendingPathComponent("Shelf.corrupt.json").path) {
+                // Check the parent listing too: a dangling link or unreadable directory
+                // must not be mistaken for a genuinely absent inventory.
+                let names = try? fm.contentsOfDirectory(atPath: directory.path)
+                if let names, !names.contains("Shelf.json") {
+                    sweep(keeping: [])
+                } else if names == nil,
+                          (try? fm.attributesOfItem(atPath: directory.path)) == nil {
+                    // A fresh support directory may not have been created yet.
+                    let parent = try? fm.contentsOfDirectory(atPath: directory.deletingLastPathComponent().path)
+                    if let parent, !parent.contains(directory.lastPathComponent) { sweep(keeping: []) }
+                }
+            }
             return []
         }
         do {
-            let records = try JSONDecoder().decode([Record].self, from: Data(contentsOf: fileURL))
+            let decoder = JSONDecoder()
+            let inventory: Inventory
+            if let legacy = try? decoder.decode([Record].self, from: data) {
+                inventory = Inventory(items: legacy, pendingDelete: [])
+            } else {
+                inventory = try decoder.decode(Inventory.self, from: data)
+            }
+            let records = inventory.items
+            guard Set(records.map(\.id)).count == records.count else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
             var items: [ShelfItem] = []
             var changed = false
             for record in records {
@@ -70,14 +117,14 @@ public final class ShelfStore {
                 items.append(item)
             }
             sweep(keeping: Set(items.filter(\.isOwnedByShelf).map(\.id)))
-            if changed { save(items) }
+            pendingDelete = []
+            lastItems = items
+            if changed || !inventory.pendingDelete.isEmpty { save(items) }
             return items
         } catch {
             let corrupt = directory.appendingPathComponent("Shelf.corrupt.json")
-            try? fm.removeItem(at: corrupt)
             try? fm.moveItem(at: fileURL, to: corrupt)
             bookmarks.removeAll()
-            sweep(keeping: [])
             return []
         }
     }
@@ -144,8 +191,9 @@ public final class ShelfStore {
         }
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            try JSONEncoder().encode(records).write(to: fileURL, options: .atomic)
+            try JSONEncoder().encode(Inventory(items: records, pendingDelete: pendingDelete)).write(to: fileURL, options: .atomic)
             pending = nil
+            lastItems = items
             let ids = Set(items.map(\.id))
             bookmarks = bookmarks.filter { ids.contains($0.key) }
         } catch {
@@ -155,7 +203,11 @@ public final class ShelfStore {
 
     public func makeCacheFolder(for id: UUID) throws -> URL {
         let folder = cacheDirectory.appendingPathComponent(id.uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let fm = FileManager.default
+        try fm.createDirectory(at: cacheDirectory, withIntermediateDirectories: true)
+        guard isRealDirectory(cacheDirectory) else { throw CocoaError(.fileWriteInvalidFileName) }
+        try fm.createDirectory(at: folder, withIntermediateDirectories: false)
+        guard isRealDirectory(folder) else { throw CocoaError(.fileWriteInvalidFileName) }
         return folder
     }
 
@@ -164,8 +216,54 @@ public final class ShelfStore {
         discardCacheFolder(for: item.id)
     }
 
+    /// Keep the original exported URL readable while the receiving app consumes it.
+    func deferDeletion(of items: [ShelfItem], remaining: [ShelfItem]) {
+        let deadline = Date().addingTimeInterval(deletionDelay)
+        pendingDelete.append(contentsOf: items.filter(\.isOwnedByShelf).map {
+            PendingDeletion(id: $0.id, deadline: deadline)
+        })
+        save(remaining)
+        // Persist the removal and its pending deletion in the same atomic snapshot.
+        flush()
+        scheduleDeletion()
+    }
+
+    private func scheduleDeletion() {
+        deletionTask?.cancel()
+        guard let deadline = pendingDelete.map(\.deadline).min() else { return }
+        deletionTask = Task { @MainActor [weak self] in
+            do { try await Task.sleep(for: .seconds(max(0, deadline.timeIntervalSinceNow))) }
+            catch { return }
+            guard let self else { return }
+            let now = Date()
+            for entry in self.pendingDelete where entry.deadline <= now {
+                self.discardCacheFolder(for: entry.id)
+            }
+            self.pendingDelete.removeAll { $0.deadline <= now }
+            // A previous snapshot may still be pending; persist the updated list with it.
+            self.save(self.pending ?? self.lastItems)
+            self.scheduleDeletion()
+        }
+    }
+
     func discardCacheFolder(for id: UUID) {
-        try? FileManager.default.removeItem(at: cacheDirectory.appendingPathComponent(id.uuidString, isDirectory: true))
+        deleteCacheFolder(cacheDirectory.appendingPathComponent(id.uuidString, isDirectory: true))
+    }
+
+    private func deleteCacheFolder(_ folder: URL) {
+        guard UUID(uuidString: folder.lastPathComponent) != nil,
+              isRealDirectory(cacheDirectory), isRealDirectory(folder) else { return }
+        let root = cacheDirectory.resolvingSymlinksInPath().standardizedFileURL
+        let resolved = folder.resolvingSymlinksInPath().standardizedFileURL
+        guard folder.deletingLastPathComponent().standardizedFileURL.path == cacheDirectory.standardizedFileURL.path,
+              resolved.deletingLastPathComponent().path == root.path,
+              resolved.lastPathComponent == folder.lastPathComponent else { return }
+        // FileManager removes nested symbolic links themselves, without traversing their targets.
+        try? FileManager.default.removeItem(at: resolved)
+    }
+
+    private func isRealDirectory(_ url: URL) -> Bool {
+        (try? FileManager.default.attributesOfItem(atPath: url.path)[.type] as? FileAttributeType) == .typeDirectory
     }
 
     private func cacheURL(path: String, id: UUID) -> URL? {
@@ -176,11 +274,11 @@ public final class ShelfStore {
     }
 
     private func sweep(keeping ids: Set<UUID>) {
-        let fm = FileManager.default
-        let folders = (try? fm.contentsOfDirectory(at: cacheDirectory, includingPropertiesForKeys: [.isDirectoryKey])) ?? []
-        for folder in folders where (try? folder.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
-            if let id = UUID(uuidString: folder.lastPathComponent), ids.contains(id) { continue }
-            try? fm.removeItem(at: folder)
+        guard isRealDirectory(cacheDirectory) else { return }
+        let folders = (try? FileManager.default.contentsOfDirectory(at: cacheDirectory, includingPropertiesForKeys: nil)) ?? []
+        for folder in folders {
+            guard let id = UUID(uuidString: folder.lastPathComponent), !ids.contains(id) else { continue }
+            deleteCacheFolder(folder)
         }
     }
 }
