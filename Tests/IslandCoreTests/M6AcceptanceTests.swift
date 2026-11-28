@@ -386,7 +386,7 @@ struct M6AcceptanceTests {
             #expect(event.kind == .privacy)
         }
 
-        // Layout spec: 272 pt wide, centered on notch, pinned to top edge across compact styles
+        // Layout spec: 340 pt wide (widened in M6 QA), centered on notch, pinned to top edge across compact styles
         let geometry = try makeRefGeometry()
         let styles: [CompactStyle] = [
             .wings(leading: 67.5, trailing: 67.5),
@@ -395,7 +395,7 @@ struct M6AcceptanceTests {
         ]
         for style in styles {
             let spec = IslandLayout.spec(for: .transient(.privacy), geometry: geometry, compactStyle: style)
-            expectApprox(Double(spec.frame.width), 272)
+            expectApprox(Double(spec.frame.width), 340)
             expectApprox(Double(spec.frame.midX), Double(geometry.notchRect.midX))
             expectApprox(Double(spec.frame.maxY), Double(geometry.screenFrame.maxY))
             expectApprox(Double(spec.frame.height), Double(geometry.notchRect.height + TransientKind.privacy.extraHeight))
