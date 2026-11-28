@@ -1,0 +1,100 @@
+# NotchIsland — handoff (end of Milestone 3, 2026-11-27)
+
+A native macOS app (Swift 6, SwiftUI + AppKit, macOS 27) that turns the 14" MacBook Pro camera notch into an iPhone-style Dynamic Island. Repo: `garywu000/notch-island` (private). `main` is green: **203 tests pass** (`swift test`), CI runs `swift test` + `swift build` on every PR.
+
+Read this file first, then `README.md`, then the task folder of the milestone you're touching under `.multimodel/tasks/`.
+
+---
+
+## 1. Status
+
+| Milestone | What | State |
+|---|---|---|
+| M0 | Package, bundling, spikes (Now Playing, menu bar AX, key takeover, Focus) | ✅ merged (PR #1) |
+| M1 | Island panel, silhouette with ears, hover/click/swipe interaction, iPhone-matched motion, neighbour blur, sticky across Spaces | ✅ merged (PR #2) |
+| M2 | Live activities (Now Playing, timer, meetings), pop-ups (volume/brightness takeover, charging, low battery, AirPods bloom, input source, Timer Done) | ✅ merged (PR #3) |
+| M2.1 | Now Playing two-wing layout fix, AirPods ⇄ Now Playing morph | ✅ merged (PR #4) |
+| M3 | Menu bar tray (hidden icons), tucking via a divider, timer pause/resume, charger states, Pinyin pop-up fix | ✅ merged (PR #5) |
+| **M4** | **File shelf, Settings, onboarding, global shortcut, external-display pill, follow-ups** | **⏭ next — see §5** |
+
+## 2. Architecture (where things live)
+
+```
+Sources/IslandCore/        Pure logic, no AppKit/SwiftUI. Fully unit tested.
+  NotchGeometry.swift      notch rect from NSScreen aux areas; wing clearance (compactStyle)
+  Interaction.swift        IslandStateMachine: inputs → presentation + effects (timers, haptics).
+                           Rules R1–R14 (M1 contract), T1–T7 + amendments A3–A5 (M2 contract)
+  IslandLayout.swift       target shape per presentation (idle/anticipation/compact/expanded/transient)
+  ActivityCenter.swift     which live activity owns the compact slot (priority rules)
+  Activities.swift         SHARED value types: NowPlayingInfo, TimerInfo, CalendarEventInfo, LiveActivity,
+                           TransientEvent/Kind (+ islandWidth/tier/acceptsClicks/extraHeight)
+  MenuBarLayout.swift      status-item classification (hidden behind «, under notch, tucked)
+  Tray.swift               SHARED: TrayItem, TrayPlacement
+Sources/IslandPlatform/    macOS services behind small APIs, each degrades silently without permission
+  NowPlayingService        runs the MediaRemote helper inside /usr/bin/perl, streams NowPlayingInfo
+  HUDKeyService            event tap that takes over volume/brightness keys (needs Accessibility)
+  OutputVolume, DisplayBrightness, PowerWatcher, BluetoothWatcher, InputSourceWatcher, CalendarService
+  MenuBarScanner/Service   AX scan of status items, open an item (AXPress/AXShowMenu)
+  TuckDivider              the "│" NSStatusItem that widens to tuck icons
+  StickySpace              PRIVATE CGS space so the island stays put during 3-finger Space swipes
+Sources/MediaRemoteHelper/ ObjC dylib loaded into /usr/bin/perl (MediaRemote is blocked for normal apps
+                           since macOS 15.4; see docs/spikes/now-playing.md). JSON lines on stdout.
+Sources/NotchIslandApp/
+  main.swift               AppDelegate: status menu, creates/destroys the island per notched display
+  IslandController         owns the state machine, the NSPanel, event monitors, timers, hit-testing,
+                           motion (per-axis springs), menu-bar scans → compact style
+  ActivityHub              owns the services, ActivityCenter, timer, calendar access; app-lifetime
+  TrayController           Menu Bar tab model: scan, open, divider, tucking (remembered tucked set)
+  IslandRootView           all drawing: silhouette, neighbour blur, compact/expanded/transient content
+  ConnectionMorphView      AirPods ⇄ Now Playing morph;  DeviceConnectedView  AirPods bloom
+  Activities/*             views written by Gemini (Now tab, compact views, pop-ups, Menu Bar tab)
+  DebugBridge              opt-in debug commands (see §4)
+Sources/SpikeLab/          probes + `SpikeLab island <cmd>` to drive a running app
+```
+
+**Rules the code relies on (don't break them):**
+- The panel never becomes key (never steals typing) and only takes clicks inside the drawn silhouette (`IslandController.isOnIsland`). Passive pop-ups are click-through.
+- The island never covers menu bar icons in compact: no measured clearance → **chin** layout. On this Mac background apps never answer AX, so the « overflow button bounds the right side.
+- Shape sizes come only from `IslandLayout`; views never resize the window.
+- Private APIs (CGS spaces, CABackdropLayer, MediaRemote) are resolved at runtime with fallbacks.
+- Screenshots for review use the debug backdrop + `sample-track`: never send the user's real screen or media to another model.
+
+## 3. Build, run, test
+
+```bash
+make test          # swift test (IslandCoreTests + IslandPlatformTests)
+make app           # dist/NotchIsland.app, signed automatically with the valid "Apple Development" identity
+open dist/NotchIsland.app
+```
+- Signing: `scripts/bundle.sh` picks the first **valid** Apple Development identity, so Accessibility grants survive rebuilds. (The WWDR G3 intermediate is installed on this Mac.)
+- Permissions the app uses: Accessibility (keys, menu bar), Calendar (opt-in in the Now tab), Bluetooth, Automation (fallbacks).
+- Signed builds keep Accessibility across rebuilds; if it ever stops working, remove and re-add NotchIsland in System Settings → Privacy & Security → Accessibility.
+
+## 4. Debugging a running app
+
+`defaults write dev.notchisland.app DebugCommands -bool YES` once, then:
+```bash
+swift run SpikeLab island <command>
+```
+`pin` · `close` · `hover` · `anticipate` · `tab:now|menuBar|shelf` · `backdrop-on|backdrop-dark|backdrop-off` · `sample-track[:paused]` · `sample-off` · `timer:300` · `timer-pause` · `timer-cancel` · `transient:volume|brightness|charging|battery|low|bluetooth|input|done|full|hold` · `wings:L:R` · `chin-on|chin-off` · `diagnostics` (→ `defaults read dev.notchisland.app LastDiagnostics`) · `tray-scan` (→ `LastTrayScan`).
+Screenshots: `screencapture -x -R 416,0,680,360 out.png` (pt region around the notch).
+
+## 5. Milestone 4 — what's left
+
+From the approved plan (`.multimodel/tasks/20261127-notch-island-plan/03-synthesis.md`, Milestone 4) plus follow-ups:
+
+1. **File shelf** (Shelf tab, currently a placeholder): drag files onto the notch → the island blooms into a drop zone (state machine has room for a `dropTarget` presentation; add it with tests); holds file references with Quick Look thumbnails (`QLThumbnailGenerator`); drag out to any app (`NSItemProvider`/file promises); AirDrop (`NSSharingService(named: .sendViaAirDrop)`); clear/remove items. Drag-approach detection: watch `NSPasteboard(name: .drag)` only while a mouse button is down.
+2. **Settings window** (SwiftUI, opened from the status menu): hover-open delay, which pop-ups to show, hand volume/brightness keys back to macOS, Now Playing on/off, launch at login (`SMAppService.mainApp`), tuck controls, reset divider.
+3. **Onboarding**: first launch explains each permission before asking; live permission status.
+4. **Global shortcut** to toggle the island (e.g. ⌥⌘N) — must not need the panel to become key.
+5. **External displays**: optional floating pill on non-notched screens (today the island only exists on the notched display).
+6. **Follow-ups from reviews**: PowerWatcher `isCharged` telemetry gaps (M3 r2 #7); TrayController integration tests via a service seam (M3 r2 #8); re-validate in-flight tray scans on display changes (M3 r2 #4); helper-crash / permission-revocation lifecycle tests (M2 #14).
+7. Before going public: `docs/PUBLISHING.md` (license, name, history scrub of `.multimodel/` logs).
+
+Acceptance for M4: drop a Finder file on the notch → it appears in Shelf with a thumbnail, drags out into Mail; Settings changes apply live; first launch shows onboarding once; shortcut toggles the island without stealing focus; all tests green.
+
+## 6. How work was run (optional to keep)
+
+The `.multimodel/` folder records every milestone: request, two independent plans, design + review decisions, contract, tickets/receipts, visual QA, review rounds with responses. The local Codex wrapper `.multimodel/bin/codex` (not committed) pinned: `chatgpt-web/gpt-6.2-sol`, `model_reasoning_effort="high"`, the "Codex Native2" plugin, `--approve-for-me`. If you're Codex working directly, you don't need the wrapper.
+
+Conventions: Swift 6 strict concurrency; tests with Swift Testing; one feature branch + PR per milestone; commits authored with the GitHub no-reply address (already set in this repo's git config); don't commit screenshots of the user's real screen.
