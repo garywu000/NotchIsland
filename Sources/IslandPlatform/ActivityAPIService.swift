@@ -7,9 +7,9 @@ public final class ActivityAPIService: NSObject {
     public var enabled = true {
         didSet {
             if !enabled && oldValue {
-                activities = []
+                activities.removeAll { $0.isInternal != true }
                 recent = []
-                changes.continuation.yield([])
+                changes.continuation.yield(activities)
                 scheduleBoundary()
             }
         }
@@ -43,11 +43,12 @@ public final class ActivityAPIService: NSObject {
     }
     public func expire() {
         let cutoff = now().addingTimeInterval(-1800)
-        let remaining = activities.filter { $0.updated > cutoff }
+        let remaining = activities.filter { $0.isInternal == true || $0.updated > cutoff }
         if remaining != activities { activities = remaining; changes.continuation.yield(activities) }
     }
     public func handle(_ url: URL) {
-        guard enabled, case let .success(request) = ExternalActivityRequest.parse(url) else { return }
+        guard enabled, case let .success(request) = ExternalActivityRequest.parse(url),
+              request.id != "keep-awake", !activities.contains(where: { $0.id == request.id && $0.isInternal == true }) else { return }
         let time = now()
         recent.removeAll { time.timeIntervalSince($0) >= 1 }
         guard recent.count < 20 else { return }
@@ -61,17 +62,35 @@ public final class ActivityAPIService: NSObject {
                                             symbol: symbol, progress: request.progress, state: request.state,
                                             openURL: request.openURL, updated: time)
             activities.insert(activity, at: 0)
-            if activities.count > 8 { activities.removeLast() }
+            if activities.filter({ $0.isInternal != true }).count > 8,
+               let index = activities.lastIndex(where: { $0.isInternal != true }) { activities.remove(at: index) }
             if activity.state != .running && previous?.state != activity.state { finished.continuation.yield(.activityFinished(activity)) }
         }
         changes.continuation.yield(activities)
         scheduleBoundary()
     }
+    /// In-process producers own their lifetime and bypass the external URL API setting and rate limit.
+    public func postInternal(_ value: ExternalActivity) {
+        var activity = value
+        activity.isInternal = true
+        activity.updated = now()
+        activities.removeAll { $0.id == activity.id }
+        activities.insert(activity, at: 0)
+        changes.continuation.yield(activities)
+        scheduleBoundary()
+    }
+
+    public func removeInternal(id: String) {
+        activities.removeAll { $0.id == id && $0.isInternal == true }
+        changes.continuation.yield(activities)
+        scheduleBoundary()
+    }
+
     private func scheduleBoundary() {
         boundaryTimer?.invalidate()
         guard listening else { return }
         let time = now()
-        let deadlines = activities.flatMap { activity in
+        let deadlines = activities.filter { $0.isInternal != true }.flatMap { activity in
             [activity.updated.addingTimeInterval(activity.state == .running ? 600 : 8),
              activity.updated.addingTimeInterval(1800)]
         }

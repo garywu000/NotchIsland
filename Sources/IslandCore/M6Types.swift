@@ -13,16 +13,18 @@ public struct CaptureApp: Hashable, Sendable, Codable {
 /// What is capturing right now. `cameraLikelyApp` is a guess and must be labelled as such in the UI.
 public struct PrivacyUsage: Hashable, Sendable {
     public var microphoneApps: [CaptureApp]
+    /// The input device is running but no process could be attributed (fallback path without process objects).
+    public var microphoneInUseUnattributed: Bool
     public var cameraOn: Bool
     public var cameraLikelyApp: CaptureApp?
     public var screenRecording: Bool
     public var microphoneMuted: Bool
-    public init(microphoneApps: [CaptureApp] = [], cameraOn: Bool = false, cameraLikelyApp: CaptureApp? = nil,
+    public init(microphoneApps: [CaptureApp] = [], microphoneInUseUnattributed: Bool = false, cameraOn: Bool = false, cameraLikelyApp: CaptureApp? = nil,
                 screenRecording: Bool = false, microphoneMuted: Bool = false) {
-        self.microphoneApps = microphoneApps; self.cameraOn = cameraOn; self.cameraLikelyApp = cameraLikelyApp
+        self.microphoneApps = microphoneApps; self.microphoneInUseUnattributed = microphoneInUseUnattributed; self.cameraOn = cameraOn; self.cameraLikelyApp = cameraLikelyApp
         self.screenRecording = screenRecording; self.microphoneMuted = microphoneMuted
     }
-    public var microphoneOn: Bool { !microphoneApps.isEmpty }
+    public var microphoneOn: Bool { !microphoneApps.isEmpty || microphoneInUseUnattributed }
     public var isEmpty: Bool { !microphoneOn && !cameraOn && !screenRecording }
     public static let none = PrivacyUsage()
 }

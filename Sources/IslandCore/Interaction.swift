@@ -33,6 +33,7 @@ public extension TransientKind {
         case .screenshot: 6
         case .meeting: 10
         case .activity: 4
+        case .privacy: 3
         }
     }
 }

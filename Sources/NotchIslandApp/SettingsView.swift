@@ -416,6 +416,7 @@ struct SettingsView: View {
         case .screenshot: "Screenshots"
         case .meeting: "Meeting starting"
         case .activity: "Script and agent activity"
+        case .privacy: "Privacy indicator" // PLACEHOLDER (Codex)
         }
     }
 

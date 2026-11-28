@@ -269,7 +269,8 @@ final class IslandController: TrayHost {
 
     /// Pop-ups: shown by the state machine; announced for VoiceOver because they replace system HUDs.
     func showTransient(_ event: TransientEvent) {
-        guard !isMeasuringAnimation, hub.settings.shows(event.kind) else { return }
+        guard !isMeasuringAnimation, hub.settings.shows(event.kind),
+              event.kind != .privacy || hub.settings.privacyIndicatorEnabled else { return }
         send(.transient(event))
         guard machine.currentTransient == event else { return }   // rejected by priority: don't announce (review #12)
         NSAccessibility.post(element: panel, notification: .announcementRequested,
@@ -383,6 +384,7 @@ final class IslandController: TrayHost {
         effects.forEach(apply)
         if before != presentation {
             hub.updateCameraVisibility()
+            if case .expanded(_, .now) = presentation { hub.quickControls.refresh() }
             if case .expanded(_, .clipboard) = presentation {} else {
                 clipboardSearchPanel?.close()
                 clipboardSearchPanel = nil
