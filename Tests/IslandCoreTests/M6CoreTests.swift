@@ -93,3 +93,11 @@ import Testing
     let d = PrivacyPresentation.popupCopy(PrivacyUsage(cameraOn: true))
     #expect(d == .init(title: "Camera", microphone: nil, camera: "Camera"))
 }
+
+@Test func quickControlStateCarriesTimingAndLiveness() {
+    let start = Date(timeIntervalSince1970: 0), end = start.addingTimeInterval(3600)
+    let state = QuickControlState(control: .keepAwake, isOn: true, startedAt: start, endsAt: end)
+    #expect(state.startedAt == start && state.endsAt == end && !state.isLive)
+    let mic = QuickControlState(control: .muteMicrophone, isOn: false, isLive: true)
+    #expect(mic.isLive)
+}

@@ -13,6 +13,7 @@ final class KeepAwakeAssertion {
     private let release: (IOPMAssertionID) -> IOReturn
     private(set) var id: IOPMAssertionID?
     private(set) var deadline: Date?
+    private(set) var startedAt: Date?
 
     init(now: @escaping () -> Date, acquire: @escaping () -> IOPMAssertionID?, release: @escaping (IOPMAssertionID) -> IOReturn) {
         self.now = now
@@ -24,6 +25,7 @@ final class KeepAwakeAssertion {
     @discardableResult func start(minutes: Int) -> Bool {
         if id == nil { id = acquire() }
         guard id != nil else { return false }
+        startedAt = now()
         deadline = minutes > 0 ? now().addingTimeInterval(Double(minutes) * 60) : nil
         return true
     }
@@ -31,6 +33,7 @@ final class KeepAwakeAssertion {
         if let id, release(id) != kIOReturnSuccess { return false }
         id = nil
         deadline = nil
+        startedAt = nil
         return true
     }
     @discardableResult func expire() -> Bool {
@@ -112,7 +115,14 @@ public final class QuickControlsService {
         self.automationAllowed = automationAllowed ?? Self.hasAutomationPermission
         self.toggleAppearance = toggleAppearance ?? Self.changeAppearance
         self.openPermissionSettings = openPermissionSettings ?? Self.showPermissionSettings
+        // Appearance can change from Control Center, System Settings, Auto (sunset) or our own toggle.
+        themeObserver = DistributedNotificationCenter.default().addObserver(
+            forName: Notification.Name("AppleInterfaceThemeChangedNotification"), object: nil, queue: .main
+        ) { [weak self] _ in MainActor.assumeIsolated { self?.refresh() } }
     }
+
+    @ObservationIgnored private var themeObserver: NSObjectProtocol?
+    @ObservationIgnored private var pendingAppearance: (dark: Bool, until: Date)?
 
     public func applySettings(_ settings: AppSettings) {
         if self.settings.focusShortcutName != settings.focusShortcutName { failures[.focus] = nil }
@@ -147,7 +157,7 @@ public final class QuickControlsService {
         .init(control: .muteMicrophone, isOn: privacy.microphoneMuteState == .muted,
               availability: privacy.microphoneMuteState == .unknown ? .unavailable("Mute state unavailable") :
                   (privacy.canMuteMicrophone ? .available : .unavailable("Input mute unavailable")),
-              lastError: lastError[.muteMicrophone])
+              lastError: lastError[.muteMicrophone], isLive: privacy.usage.microphoneOn)
     }
 
     public func refreshMicrophone() {
@@ -169,13 +179,15 @@ public final class QuickControlsService {
         }
         let focusAvailability = Self.focusAvailability(shortcut: settings.focusShortcutName, authorization: focus.authorizationStatus)
         let interface = CWWiFiClient.shared().interface()
-        let appearance = NSApp?.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua])
-        let dark = appearance.map { $0 == .darkAqua } ?? (UserDefaults.standard.string(forKey: "AppleInterfaceStyle") == "Dark")
+        var dark = Self.systemIsDark()
+        if let pending = pendingAppearance {
+            if dark == pending.dark || now() > pending.until { pendingAppearance = nil } else { dark = pending.dark }
+        }
         let actual: [QuickControlState] = [
             .init(control: .focus, isOn: focus.authorizationStatus == .authorized && (focus.focusStatus.isFocused ?? false),
                   availability: focusAvailability == .available ? failures[.focus] ?? .available : focusAvailability),
             .init(control: .keepAwake, isOn: awake.isOn, availability: failures[.keepAwake] ?? .available,
-                  detail: awake.isOn ? awakeDetail : nil),
+                  detail: awake.isOn ? awakeDetail : nil, startedAt: awake.startedAt, endsAt: awake.deadline),
             microphoneState,
             .init(control: .darkMode, isOn: dark, availability: failures[.darkMode] ?? .available),
             .init(control: .wifi, isOn: interface?.powerOn() ?? false,
@@ -199,8 +211,9 @@ public final class QuickControlsService {
         settings.quickControls.map { control in
             switch control {
             case .focus: .init(control: control, isOn: false, availability: .needsSetup("Choose a Focus shortcut in Settings"))
-            case .keepAwake: .init(control: control, isOn: true, detail: "Until 3:40 PM")
-            case .muteMicrophone: .init(control: control, isOn: false)
+            case .keepAwake: .init(control: control, isOn: true, detail: "Until 3:40 PM",
+                                   startedAt: now().addingTimeInterval(-18 * 60), endsAt: now().addingTimeInterval(42 * 60))
+            case .muteMicrophone: .init(control: control, isOn: false, isLive: true)
             case .darkMode: .init(control: control, isOn: true)
             case .wifi: .init(control: control, isOn: true)
             default: .init(control: control, isOn: false)
@@ -256,10 +269,14 @@ public final class QuickControlsService {
                 recordError(control, "Could not change input mute")
             }
         case .darkMode:
+            let wasDark = states.first { $0.control == .darkMode }?.isOn
             if let error = toggleAppearance() {
                 if error == -1743 {
                     failures[control] = .needsPermission("Allow NotchIsland to control System Events")
                 } else { recordError(control, "Could not change appearance") }
+            } else if let wasDark {
+                // Show the new state at once; the theme notification confirms it a moment later.
+                pendingAppearance = (dark: !wasDark, until: now().addingTimeInterval(2))
             }
         case .wifi:
             guard let interface = CWWiFiClient.shared().interface() else { return }
@@ -379,6 +396,14 @@ public final class QuickControlsService {
         guard let descriptor = target.aeDesc else { return false }
         return AEDeterminePermissionToAutomateTarget(descriptor, AEEventClass(typeWildCard),
             AEEventID(typeWildCard), false) == noErr
+    }
+
+    /// The live system appearance. `NSApp.effectiveAppearance` lags behind a change we just made (it updates
+    /// only after the app processes the theme notification), which showed the old state after a tap.
+    static func systemIsDark() -> Bool {
+        CFPreferencesAppSynchronize(kCFPreferencesAnyApplication)
+        let style = CFPreferencesCopyAppValue("AppleInterfaceStyle" as CFString, kCFPreferencesAnyApplication) as? String
+        return style == "Dark"
     }
 
     private static func changeAppearance() -> Int? {

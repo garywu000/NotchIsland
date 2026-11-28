@@ -118,6 +118,14 @@ final class DebugBridge {
             let camera = mode == "camera" || mode == "both"
             island.hub.privacy.injectSample(.init(microphoneApps: mic ? [app] : [], cameraOn: camera,
                                                   cameraLikelyApp: camera ? app : nil))
+        case "control":   // control:<QuickControl rawValue> toggles it like a tap; control-state records states
+            if let c = parts.dropFirst().first.flatMap(QuickControl.init(rawValue:)) {
+                Task { await island.hub.quickControls.toggle(c) }
+            }
+        case "control-state":
+            island.hub.quickControls.refresh()
+            let text = island.hub.quickControls.states.map { "\($0.control.rawValue)=\($0.isOn ? "on" : "off")" }.joined(separator: " ")
+            UserDefaults.standard.set(text, forKey: "LastControlState")
         case "controls-sample": island.hub.quickControls.injectSample()
         case "sample-off":
             island.hub.sampleNowPlaying = nil

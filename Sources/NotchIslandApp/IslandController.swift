@@ -259,7 +259,8 @@ final class IslandController: TrayHost {
     func activitiesChanged() {
         let kind = hub.primary?.kind
         if kind != lastPrimaryKind { lastPrimaryKind = kind; applyMeasuredStyle() }   // layout depends on the activity
-        let live = hub.primary != nil
+        // A call with nothing else playing still shows the compact island so its privacy dots are visible.
+        let live = hub.primary != nil || !hub.privacyUsage.isEmpty
         if live != machine.hasLiveActivity {
             send(.activityChanged(isLive: live))
             refreshMenuBarLayout()   // starts/stops periodic re-measuring
