@@ -17,21 +17,27 @@ public final class BluetoothWatcher {
     private var batteryTask: Task<Void, Never>?
     private var observer: ConnectObserver?
     private var registration: IOBluetoothUserNotification?
+    private var permissionRequest: CBCentralManager?
 
     public init() {}
 
-    public func start() {
-        guard registration == nil, outputListener == nil else { return }
-        lastOutput = OutputDevice.current
-        outputListener = AudioPropertyListener(OutputDevice.system, OutputDevice.defaultOutput) { [weak self] in
-            self?.outputChanged()
+    public func start(requestPermission: Bool = false) {
+        if outputListener == nil {
+            lastOutput = OutputDevice.current
+            outputListener = AudioPropertyListener(OutputDevice.system, OutputDevice.defaultOutput) { [weak self] in
+                self?.outputChanged()
+            }
         }
+        guard registration == nil else { return }
         switch CBManager.authorization {
         case .allowedAlways: break
         case .notDetermined:
-            guard Bundle.main.object(forInfoDictionaryKey: "NSBluetoothAlwaysUsageDescription") as? String != nil else { return }
+            guard requestPermission, Bundle.main.object(forInfoDictionaryKey: "NSBluetoothAlwaysUsageDescription") as? String != nil else { return }
+            permissionRequest = CBCentralManager(delegate: nil, queue: nil, options: [CBCentralManagerOptionShowPowerAlertKey: false])
+            return
         default: return
         }
+        permissionRequest = nil
         let observer = ConnectObserver(self)
         self.observer = observer
         registration = IOBluetoothDevice.register(forConnectNotifications: observer, selector: #selector(ConnectObserver.connected(_:device:)))
@@ -45,6 +51,7 @@ public final class BluetoothWatcher {
         lastNotification = nil
         registration?.unregister()
         registration = nil
+        permissionRequest = nil
         observer = nil
     }
 
@@ -76,7 +83,7 @@ public final class BluetoothWatcher {
         guard output != lastOutput else { return }
         lastOutput = output
         guard let output, output.isBluetooth, let name = output.name else { return }
-        let device = Self.connectedDevice(name: name, address: nil, uid: output.uid)
+        let device = CBManager.authorization == .allowedAlways ? Self.connectedDevice(name: name, address: nil, uid: output.uid) : nil
         announce(name: device?.name ?? name, address: device?.addressString)
     }
 
@@ -154,6 +161,7 @@ public final class BluetoothWatcher {
     }
 
     private static func batteryPercent(name: String, address: String?) -> Int? {
+        guard CBManager.authorization == .allowedAlways else { return nil }
         let device = connectedDevice(name: name, address: address)
         if let device, let percent = representativeBattery(
             left: batteryProperty(device, "batteryPercentLeft"),

@@ -4,23 +4,27 @@ import SwiftUI
 /// Everything drawn inside the fixed panel: the menu bar blur, the black silhouette and its content.
 struct IslandRootView: View {
     let controller: IslandController
-    /// Motion blur on content as it pours out of the notch (only when opening; iPhone frame 5).
-    @State private var contentBlur: CGFloat = 0
+    @Environment(\.displayScale) private var displayScale
 
     var body: some View {
         let d = controller.spec   // target; the springs below carry the shape there, width and height separately
         let geometry = controller.geometry
         let presentation = controller.presentation
         let shape = IslandSilhouette(bottomRadius: d.bottomRadius, earRadius: d.earRadius,
-                                     minBodyWidth: geometry.notchRect.width, minHeight: geometry.notchRect.height)
-        let lifted = presentation != .idle || controller.launchPulse   // rim + shadow only when not hiding as the notch
+                                     minBodyWidth: geometry.notchRect.width, minHeight: geometry.notchRect.height,
+                                     isFloating: geometry.isFloating, hardwareTolerance: 0.5 / displayScale)
+        // A rim along a wing at camera height draws a grey ledge against the black hardware.
+        let lifted = geometry.isFloating || d.frame.height > geometry.notchRect.height
         let offsetX = d.frame.midX - geometry.notchRect.midX           // panel is centred on the notch
         let bodyInPanel = CGRect(x: IslandPanel.size.width / 2 + offsetX - d.frame.width / 2, y: 0,
                                  width: d.frame.width, height: d.frame.height)
         // Pressing a collapsed island: from idle it bulges out of the bezel (squeezing would hide behind it);
         // from compact it squeezes in.
-        let press: CGSize = !controller.pressed || controller.reduceMotion ? CGSize(width: 1, height: 1)
-            : presentation == .idle ? CGSize(width: 1.04, height: 1.14) : CGSize(width: 0.95, height: 0.92)
+        let idle = presentation == .idle
+        let pressing = controller.pressed && !controller.reduceMotion
+        let width = d.frame.width * (idle && pressing ? 1.04 : 1)
+        let height = d.frame.height * (idle && pressing ? 1.14 : 1)
+        let squeeze = pressing && !idle
 
         ZStack(alignment: .topLeading) {
             // Untinted, system-appearance blur over the real menu bar icons beside the island.
@@ -33,26 +37,28 @@ struct IslandRootView: View {
 
             shape
                 .fill(.black)
-                .overlay {
-                    // Inner rim (1 pt after clipping) so the card doesn't dissolve into dark apps; fades near the ears.
-                    shape.stroke(LinearGradient(stops: [.init(color: .white.opacity(0), location: 0),
-                                                        .init(color: .white.opacity(0.10), location: 0.14),
-                                                        .init(color: .white.opacity(0.14), location: 1)],
-                                                startPoint: .top, endPoint: .bottom), lineWidth: 2)
-                        .opacity(lifted ? 1 : 0)
-                }
-                .overlay(alignment: .top) {
-                    IslandContent(controller: controller)
-                        .blur(radius: contentBlur)
-                }
-                .clipShape(shape)
+                // Cast from the opaque outline so media updates do not invalidate the shadow.
                 .shadow(color: .black.opacity(presentation.isExpanded ? 0.45 : 0), radius: 18, y: 8)
+                .overlay(alignment: .top) {
+                    ZStack(alignment: .top) {
+                        // Keep the rim below the camera glass. A flat stroke avoids
+                        // shading the entire outline again as the shell changes size.
+                        shape.stroke(.white.opacity(0.12), lineWidth: 2)
+                            .mask {
+                                Rectangle().padding(.top, geometry.isFloating ? 1 : geometry.menuBarHeight)
+                            }
+                            .opacity(lifted ? 1 : 0)
+                        IslandContent(controller: controller)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    .clipShape(shape)
+                }
                 // Height (and corner radii) on the vertical spring…
-                .frame(height: d.frame.height)
+                .frame(height: height)
                 .animation(controller.motion.vertical, value: d.frame.height)
                 // …width and position on the horizontal one, so the aspect ratio flexes like liquid.
-                .frame(width: d.frame.width + 2 * d.earRadius)
-                .scaleEffect(x: press.width, y: press.height, anchor: .top)
+                .frame(width: width + 2 * d.earRadius)
+                .scaleEffect(x: squeeze ? 0.95 : 1, y: squeeze && lifted ? 0.92 : 1, anchor: .top)
                 .frame(width: IslandPanel.size.width, alignment: .top)
                 .offset(x: offsetX)
                 .animation(controller.motion.horizontal, value: d.frame.width)
@@ -62,13 +68,6 @@ struct IslandRootView: View {
                 .accessibilityLabel("Notch Island")
         }
         .frame(width: IslandPanel.size.width, height: IslandPanel.size.height, alignment: .topLeading)
-        .onChange(of: presentation.isExpanded) { was, now in
-            // Blur only when content pours *out*; never on collapse, tab switches or hover→pinned.
-            guard now, !was, !controller.reduceMotion else { return }
-            var t = Transaction(); t.disablesAnimations = true
-            withTransaction(t) { contentBlur = 11 }
-            withAnimation(.easeOut(duration: 0.24).delay(0.03)) { contentBlur = 0 }
-        }
     }
 }
 
@@ -102,6 +101,11 @@ private struct IslandContent: View {
                         : AnyTransition.opacity.combined(with: AnyTransition(.blurReplace))
                             .animation(.easeOut(duration: 0.2).delay(0.06)))
             }
+        case .dropTarget:
+            ShelfDropTargetView(preview: controller.dropPreview, accepting: controller.shelfDropAccepting,
+                                reduceMotion: controller.reduceMotion)
+                .frame(width: target.width, height: target.height - controller.geometry.notchRect.height)
+                .padding(.top, controller.geometry.notchRect.height)
         case .idle, .anticipation:
             Color.clear.frame(width: 1, height: 1)
         }
@@ -217,7 +221,7 @@ private struct ExpandedView: View {
             .animation(.easeOut(duration: 0.18), value: bluetoothShowing)
 
             HStack(spacing: 6) {
-                ForEach(ExpandedTab.allCases, id: \.self) { t in
+                ForEach(controller.geometry.tabs, id: \.self) { t in
                     Button { controller.send(.selectTab(t)) } label: {
                         Text(t.title)
                             .font(.system(size: 12, weight: .medium))
@@ -346,7 +350,7 @@ extension ExpandedView {
                     }
                 }
             } else {
-                EmptyStateView(tab: tab)
+                ShelfView(controller: controller)
             }
         }
     }

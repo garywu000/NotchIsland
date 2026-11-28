@@ -8,7 +8,7 @@ import IslandCore
 public final class NowPlayingService {
     public let updates: AsyncStream<NowPlayingInfo?>
     private let continuation: AsyncStream<NowPlayingInfo?>.Continuation
-    private let helperURL: URL
+    private let makeHelper: () -> Process?
     private var process: Process?
     private var stdinPipe: Pipe?
     private var running = false
@@ -21,8 +21,18 @@ public final class NowPlayingService {
     /// Writes go through a background queue so a stuck helper can never block the main actor (review #1).
     private let writeQueue = DispatchQueue(label: "notchisland.nowplaying.commands")
 
-    public init(helperURL: URL) {
-        self.helperURL = helperURL
+    public convenience init(helperURL: URL) {
+        self.init {
+            guard FileManager.default.fileExists(atPath: helperURL.path) else { return nil }
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/perl")
+            process.arguments = ["-e", Self.loader, helperURL.path]
+            return process
+        }
+    }
+
+    init(makeHelper: @escaping () -> Process?) {
+        self.makeHelper = makeHelper
         (updates, continuation) = AsyncStream.makeStream(of: NowPlayingInfo?.self, bufferingPolicy: .bufferingNewest(1))
     }
 
@@ -35,7 +45,9 @@ public final class NowPlayingService {
     public func stop() {
         running = false
         restartTask?.cancel()
-        teardownProcess(publishNil: false)
+        restartTask = nil
+        backoff = 1
+        teardownProcess(publishNil: true)
     }
 
     isolated deinit { stop(); continuation.finish() }
@@ -82,10 +94,7 @@ public final class NowPlayingService {
     """
 
     private func launch() {
-        guard running, FileManager.default.fileExists(atPath: helperURL.path) else { return }
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: "/usr/bin/perl")
-        p.arguments = ["-e", Self.loader, helperURL.path]   // absolute path: perl is a hardened binary
+        guard running, let p = makeHelper() else { return }
         let out = Pipe(), input = Pipe()
         p.standardOutput = out
         p.standardInput = input

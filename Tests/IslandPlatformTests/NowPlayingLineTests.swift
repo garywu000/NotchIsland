@@ -49,3 +49,28 @@ func nowPlayingLineAcceptsBooleanAndIntegerPlaying(playing: String) throws {
     let info = try #require(parse("{\"title\":\"Track\",\"playing\":\(playing)}")?.value)
     #expect(info.isPlaying == (playing == "true" || playing == "1"))
 }
+
+@MainActor @Test func helperExitClearsMetadataAndRestartsWithAFreshLineBuffer() async throws {
+    var launches = 0
+    let service = NowPlayingService {
+        launches += 1
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/sh")
+        // Publish a complete track, then leave an unfinished record. A command ends this helper.
+        p.arguments = ["-c", #"printf '{"title":"Track %d"}\n{"title":' "$1"; read -r command; exit 1"#, "helper", String(launches)]
+        return p
+    }
+    var received: [String?] = []
+    let reader = Task { @MainActor in
+        for await value in service.updates {
+            received.append(value?.title)
+            if received.count == 1 { service.send(.next) }
+        }
+    }
+    service.start()
+    defer { reader.cancel(); service.stop() }
+    let deadline = ContinuousClock.now + .seconds(8)
+    while received.count < 3, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
+    #expect(received == ["Track 1", nil, "Track 2"])
+    #expect(launches == 2)
+}

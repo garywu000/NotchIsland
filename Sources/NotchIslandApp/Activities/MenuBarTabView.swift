@@ -1,12 +1,7 @@
 import AppKit
 import IslandCore
+import IslandPlatform
 import SwiftUI
-
-enum MenuBarTabState: Equatable {
-    case noAccess
-    case scanning
-    case items([TrayItem], tucking: Bool, dividerPlaced: Bool)
-}
 
 struct MenuBarTabActions {
     var open: (String) -> Void

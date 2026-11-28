@@ -8,6 +8,7 @@ public enum IslandPresentation: Sendable, Equatable {
     case idle
     case anticipation(compactUnderneath: Bool)
     case compact
+    case dropTarget
     case transient(TransientKind)
     case expanded(OpenMode, ExpandedTab)
 }
@@ -64,6 +65,10 @@ public enum IslandLayout {
             shape.frame.size = CGSize(width: kind.islandWidth, height: notch.height + kind.extraHeight)
             shape.bottomRadius = kind.bottomRadius
             shape.earRadius = 8
+        case .dropTarget:
+            // Keep the drop zone within the notch width so menu items remain reachable.
+            shape.frame.size.height += 88
+            shape.bottomRadius = 20
         case .expanded:
             // Height is content-driven in M2 (176–272 pt, Gemini design review #1); the app sets it.
             shape = IslandShapeSpec(frame: CGRect(x: notch.midX - 240, y: screen.maxY - expandedHeight,
@@ -76,7 +81,12 @@ public enum IslandLayout {
             shape.frame.size.width = screen.width
         }
         shape.frame.size.height += stretch
-        shape.frame.origin.y = screen.maxY - shape.frame.height
+        if geometry.isFloating {
+            shape.earRadius = 0
+            shape.bottomRadius = min(28, shape.frame.height / 2)
+            if p == .dropTarget { shape.frame = CGRect(x: notch.midX - 90, y: 0, width: 180, height: shape.frame.height) }
+        }
+        shape.frame.origin.y = notch.maxY - shape.frame.height
         return shape
     }
 }

@@ -6,6 +6,32 @@ Read this file first, then `README.md`, then the task folder of the milestone yo
 
 ---
 
+## Milestone 4 update
+
+The M4 branch implements the file shelf, live Settings, onboarding, ⌥⌘N and an optional floating pill on each external display. The MacBook keeps the Menu Bar tab and its divider. Every display shares the same timer and file shelf. Full-screen Spaces hide their panel and release its input handling. Live activities resume on return to the desktop.
+
+The idle hardware notch now draws zero overlay pixels. Flush compact wings omit the rim. On the 14-inch MacBook at 2× backing scale, the compact fill ends at the 64-pixel boundary reported by AppKit. The live checks covered native full-screen entry and exit, focus during pinning, shortcut registration and callback delivery, virtual external-display connection and removal, and Quick Look and file-URL transfer with a sample file. All 217 automated tests passed. Fifty open/close cycles preserved focus.
+
+The motion check uses Instruments’ Hitches and Points of Interest instruments. The benchmark alternates the compact and expanded Now Playing views 50 times and reverses ten opens in flight. It verifies the presentation after each close and counts app-attributed display swaps inside the marked interval. The release build uses compositor-driven waveform bars and settles them to their paused height over 320 ms. The debug sample and idle checks preserve live media updates underneath and restore the active track when the check ends.
+
+On the 14-inch MacBook Pro, the original release renderer recorded 359 app-attributed hitches over 50 cycles. The final build recorded 145 over the same 50-cycle workload, including 19 at or above 16 ms. Total hitch time dropped from 3,163 ms to 1,421 ms, and the longest hitch dropped from 83 to 67 ms. The zero-hitch target remains open.
+
+On pause, window captures showed the waveform move through intermediate heights before all four bars settled. On collapse to bare hardware, the silhouette stayed opaque within seven pixels of the bezel boundary and cleared at rest. The ten-minute idle run before the collapse adjustment averaged 1.02% CPU with a final memory footprint of 30 MB. The memory target was met and the CPU target remains open. Live playback returned when the idle check ended.
+
+With Xcode selected and `DebugCommands` enabled in the running app, record a fresh trace or analyze an existing trace directory:
+
+```bash
+swift build --product SpikeLab
+python3 scripts/check-motion.py --spike .build/debug/SpikeLab
+python3 scripts/check-motion.py --analyze /path/to/trace-directory
+```
+
+The follow-up profile found Core Graphics shading and backing-store draws on the main thread during transitions. The menu-bar and artwork masks now reuse alpha textures, the rim uses a flat stroke below the bezel, and ordinary pointer samples skip SwiftUI animation transactions. A comparable 50-cycle run recorded 138 hitches and a 50 ms maximum. The zero-hitch target remains open.
+
+The Shelf keeps drag routing on a native AppKit panel in the ordinary desktop Space. The panel appears only during a press that moves into the drop area. The active drag session supplies file URLs, and the Shelf adds only unique references while Quick Look thumbnails load.
+
+The handoff below records the earlier M3 baseline and M4 plan.
+
 ## 1. Status
 
 | Milestone | What | State |

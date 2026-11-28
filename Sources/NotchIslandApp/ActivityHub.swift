@@ -1,5 +1,6 @@
 import AppKit
 import EventKit
+import CoreBluetooth
 import ApplicationServices
 import IslandCore
 import IslandPlatform
@@ -10,17 +11,30 @@ import IslandPlatform
 final class ActivityHub {
     enum CalendarAccess { case notAsked, granted, denied }
 
+    let shelf = ShelfService()
+    private(set) var settings = AppSettings()
     private(set) var center = ActivityCenter()
     private(set) var calendarAccess: CalendarAccess
     private(set) var calendarPromptDismissed: Bool
 
-    /// The island currently on screen. Key takeover only while there is one: without a visible island,
-    /// swallowing the keys would leave no feedback at all (Codex review M2 r2 #1).
-    @ObservationIgnored weak var island: IslandController? {
+    var islands: [IslandController] = [] {
         didSet {
             guard started else { return }
-            if island == nil { keys.stop() } else if !keys.isActive { keys.start() }
+            if islands.isEmpty { keys.stop() }
+            else if oldValue.isEmpty { keys.start() }
         }
+    }
+    @ObservationIgnored var checkDisplayVisibility: (() -> Void)?
+    var shortcutAvailable = false
+    var notchedIsland: IslandController? { islands.first { !$0.geometry.isFloating } }
+    /// Address the display under the pointer. If it has no island, use the built-in one.
+    var island: IslandController? {
+        islands.first { $0.geometry.screenFrame.contains(NSEvent.mouseLocation) } ?? notchedIsland ?? islands.first
+    }
+    var shortcutIsland: IslandController? {
+        let visible = islands.filter { !$0.machine.isFullScreen }
+        return visible.first { $0.geometry.screenFrame.contains(NSEvent.mouseLocation) }
+            ?? visible.first { !$0.geometry.isFloating } ?? visible.first
     }
     @ObservationIgnored private var started = false
     @ObservationIgnored private var nowPlaying: NowPlayingService?
@@ -50,11 +64,15 @@ final class ActivityHub {
         if let helper = Bundle.main.resourceURL?.appendingPathComponent("libMediaRemoteHelper.dylib") {
             let service = NowPlayingService(helperURL: helper)
             nowPlaying = service
-            service.start()
+            if settings.nowPlayingEnabled { service.start() }
             listen(service.updates) { hub, info in hub.nowPlayingChanged(info) }
         }
         // Volume/brightness keys: only taken over with Accessibility. Until then macOS shows its own HUD,
         // so ours stays quiet — never both at once (user: "eliminate the doubling up").
+        keys.shouldPassThrough = { [weak self] in
+            guard let island = self?.island else { return true }
+            return island.machine.isFullScreen || island.presentation == .dropTarget || island.isMeasuringAnimation
+        }
         started = true
         if island != nil { keys.start() }
         listen(keys.interceptedEvents) { hub, e in
@@ -68,7 +86,7 @@ final class ActivityHub {
         }
         listen(bluetooth.batteryUpdates) { hub, event in
             if case let .bluetoothConnected(name, symbol, percent?) = event {
-                hub.island?.send(.bluetoothBatteryUpdated(name: name, symbol: symbol, percent: percent))
+                for island in hub.islands { island.send(.bluetoothBatteryUpdated(name: name, symbol: symbol, percent: percent)) }
             }
         }
         power.start(); bluetooth.start(); inputSource.start()
@@ -83,14 +101,17 @@ final class ActivityHub {
                 guard let self else { return }
                 // Accessibility granted while running → take over the keys without a relaunch.
                 if self.island != nil, !self.keys.isActive, AXIsProcessTrusted() { self.keys.start() }
+                self.checkDisplayVisibility?()
                 self.reconcileTimer()
                 self.reconcileCalendarAccess()
+                if CBManager.authorization == .allowedAlways { self.bluetooth.start() }
                 self.changed()
             }
         }
     }
 
     func stop() {
+        shelf.flush()
         tasks.forEach { $0.cancel() }
         tasks.removeAll()
         nowPlaying?.stop()
@@ -124,16 +145,47 @@ final class ActivityHub {
 
     var showCalendarConnect: Bool { calendarAccess == .notAsked && !calendarPromptDismissed }
 
-    /// Debug/QA: a sample track replaces the real one, so screenshots never show what the user is playing.
-    @ObservationIgnored var sampleNowPlaying: NowPlayingInfo? { didSet { nowPlayingChanged(sampleNowPlaying) } }
+    @ObservationIgnored private var liveNowPlaying: NowPlayingInfo?
+    /// Debug/QA can show a sample or an empty island. Keep receiving real updates underneath.
+    @ObservationIgnored var sampleNowPlaying: NowPlayingInfo? { didSet { refreshNowPlaying() } }
+    @ObservationIgnored var hidesNowPlayingForIdleCheck = false { didSet { refreshNowPlaying() } }
 
-    private func nowPlayingChanged(_ real: NowPlayingInfo?) {
-        let info = sampleNowPlaying ?? real
-        if let info { center.update(.nowPlaying(info), now: .now) } else { center.remove(.nowPlaying) }
+    var mediaDiagnostics: String {
+        "enabled=\(settings.nowPlayingEnabled), systemMedia=\(liveNowPlaying != nil), playing=\(liveNowPlaying?.isPlaying == true), sample=\(sampleNowPlaying != nil), idleCheck=\(hidesNowPlayingForIdleCheck)"
+    }
+
+    private func nowPlayingChanged(_ info: NowPlayingInfo?) {
+        liveNowPlaying = settings.nowPlayingEnabled ? info : nil
+        refreshNowPlaying()
+    }
+
+    private func refreshNowPlaying() {
+        let live = settings.nowPlayingEnabled && !hidesNowPlayingForIdleCheck ? liveNowPlaying : nil
+        let displayed = sampleNowPlaying ?? live
+        let activity = displayed.map(LiveActivity.nowPlaying)
+        guard center.activities[.nowPlaying] != activity else { return }
+        if let activity { center.update(activity, now: .now) } else { center.remove(.nowPlaying) }
         changed()
     }
 
-    private func changed() { island?.activitiesChanged() }
+    func applySettings(_ value: AppSettings) {
+        let previous = settings
+        settings = value
+        keys.takesVolumeKeys = value.shows(.volume)
+        keys.takesBrightnessKeys = value.shows(.brightness)
+        if previous.nowPlayingEnabled != value.nowPlayingEnabled {
+            if value.nowPlayingEnabled { nowPlaying?.start() }
+            else {
+                nowPlaying?.stop()
+                liveNowPlaying = nil
+            }
+            refreshNowPlaying()
+        }
+        for island in islands { island.applySettings(value) }
+        changed()
+    }
+
+    private func changed() { for island in islands { island.activitiesChanged() } }
 
     // MARK: Actions (from the views)
 
@@ -226,6 +278,12 @@ final class ActivityHub {
             NSWorkspace.shared.openApplication(at: url, configuration: .init())
         }
         island?.close()
+    }
+
+    func requestBluetoothAccess() {
+        if CBManager.authorization == .denied || CBManager.authorization == .restricted {
+            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Bluetooth") { NSWorkspace.shared.open(url) }
+        } else { bluetooth.start(requestPermission: true) }
     }
 
     func connectCalendar() {

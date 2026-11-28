@@ -37,6 +37,7 @@ public extension TransientKind {
 public enum IslandInput: Sendable, Equatable {
     case pointerMoved(CGPoint, time: TimeInterval, buttonsDown: Bool)
     case click(CGPoint)
+    case togglePinned
     case backgroundTapped
     case collapseTapped
     case escape
@@ -48,6 +49,10 @@ public enum IslandInput: Sendable, Equatable {
     case bluetoothBatteryUpdated(name: String, symbol: String, percent: Int)
     case fullScreenChanged(Bool)
     case compactStyleChanged(CompactStyle)
+    case fileDragApproached
+    case fileDragExited
+    case filesDropped
+    case preferencesChanged(InteractionConfig, disabledPopups: Set<String>)
 }
 
 public enum IslandEffect: Sendable, Equatable {
@@ -68,8 +73,10 @@ public struct IslandStateMachine: Sendable {
     public var expandedHeight: CGFloat = 170
 
     private let geometry: NotchGeometry
-    private let config: InteractionConfig
+    private var config: InteractionConfig
+    private var disabledPopups: Set<String> = []
     private var runningTimers: Set<TimerID> = []
+    private var dragPrevious: IslandPresentation?
     private var pendingBluetooth: TransientEvent?
     private var pointer: PointerSample?
     private var gesture: Gesture?
@@ -109,7 +116,77 @@ public struct IslandStateMachine: Sendable {
     }
 
     public mutating func send(_ input: IslandInput) -> [IslandEffect] {
+        if case let .preferencesChanged(next, disabled) = input {
+            var effects: [IslandEffect] = []
+            if next != config {
+                config = next
+                effects += cancel(.settle) + cancel(.anticipation) + cancel(.dwellOpen)
+                if case .anticipation = presentation { presentation = rest }
+            }
+            disabledPopups = disabled
+            if let pendingBluetooth, disabled.contains(pendingBluetooth.kind.rawValue) { self.pendingBluetooth = nil }
+            if let currentTransient, disabled.contains(currentTransient.kind.rawValue) {
+                effects += cancel(.transientExpire)
+                self.currentTransient = nil
+                if case .transient = presentation { presentation = rest }
+                if let pending = pendingBluetooth {
+                    pendingBluetooth = nil
+                    effects += send(.transient(pending))
+                }
+            }
+            return effects
+        }
+        if case let .fullScreenChanged(full) = input {
+            guard full != isFullScreen else { return [] }
+            isFullScreen = full
+            dragPrevious = nil
+            gesture = nil
+            pointer = nil
+            return close()
+        }
+        if isFullScreen {
+            switch input {
+            case .activityChanged(let live): hasLiveActivity = live
+            case .compactStyleChanged(let style): compactStyle = style
+            default: break
+            }
+            return []
+        }
+        if presentation == .dropTarget {
+            switch input {
+            case .fileDragExited, .escape:
+                presentation = dragPrevious ?? rest
+                if !isExpanded { presentation = rest }
+                dragPrevious = nil
+                if case .expanded(.hover, _) = presentation, let pointer {
+                    return movePointer(to: pointer.point, time: pointer.time, buttonsDown: pointer.buttonsDown)
+                }
+                return []
+            case let .pointerMoved(point, time, buttonsDown):
+                pointer = PointerSample(point: point, time: time, buttonsDown: buttonsDown)
+            case .filesDropped:
+                dragPrevious = nil
+                lastTab = .shelf
+                return open(.pinned)
+            case .activityChanged(let live):
+                hasLiveActivity = live
+            case .compactStyleChanged(let style):
+                compactStyle = style
+            default: break
+            }
+            return []
+        }
         switch input {
+        case .fileDragApproached:
+            dragPrevious = isExpanded ? presentation : nil
+            presentation = .dropTarget
+            currentTransient = nil
+            pendingBluetooth = nil
+            gesture = nil
+            stretch = 0
+            return cancelAll()
+        case .fileDragExited, .filesDropped, .preferencesChanged:
+            return []
         case let .pointerMoved(point, time, buttonsDown):
             return movePointer(to: point, time: time, buttonsDown: buttonsDown)
         case let .click(point):
@@ -129,6 +206,7 @@ public struct IslandStateMachine: Sendable {
         case let .scroll(dx, dy, phase):
             return scroll(dx: dx, dy: dy, phase: phase)
         case let .selectTab(tab):
+            guard geometry.tabs.contains(tab) else { return [] }
             lastTab = tab
             if case let .expanded(mode, _) = presentation {
                 presentation = .expanded(mode, tab)
@@ -136,6 +214,7 @@ public struct IslandStateMachine: Sendable {
         case let .timerFired(id):
             return timerFired(id)
         case let .transient(event):
+            guard !disabledPopups.contains(event.kind.rawValue) else { return [] }
             // Priority tiers (design review #4): a lower tier never cuts short a higher one still showing.
             if let showing = currentTransient, showing.kind != event.kind, event.kind.tier < showing.kind.tier {
                 // Output switches can coincide with a volume HUD. Show the connection as soon
@@ -170,15 +249,10 @@ public struct IslandStateMachine: Sendable {
             if presentation == .idle || presentation == .compact {
                 presentation = rest
             }
-        case let .fullScreenChanged(fullScreen):
-            isFullScreen = fullScreen
-            if case .transient = presentation { return [] }
-            if !isExpanded {
-                if fullScreen { return close() }
-                if presentation == .idle || presentation == .compact {
-                    presentation = rest
-                }
-            }
+        case .fullScreenChanged:
+            break
+        case .togglePinned:
+            return isExpanded ? close() : open(.pinned)
         case let .compactStyleChanged(style):
             compactStyle = style
         }
@@ -342,7 +416,7 @@ public struct IslandStateMachine: Sendable {
         case .horizontal:
             if case let .expanded(mode, tab) = presentation, abs(active.x) >= config.tabSwipeDistance {
                 active.committed = true
-                let tabs = ExpandedTab.allCases
+                let tabs = geometry.tabs
                 let index = tabs.firstIndex(of: tab)!
                 let nextIndex = max(0, min(tabs.count - 1, index + (active.x > 0 ? -1 : 1)))
                 if nextIndex != index {

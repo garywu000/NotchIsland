@@ -229,7 +229,7 @@ private func hoverOpen(_ m: inout IslandStateMachine) {
     #expect(m.presentation == .idle)
 }
 
-@Test func r14FullScreenSuppressesHoverButClickAndSwipeStillWork() throws {
+@Test func r14FullScreenSuppressesHoverClickAndSwipe() throws {
     var m = try machine()
     _ = m.send(.activityChanged(isLive: true))
     _ = m.send(.pointerMoved(inside, time: 0, buttonsDown: false))
@@ -238,18 +238,18 @@ private func hoverOpen(_ m: inout IslandStateMachine) {
     #expect(m.isFullScreen && m.hasLiveActivity)
     #expect(m.send(.pointerMoved(inside, time: 1, buttonsDown: false)).isEmpty)
     #expect(m.send(.timerFired(.dwellOpen)).isEmpty)
-    #expect(m.send(.click(inside)) == [.haptic(.levelChange)])
+    #expect(m.send(.click(inside)).isEmpty)
     _ = m.send(.escape)
     #expect(m.presentation == .idle)
-    #expect(m.send(.scroll(dx: 0, dy: 40, phase: .began)) == [.haptic(.alignment)])
-    #expect(m.presentation == .expanded(.pinned, .now))
+    #expect(m.send(.scroll(dx: 0, dy: 40, phase: .began)).isEmpty)
+    #expect(m.presentation == .idle)
     _ = m.send(.collapseTapped)
     #expect(m.presentation == .idle)
     _ = m.send(.fullScreenChanged(false))
     #expect(m.presentation == .compact)
 }
 
-@Test func r14FullScreenCancelsFastSettleAndLeavesExpandedOpen() throws {
+@Test func r14FullScreenCancelsFastSettleAndClosesPinnedIsland() throws {
     var m = try machine()
     _ = m.send(.pointerMoved(outside, time: 0, buttonsDown: false))
     _ = m.send(.pointerMoved(inside, time: 0.01, buttonsDown: false))
@@ -257,8 +257,10 @@ private func hoverOpen(_ m: inout IslandStateMachine) {
     #expect(m.send(.timerFired(.settle)).isEmpty)
     _ = m.send(.click(inside))
     #expect(m.send(.fullScreenChanged(false)).isEmpty)
-    #expect(m.send(.fullScreenChanged(true)).isEmpty)
+    _ = m.send(.togglePinned)
     #expect(m.presentation == .expanded(.pinned, .now))
+    #expect(m.send(.fullScreenChanged(true)).isEmpty)
+    #expect(m.presentation == .idle)
 }
 
 @Test func compactStyleUpdatesCurrentSpecAndCustomConfigDrivesTimers() throws {
@@ -298,4 +300,112 @@ private func hoverOpen(_ m: inout IslandStateMachine) {
     #expect(e.contains(.schedule(.exitGrace, after: 0.24)))
     _ = m.send(.timerFired(.exitGrace))
     #expect(m.presentation == .idle)
+}
+
+@Test func fileDragCancelsDwellAndResistsOtherInput() throws {
+    var m = try machine()
+    _ = m.send(.pointerMoved(inside, time: 0, buttonsDown: false))
+    #expect(m.send(.fileDragApproached) == [.cancel(.anticipation), .cancel(.dwellOpen)])
+    #expect(m.presentation == .dropTarget)
+    _ = m.send(.transient(.volume(level: 0.5, muted: false)))
+    _ = m.send(.timerFired(.dwellOpen))
+    _ = m.send(.click(inside))
+    _ = m.send(.pointerMoved(outside, time: 1, buttonsDown: true))
+    _ = m.send(.activityChanged(isLive: true))
+    #expect(m.presentation == .dropTarget)
+    _ = m.send(.fileDragExited)
+    #expect(m.presentation == .compact)
+}
+
+@Test func fileDropPinsShelfAndCancelledDragRestoresTab() throws {
+    var m = try machine()
+    _ = m.send(.click(inside))
+    _ = m.send(.fileDragApproached)
+    _ = m.send(.fileDragExited)
+    #expect(m.presentation == .expanded(.pinned, .now))
+    _ = m.send(.fileDragApproached)
+    _ = m.send(.filesDropped)
+    #expect(m.presentation == .expanded(.pinned, .shelf))
+    #expect(m.lastTab == .shelf)
+}
+
+@Test func fileDragLayoutStaysInsideNotchWidth() throws {
+    var m = try machine()
+    let idle = m.currentSpec
+    _ = m.send(.fileDragApproached)
+    #expect(m.currentSpec.frame.width == idle.frame.width)
+    #expect(m.currentSpec.frame.maxY == idle.frame.maxY)
+    #expect(m.currentSpec.frame.height > idle.frame.height)
+    #expect(m.currentSpec.earRadius == 0)
+}
+
+@Test func preferencesApplyLiveToDwellAndPopups() throws {
+    var m = try machine()
+    _ = m.send(.pointerMoved(inside, time: 0, buttonsDown: false))
+    var settings = AppSettings()
+    settings.hoverDelay = 0.7
+    settings.setPopup(.brightness, enabled: false)
+    #expect(m.send(.preferencesChanged(settings.interaction, disabledPopups: settings.disabledPopups)) == [.cancel(.anticipation), .cancel(.dwellOpen)])
+    #expect(m.send(.pointerMoved(inside, time: 1, buttonsDown: false)) == [.schedule(.anticipation, after: 0.1), .schedule(.dwellOpen, after: 0.7)])
+    _ = m.send(.transient(.brightness(level: 0.5)))
+    #expect(m.currentTransient == nil)
+    _ = m.send(.transient(.volume(level: 0.5, muted: false)))
+    #expect(m.presentation == .transient(.volume))
+    settings.setPopup(.volume, enabled: false)
+    _ = m.send(.preferencesChanged(settings.interaction, disabledPopups: settings.disabledPopups))
+    #expect(m.presentation == .idle)
+    #expect(m.currentTransient == nil)
+}
+
+@Test func shortcutOpensOverPassiveHUDAndNeverDismissesADragIntoAnotherTab() throws {
+    var m = try machine()
+    _ = m.send(.selectTab(.shelf))
+    _ = m.send(.transient(.timerFinished(label: "Tea")))
+    #expect(m.send(.togglePinned) == [.cancel(.transientExpire)])
+    #expect(m.presentation == .expanded(.pinned, .shelf))
+    _ = m.send(.togglePinned)
+    #expect(m.presentation == .idle)
+    _ = m.send(.fileDragApproached)
+    _ = m.send(.togglePinned)
+    #expect(m.presentation == .dropTarget)
+    _ = m.send(.fullScreenChanged(true))
+    _ = m.send(.filesDropped)
+    _ = m.send(.fileDragApproached)
+    #expect(m.presentation == .idle)
+}
+
+@Test func floatingIslandSwipesDirectlyBetweenNowAndShelf() {
+    let g = NotchGeometry(floatingOn: CGRect(x: 0, y: 0, width: 1920, height: 1080), menuBarInset: 24)
+    var m = IslandStateMachine(geometry: g)
+    _ = m.send(.togglePinned)
+    _ = m.send(.scroll(dx: -60, dy: 0, phase: .began))
+    #expect(m.presentation == .expanded(.pinned, .shelf))
+    _ = m.send(.selectTab(.menuBar))
+    #expect(m.presentation == .expanded(.pinned, .shelf))
+}
+
+@Test func cancelledDropRestoresHoverExitGrace() throws {
+    var m = try machine()
+    _ = m.send(.pointerMoved(inside, time: 0, buttonsDown: false))
+    _ = m.send(.timerFired(.dwellOpen))
+    #expect(m.presentation == .expanded(.hover, .now))
+    _ = m.send(.fileDragApproached)
+    _ = m.send(.pointerMoved(outside, time: 1, buttonsDown: true))
+    #expect(m.send(.fileDragExited) == [.schedule(.exitGrace, after: 0.24)])
+    #expect(m.presentation == .expanded(.hover, .now))
+    _ = m.send(.timerFired(.exitGrace))
+    #expect(m.presentation == .idle)
+}
+
+@Test func cancelledDropInsideRestoresHoverWithoutExitTimer() throws {
+    var m = try machine()
+    _ = m.send(.pointerMoved(inside, time: 0, buttonsDown: false))
+    _ = m.send(.timerFired(.dwellOpen))
+    _ = m.send(.pointerMoved(outside, time: 1, buttonsDown: true))
+    #expect(m.send(.fileDragApproached) == [.cancel(.exitGrace)])
+    _ = m.send(.pointerMoved(inside, time: 2, buttonsDown: true))
+    #expect(m.send(.escape).isEmpty)
+    #expect(m.presentation == .expanded(.hover, .now))
+    _ = m.send(.timerFired(.exitGrace))
+    #expect(m.presentation == .expanded(.hover, .now))
 }

@@ -7,19 +7,40 @@ import IslandPlatform
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem?
-    private var island: IslandController?
+    private var island: IslandController? { hub.island }
+    private lazy var shortcut = IslandShortcut { [weak self] in self?.hub.shortcutIsland?.togglePinned() }
+    private var observers: [NSObjectProtocol] = []
+    private var settledRefresh: DispatchWorkItem?
     /// Activities and services live as long as the app, independent of the notched display.
     private let hub = ActivityHub()
+    private let settings = SettingsStore()
+    private let settingsWindow = SettingsWindow()
+    private let onboarding = OnboardingWindow()
     private var debug: DebugBridge?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        hub.applySettings(settings.value)
+        settings.onChange = { [weak self] value in
+            guard let self else { return }
+            let displaysChanged = hub.settings.externalPillEnabled != value.externalPillEnabled
+            hub.applySettings(value)
+            if displaysChanged { syncWithDisplays() }
+        }
+        hub.checkDisplayVisibility = { [weak self] in self?.refreshVisibility() }
         hub.start()
         syncWithDisplays()
-        // Create the island when a notched display appears (e.g. lid opened after launching in clamshell
-        // mode) and tear it down cleanly when it goes away (Codex review M1 #9).
-        NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
-                                               object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.syncWithDisplays() }
+        observers.append(NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
+                                                                object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.hub.notchedIsland?.tray.displayConfigurationChanged()
+                self?.syncWithDisplays()
+            }
+        })
+        for name in [NSWorkspace.activeSpaceDidChangeNotification, NSWorkspace.didActivateApplicationNotification,
+                     NSWorkspace.didWakeNotification] {
+            observers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.spaceChanged() }
+            })
         }
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         item.button?.image = NSImage(systemSymbolName: "capsule.fill", accessibilityDescription: "Notch Island")
@@ -27,24 +48,77 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.delegate = self
         item.menu = menu
         statusItem = item
+        if !settings.value.onboardingCompleted { openOnboarding() }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        settledRefresh?.cancel()
+        shortcut.stop()
+        for observer in observers {
+            NSWorkspace.shared.notificationCenter.removeObserver(observer)
+            NotificationCenter.default.removeObserver(observer)
+        }
         debug?.invalidate()
-        island?.shutdown()
+        hub.islands.forEach { $0.shutdown() }
+        hub.islands = []
         hub.stop()
     }
 
     private func syncWithDisplays() {
-        if let g = NotchGeometry.builtIn, island == nil {
-            island = IslandController(geometry: g, hub: hub)
-            debug = island.flatMap(DebugBridge.init(island:))
-        } else if NotchGeometry.builtIn == nil, let old = island {
-            debug?.invalidate()
-            debug = nil
-            old.shutdown()
-            island = nil
+        let screens = NSScreen.screens
+        let full = FullScreenDisplays.current(for: screens)
+        let previous = hub.islands
+        var next: [IslandController] = []
+        for screen in screens {
+            let id = screen.displayID
+            let geometry: NotchGeometry
+            if let notch = NotchGeometry(screen: screen) {
+                geometry = notch
+            } else if settings.value.externalPillEnabled, CGDisplayIsBuiltin(id) == 0 {
+                geometry = NotchGeometry(floatingOn: screen.frame, menuBarInset: NSStatusBar.system.thickness)
+            } else { continue }
+
+            if let old = previous.first(where: { $0.displayID == id && $0.geometry == geometry }) {
+                old.setFullScreen(full.contains(id))
+                next.append(old)
+            } else {
+                // Release the old status divider and its pending scan before attaching its replacement.
+                previous.first { $0.displayID == id }?.shutdown()
+                next.append(IslandController(geometry: geometry, displayID: id, fullScreen: full.contains(id), hub: hub))
+            }
         }
+        for old in previous where !next.contains(where: { $0.displayID == old.displayID }) { old.shutdown() }
+        let primary = next.first { !$0.geometry.isFloating } ?? next.first
+        if debugIsland !== primary {
+            debug?.invalidate()
+            debug = primary.flatMap { DebugBridge(island: $0, settings: settings) }
+            debugIsland = primary
+        }
+        hub.islands = next
+        updateShortcut()
+    }
+
+    private weak var debugIsland: IslandController?
+
+    private func spaceChanged() {
+        refreshVisibility()
+        settledRefresh?.cancel()
+        let item = DispatchWorkItem { [weak self] in self?.refreshVisibility() }
+        settledRefresh = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45, execute: item)
+    }
+
+    private func refreshVisibility() {
+        guard !hub.islands.isEmpty else { return }
+        let full = FullScreenDisplays.current(for: NSScreen.screens)
+        for island in hub.islands { island.setFullScreen(full.contains(island.displayID)) }
+        updateShortcut()
+    }
+
+    private func updateShortcut() {
+        if hub.islands.contains(where: { !$0.machine.isFullScreen }) { shortcut.start() }
+        else { shortcut.stop() }
+        if hub.shortcutAvailable != shortcut.registered { hub.shortcutAvailable = shortcut.registered }
     }
 
     /// Rebuilt each time it opens so titles and checkmarks reflect the current state.
@@ -55,12 +129,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             ?? "No notched display connected"
         menu.addItem(withTitle: info, action: nil, keyEquivalent: "")
         menu.addItem(.separator())
+        add(menu, "Settings…", #selector(openSettings), ",", enabled: true)
+        add(menu, "Permission Guide…", #selector(openOnboarding), "", enabled: true)
         let live = island?.machine.hasLiveActivity ?? false
         add(menu, live ? "End demo activity" : "Start demo activity", #selector(toggleDemo), "d", enabled: hasNotch)
         add(menu, island?.presentation.isExpanded == true ? "Close island" : "Pin open", #selector(togglePinned), "p", enabled: hasNotch)
         let chin = add(menu, "Preview chin layout", #selector(toggleChin), "", enabled: hasNotch)
         chin.state = island?.previewChin == true ? .on : .off
-        if let tray = island?.tray, tray.dividerPlaced {
+        if let tray = hub.notchedIsland?.tray, tray.dividerPlaced {
             // Always reachable, even without Accessibility or the island open (Codex review M3 #1).
             add(menu, tray.tucking ? "Show Tucked Icons" : "Tuck Menu Bar Icons", #selector(toggleTuck), "", enabled: true)
         }
@@ -93,9 +169,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func toggleTuck() {
-        guard let tray = island?.tray else { return }
+        guard let tray = hub.notchedIsland?.tray else { return }
         if tray.tucking { tray.showTuckedIcons() } else { tray.setTucking(true) }
     }
+
+    @objc private func openOnboarding() { onboarding.show(store: settings, hub: hub) }
+
+    @objc private func openSettings() { settingsWindow.show(store: settings, hub: hub) }
 
     @objc private func reconnectCalendar() { hub.reconnectCalendar() }
 

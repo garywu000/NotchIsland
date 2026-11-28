@@ -419,7 +419,7 @@ struct AcceptanceTransientTests {
         // Rest = .idle when full screen even with live activity
         _ = m.send(.fullScreenChanged(true))
         let e3 = m.send(.transient(.volume(level: 0.7, muted: false)))
-        #expect(scheduledTimers(e3)[.transientExpire] != nil)
+        #expect(e3.isEmpty)
         #expect(m.send(.timerFired(.transientExpire)).isEmpty)
         #expect(m.presentation == .idle)
         #expect(m.currentTransient == nil)
@@ -488,54 +488,19 @@ struct AcceptanceTransientTests {
 
     // MARK: - T6: Full Screen & Pointer Moves During Transient (R5/R6 Unaffected)
 
-    @Test func acceptanceM2T6TransientsShowInFullScreenAndSurviveEnteringFullScreen() throws {
-        // 1. Already in full screen (even with live activity) -> transient still shows
-        var m1 = makeMachine()
-        _ = m1.send(.activityChanged(isLive: true))
-        _ = m1.send(.fullScreenChanged(true))
-        #expect(m1.presentation == .idle)
-
-        let vol = TransientEvent.volume(level: 0.25, muted: false)
-        let eShow = m1.send(.transient(vol))
-        #expect(m1.presentation == .transient(.volume))
-        #expect(m1.currentTransient == vol)
-        expectApprox(try #require(scheduledTimers(eShow)[.transientExpire]), 1.5)
-
-        // Click inside transient while full screen still opens pinned
-        let eClick = m1.send(.click(Self.insideTransientLowerBand))
-        #expect(m1.presentation == .expanded(.pinned, .now))
-        #expect(m1.currentTransient == nil)
-        #expect(haptics(eClick) == [.levelChange])
-        #expect(cancelledTimers(eClick) == [.transientExpire])
-
-        // 2. Entering full screen while a transient is showing keeps transient showing and lands on .idle on expiry
-        var m2 = makeMachine()
-        _ = m2.send(.activityChanged(isLive: true))
-        let charge = TransientEvent.charging(isCharging: true, percent: 64)
-        let eShow2 = m2.send(.transient(charge))
-        #expect(scheduledTimers(eShow2)[.transientExpire] != nil)
-
-        let eFSOn = m2.send(.fullScreenChanged(true))
-        #expect(m2.isFullScreen == true)
-        #expect(m2.presentation == .transient(.charging))
-        #expect(m2.currentTransient == charge)
-        #expect(!cancelledTimers(eFSOn).contains(.transientExpire))
-
-        #expect(m2.send(.timerFired(.transientExpire)).isEmpty)
-        #expect(m2.presentation == .idle)
-        #expect(m2.currentTransient == nil)
-
-        // 3. Leaving full screen while a transient is showing (with live activity) lands on .compact on expiry
-        var m3 = makeMachine()
-        _ = m3.send(.activityChanged(isLive: true))
-        _ = m3.send(.fullScreenChanged(true))
-        let eShow3 = m3.send(.transient(vol))
-        #expect(scheduledTimers(eShow3)[.transientExpire] != nil)
-
-        #expect(m3.send(.fullScreenChanged(false)).isEmpty)
-        #expect(m3.presentation == .transient(.volume))
-        #expect(m3.send(.timerFired(.transientExpire)).isEmpty)
-        #expect(m3.presentation == .compact)
+    @Test func fullScreenCancelsTransientsAndRestoresLiveActivitiesOnExit() {
+        var m = makeMachine()
+        let event = TransientEvent.volume(level: 0.25, muted: false)
+        _ = m.send(.transient(event))
+        #expect(cancelledTimers(m.send(.fullScreenChanged(true))) == [.transientExpire])
+        #expect(m.currentTransient == nil)
+        #expect(m.send(.transient(event)).isEmpty)
+        #expect(m.send(.click(Self.insideTransientLowerBand)).isEmpty)
+        _ = m.send(.activityChanged(isLive: true))
+        #expect(m.presentation == .idle)
+        _ = m.send(.fullScreenChanged(false))
+        #expect(m.presentation == .compact)
+        #expect(m.currentTransient == nil)
     }
 
     @Test func acceptanceM2T6PointerMovesDuringTransientNeverStartDwellAndR5R6Unaffected() throws {

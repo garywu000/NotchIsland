@@ -13,11 +13,28 @@ public struct NotchGeometry: Equatable, Sendable {
     /// Menu bar / notch height (`safeAreaInsets.top`).
     public let menuBarHeight: CGFloat
 
+    public let isFloating: Bool
+
+    /// A separate, rounded island below the menu bar of a display without a camera housing.
+    public init(floatingOn screen: CGRect, menuBarInset: CGFloat) {
+        screenFrame = screen
+        isFloating = true
+        menuBarHeight = 28
+        let width = min(96, screen.width)
+        notchRect = CGRect(x: screen.midX - width / 2, y: screen.maxY - menuBarInset - 6 - menuBarHeight,
+                           width: width, height: menuBarHeight)
+        leftAuxRect = .zero
+        rightAuxRect = .zero
+    }
+
+    public var tabs: [ExpandedTab] { isFloating ? [.now, .shelf] : ExpandedTab.allCases }
+
     /// Returns nil when the screen has no notch (no auxiliary areas, or no gap between them).
     public init?(screenFrame: CGRect, leftAuxRect: CGRect?, rightAuxRect: CGRect?, safeAreaTop: CGFloat) {
         guard let left = leftAuxRect, let right = rightAuxRect, safeAreaTop > 0 else { return nil }
         let gap = right.minX - left.maxX
         guard gap > 0 else { return nil }
+        isFloating = false
         self.screenFrame = screenFrame
         self.leftAuxRect = left
         self.rightAuxRect = right

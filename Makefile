@@ -13,7 +13,7 @@ build:
 	swift build
 
 test:
-	swift test
+	swift test $(if $(BUILD_SCRATCH_PATH),--scratch-path "$(BUILD_SCRATCH_PATH)")
 
 app:
 	scripts/bundle.sh NotchIslandApp NotchIsland dev.notchisland.app
