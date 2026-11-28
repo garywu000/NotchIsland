@@ -183,5 +183,30 @@ import Testing
     #expect(transitions.update(PowerReading(onAC: true, percent: 97)).isEmpty)
     #expect(transitions.update(reportedFull).isEmpty)
     #expect(transitions.update(PowerReading(onAC: false, percent: 97)) == [.charging(isCharging: false, percent: 97)])
-    #expect(transitions.update(holding) == [.charging(isCharging: true, percent: 80), .notCharging(percent: 80)])
+    // Plugging in while macOS briefly says "not charging" must show Charging, not Not Charging (user report).
+    #expect(transitions.update(holding) == [.charging(isCharging: true, percent: 80)])
+}
+
+
+// Regression (user report): MagSafe/USB-C plug-in showed "Not Charging" because macOS reports
+// isCharging=false for a moment while the charger negotiates.
+@Test func plugInShowsChargingAndHoldIsOnlyBelievedAfterGrace() {
+    var t = PowerTransitions()
+    let start = Date(timeIntervalSinceReferenceDate: 1_000)
+    _ = t.update(PowerReading(onAC: false, percent: 59), now: start)
+    #expect(t.update(PowerReading(onAC: true, percent: 59, isCharging: false), now: start + 1)
+            == [.charging(isCharging: true, percent: 59)])
+    #expect(t.update(PowerReading(onAC: true, percent: 59, isCharging: true), now: start + 3).isEmpty)   // charging starts
+    // A genuine Optimized Charging hold later in the session is still announced.
+    #expect(t.update(PowerReading(onAC: true, percent: 80, isCharging: false), now: start + 600) == [.notCharging(percent: 80)])
+}
+
+@Test func holdThatPersistsPastGraceIsAnnouncedOnce() {
+    var t = PowerTransitions()
+    let start = Date(timeIntervalSinceReferenceDate: 2_000)
+    _ = t.update(PowerReading(onAC: false, percent: 80), now: start)
+    _ = t.update(PowerReading(onAC: true, percent: 80, isCharging: false), now: start + 1)
+    #expect(t.update(PowerReading(onAC: true, percent: 80, isCharging: false), now: start + 10).isEmpty)
+    #expect(t.update(PowerReading(onAC: true, percent: 80, isCharging: false), now: start + 40) == [.notCharging(percent: 80)])
+    #expect(t.update(PowerReading(onAC: true, percent: 80, isCharging: false), now: start + 50).isEmpty)
 }

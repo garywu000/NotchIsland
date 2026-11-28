@@ -46,11 +46,22 @@ struct PowerReading {
 struct PowerTransitions {
     private var previous: PowerReading?
     private var confirmedChargerState: PowerReading.ChargerState?
+    /// When the charger was plugged in during this run (nil if we started on AC).
+    private var pluggedInAt: Date?
+    /// Right after plug-in macOS briefly reports "not charging" while the charger negotiates. Holding
+    /// (Optimized Charging) is only believed after this grace period (user report: "Not Charging" on plug-in).
+    static let plugInGrace: TimeInterval = 30
 
-    mutating func update(_ reading: PowerReading) -> [TransientEvent] {
-        let changes = reading.changes(from: previous, confirmedChargerState: confirmedChargerState)
+    mutating func update(_ reading: PowerReading, now: Date = Date()) -> [TransientEvent] {
+        if reading.onAC, previous?.onAC == false { pluggedInAt = now }
+        if !reading.onAC { pluggedInAt = nil }
+        let settling = pluggedInAt.map { now.timeIntervalSince($0) < Self.plugInGrace } ?? false
+        // During the grace period a "holding" reading is neither announced nor confirmed.
+        let holdingTooEarly = settling && reading.chargerState == .holding
+        var changes = reading.changes(from: previous, confirmedChargerState: confirmedChargerState)
+        if holdingTooEarly { changes.removeAll { if case .notCharging = $0 { true } else { false } } }
         if !reading.onAC { confirmedChargerState = nil }
-        else if let state = reading.chargerState { confirmedChargerState = state }
+        else if let state = reading.chargerState, !holdingTooEarly { confirmedChargerState = state }
         previous = reading
         return changes
     }
