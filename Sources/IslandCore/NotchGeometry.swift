@@ -27,7 +27,7 @@ public struct NotchGeometry: Equatable, Sendable {
         rightAuxRect = .zero
     }
 
-    public var tabs: [ExpandedTab] { isFloating ? [.now, .shelf] : ExpandedTab.allCases }
+    public var tabs: [ExpandedTab] { isFloating ? [.now, .clipboard, .shelf] : ExpandedTab.visibleTabs }
 
     /// Returns nil when the screen has no notch (no auxiliary areas, or no gap between them).
     public init?(screenFrame: CGRect, leftAuxRect: CGRect?, rightAuxRect: CGRect?, safeAreaTop: CGFloat) {

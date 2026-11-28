@@ -1,3 +1,4 @@
+import AppKit
 import IslandCore
 import SwiftUI
 
@@ -151,6 +152,121 @@ struct EventCompactView: View {
             }
             .accessibilityElement(children: .combine)
             .accessibilityLabel("\(info.title.isEmpty ? "Event" : info.title), \(fullText)")
+        }
+    }
+}
+
+struct ExternalActivityCompactView: View {
+    let info: ExternalActivity
+    let style: CompactStyle
+    let notchWidth: CGFloat
+
+    private var resolvedSymbol: String {
+        (!info.symbol.isEmpty && NSImage(systemSymbolName: info.symbol, accessibilityDescription: nil) != nil)
+            ? info.symbol
+            : MediaSymbols.bolt
+    }
+
+    var body: some View {
+        CompactSlotLayout(style: style, notchWidth: notchWidth) {
+            Image(systemName: resolvedSymbol)
+                .font(.system(size: 13.5, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.92))
+        } trailing: {
+            ExternalCompactIndicator(state: info.state, progress: info.progress, size: 15, lineWidth: 2)
+        } singleWing: {
+            HStack(spacing: 4) {
+                Image(systemName: resolvedSymbol)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.92))
+                ExternalCompactIndicator(state: info.state, progress: info.progress, size: 12, lineWidth: 1.75)
+            }
+        } chin: {
+            HStack(spacing: 5) {
+                Image(systemName: resolvedSymbol)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.90))
+                Text(info.title)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                ExternalCompactIndicator(state: info.state, progress: info.progress, size: 12, lineWidth: 1.75)
+            }
+            .padding(.horizontal, 10)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(accessibilityText)
+    }
+
+    private var accessibilityText: String {
+        switch info.state {
+        case .running:
+            if let progress = info.progress {
+                let pct = Int((min(max(0, progress), 1) * 100).rounded())
+                return "\(info.title), \(pct) percent"
+            }
+            return "\(info.title), running"
+        case .succeeded:
+            return "\(info.title), succeeded"
+        case .failed:
+            return "\(info.title), failed"
+        }
+    }
+}
+
+private struct ExternalCompactIndicator: View {
+    let state: ExternalActivity.State
+    let progress: Double?
+    let size: CGFloat
+    let lineWidth: CGFloat
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var spinning = false
+
+    var body: some View {
+        switch state {
+        case .succeeded:
+            Image(systemName: "checkmark.circle.fill")
+                .font(.system(size: size, weight: .semibold))
+                .foregroundStyle(.green)
+
+        case .failed:
+            Image(systemName: "xmark.circle.fill")
+                .font(.system(size: size, weight: .semibold))
+                .foregroundStyle(.red)
+
+        case .running:
+            if let progress {
+                let clamped = min(max(0, progress), 1)
+                ZStack {
+                    Circle()
+                        .stroke(.white.opacity(0.20), lineWidth: lineWidth)
+                    Circle()
+                        .trim(from: 0, to: max(0.04, clamped))
+                        .stroke(.white, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                        .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: clamped)
+                }
+                .frame(width: size, height: size)
+            } else {
+                ZStack {
+                    Circle()
+                        .stroke(.white.opacity(0.18), lineWidth: lineWidth)
+                    Circle()
+                        .trim(from: 0, to: 0.30)
+                        .stroke(.white.opacity(0.92), style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
+                        .rotationEffect(.degrees(spinning ? 360 : 0))
+                }
+                .frame(width: size, height: size)
+                .onAppear {
+                    guard !reduceMotion else { return }
+                    spinning = false
+                    withAnimation(.linear(duration: 0.95).repeatForever(autoreverses: false)) {
+                        spinning = true
+                    }
+                }
+            }
         }
     }
 }

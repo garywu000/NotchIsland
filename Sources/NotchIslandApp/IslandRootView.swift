@@ -237,6 +237,26 @@ private struct ExpandedView: View {
             .accessibilityElement(children: .contain)
             .accessibilityLabel("Sections")
             .frame(maxWidth: .infinity)   // so the banner overlay spans the card, not just the pills (QA #1)
+            .overlay(alignment: .leading) {
+                // Mirror sits opposite the timer button, in the tab row (no extra row in the Now tab).
+                if tab == .now {
+                    Button {
+                        controller.send(.backgroundTapped)
+                        controller.openTab(.mirror)
+                    } label: {
+                        Image(systemName: "camera.fill")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(Color.white.opacity(0.65))
+                            .frame(width: 30, height: 26)
+                            .background(Capsule().fill(.white.opacity(0.06)))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(IslandPressButtonStyle())
+                    .help("Mirror (⌥⌘M)")
+                    .accessibilityLabel("Open camera mirror")
+                    .padding(.leading, 22)
+                }
+            }
             .overlay(alignment: .trailing) {
                 if tab == .now && !hasTimer {
                     Button {
@@ -349,6 +369,10 @@ extension ExpandedView {
                         .padding(.trailing, 26).padding(.bottom, 4)
                     }
                 }
+            } else if tab == .clipboard {
+                ClipboardTabView(controller: controller)
+            } else if tab == .mirror {
+                CameraMirrorView(controller: controller)
             } else {
                 ShelfView(controller: controller)
             }
@@ -367,6 +391,7 @@ private struct CompactActivity: View {
         case let .nowPlaying(info)?: NowPlayingCompactView(info: info, style: style, notchWidth: notchWidth)
         case let .timer(info)?: TimerCompactView(info: info, style: style, notchWidth: notchWidth)
         case let .upcomingEvent(info)?: EventCompactView(info: info, style: style, notchWidth: notchWidth)
+        case let .external(info)?: ExternalActivityCompactView(info: info, style: style, notchWidth: notchWidth)
         case nil: Color.clear
         }
     }
@@ -398,13 +423,15 @@ private struct EmptyStateView: View {
 
 extension ExpandedTab {
     var title: String {
-        switch self { case .now: "Now"; case .menuBar: "Menu Bar"; case .shelf: "Shelf" }
+        switch self { case .now: "Now"; case .menuBar: "Menu Bar"; case .shelf: "Shelf"; case .clipboard: "Clipboard"; case .mirror: "Mirror" }
     }
     /// Milestone 1 placeholders: honest about what isn't built yet (design review #5).
     var emptyState: (symbol: String, title: String, body: String) {
         switch self {
         case .now: ("music.note", "Now Playing", "Media controls and live activities arrive in the next update.")
         case .menuBar: ("menubar.rectangle", "Menu Bar", "Icons macOS hides beside the notch will appear here in a later update.")
+        case .clipboard: ("clipboard", "Clipboard", "")
+        case .mirror: ("camera", "Mirror", "")
         case .shelf: ("tray.and.arrow.down", "File Shelf", "Drag-and-drop file holding arrives in a later update.")
         }
     }

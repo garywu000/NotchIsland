@@ -651,17 +651,17 @@ struct AcceptanceInteractionTests {
         #expect(m.lastTab == .now)
         _ = m.send(.scroll(dx: 0, dy: 0, phase: .ended))
 
-        // Swipe left (dx <= -40) -> .menuBar + alignment haptic
+        // Swipe left (dx <= -40) -> .clipboard + alignment haptic
         _ = m.send(.scroll(dx: 0, dy: 0, phase: .began))
         let eNext1 = m.send(.scroll(dx: -40, dy: 0, phase: .changed))
         #expect(eNext1 == [.haptic(.alignment)])
-        #expect(m.presentation == .expanded(.pinned, .menuBar))
-        #expect(m.lastTab == .menuBar)
+        #expect(m.presentation == .expanded(.pinned, .clipboard))
+        #expect(m.lastTab == .clipboard)
 
         // Further left in SAME gesture -> at most one change per gesture!
         let eSameGesture = m.send(.scroll(dx: -60, dy: 0, phase: .changed))
         #expect(eSameGesture.isEmpty)
-        #expect(m.presentation == .expanded(.pinned, .menuBar))
+        #expect(m.presentation == .expanded(.pinned, .clipboard))
         _ = m.send(.scroll(dx: 0, dy: 0, phase: .ended))
 
         // New gesture left -> .shelf + alignment haptic
@@ -672,19 +672,25 @@ struct AcceptanceInteractionTests {
         #expect(m.lastTab == .shelf)
         _ = m.send(.scroll(dx: 0, dy: 0, phase: .ended))
 
-        // Swipe left at right end (.shelf) -> clamped, no haptic
+        // Swipe left to Menu Bar.
+        _ = m.send(.scroll(dx: 0, dy: 0, phase: .began))
+        #expect(m.send(.scroll(dx: -40, dy: 0, phase: .changed)) == [.haptic(.alignment)])
+        #expect(m.presentation == .expanded(.pinned, .menuBar))
+        _ = m.send(.scroll(dx: 0, dy: 0, phase: .ended))
+
+        // Swipe left at right end (.menuBar) -> clamped, no haptic
         _ = m.send(.scroll(dx: 0, dy: 0, phase: .began))
         let eClampRight = m.send(.scroll(dx: -50, dy: 0, phase: .changed))
         #expect(eClampRight.isEmpty)
-        #expect(m.presentation == .expanded(.pinned, .shelf))
+        #expect(m.presentation == .expanded(.pinned, .menuBar))
         _ = m.send(.scroll(dx: 0, dy: 0, phase: .ended))
 
-        // Swipe right (dx >= +40) -> previous tab (.menuBar) + alignment haptic
+        // Swipe right (dx >= +40) -> previous tab (.shelf) + alignment haptic
         _ = m.send(.scroll(dx: 0, dy: 0, phase: .began))
         let ePrev = m.send(.scroll(dx: 40, dy: 0, phase: .changed))
         #expect(ePrev == [.haptic(.alignment)])
-        #expect(m.presentation == .expanded(.pinned, .menuBar))
-        #expect(m.lastTab == .menuBar)
+        #expect(m.presentation == .expanded(.pinned, .shelf))
+        #expect(m.lastTab == .shelf)
         _ = m.send(.scroll(dx: 0, dy: 0, phase: .ended))
     }
 
@@ -696,7 +702,7 @@ struct AcceptanceInteractionTests {
         _ = m.send(.scroll(dx: 0, dy: 0, phase: .began))
         let eSwipe = m.send(.scroll(dx: -45, dy: 0, phase: .changed))
         #expect(eSwipe == [.haptic(.alignment)])
-        #expect(m.presentation == .expanded(.hover, .menuBar))
+        #expect(m.presentation == .expanded(.hover, .clipboard))
         _ = m.send(.scroll(dx: 0, dy: 0, phase: .ended))
 
         let eSelect = m.send(.selectTab(.shelf))

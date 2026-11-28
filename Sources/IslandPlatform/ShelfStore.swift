@@ -131,7 +131,7 @@ public final class ShelfStore {
         }
     }
 
-    private func isConfirmedAbsent(_ url: URL) -> Bool {
+    func isConfirmedAbsent(_ url: URL) -> Bool {
         let fm = FileManager.default
         guard (try? fm.attributesOfItem(atPath: url.path)) == nil else { return false }
         let parent = url.deletingLastPathComponent()
@@ -292,18 +292,27 @@ public final class ShelfStore {
         }
     }
 
-    func discardCacheFolder(for id: UUID) {
-        deleteCacheFolder(cacheDirectory.appendingPathComponent(id.uuidString, isDirectory: true))
+    func hasOwnedCacheFolder(_ id: UUID) -> Bool {
+        ownershipMarker(for: cacheDirectory.appendingPathComponent(id.uuidString, isDirectory: true)) != nil
     }
 
-    private func deleteCacheFolder(_ folder: URL, olderThan cutoff: Date? = nil) {
+    var removeCacheItem: (URL) throws -> Void = { try FileManager.default.removeItem(at: $0) }
+
+    @discardableResult func discardCacheFolder(for id: UUID) -> Bool {
+        let folder = cacheDirectory.appendingPathComponent(id.uuidString, isDirectory: true)
+        if isConfirmedAbsent(folder) { return true }
+        return deleteCacheFolder(folder)
+    }
+
+    @discardableResult private func deleteCacheFolder(_ folder: URL, olderThan cutoff: Date? = nil) -> Bool {
         guard !readOnly, !lastSaveFailed,
-              let marker = ownershipMarker(for: folder) else { return }
+              let marker = ownershipMarker(for: folder) else { return false }
         if let cutoff {
-            guard let modified = marker[.modificationDate] as? Date, modified < cutoff else { return }
+            guard let modified = marker[.modificationDate] as? Date, modified < cutoff else { return false }
         }
         // FileManager removes nested symbolic links themselves, without traversing their targets.
-        try? FileManager.default.removeItem(at: folder)
+        do { try removeCacheItem(folder) } catch { return false }
+        return isConfirmedAbsent(folder)
     }
 
     private func ownershipMarker(for folder: URL) -> [FileAttributeKey: Any]? {

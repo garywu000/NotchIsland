@@ -1,6 +1,9 @@
+import AppKit
 import IslandCore
+import IslandPlatform
 import SwiftUI
 
+@MainActor
 struct NowTabActions {
     var send: (MediaCommand) -> Void
     var openApp: (String) -> Void
@@ -12,6 +15,27 @@ struct NowTabActions {
     var connectCalendar: () -> Void
     var dismissCalendarConnect: () -> Void
     var interacted: () -> Void
+    var openExternalURL: (URL) -> Void = { SafeURLOpener.openActivity($0) }
+    var openMirror: (() -> Void)? = nil
+}
+
+private struct IdentifiedActivity: Identifiable {
+    let id: String
+    let activity: LiveActivity
+
+    init(_ activity: LiveActivity) {
+        self.activity = activity
+        switch activity {
+        case .nowPlaying:
+            self.id = "nowPlaying"
+        case let .timer(info):
+            self.id = "timer:\(info.id.uuidString)"
+        case let .upcomingEvent(info):
+            self.id = "event:\(info.id)"
+        case let .external(info):
+            self.id = "external:\(info.id)"
+        }
+    }
 }
 
 struct NowTabView: View {
@@ -19,6 +43,21 @@ struct NowTabView: View {
     let showCalendarConnect: Bool
     let showTimerPresets: Bool
     let actions: NowTabActions
+    let controller: IslandController?
+
+    init(
+        activities: [LiveActivity],
+        showCalendarConnect: Bool,
+        showTimerPresets: Bool,
+        actions: NowTabActions,
+        controller: IslandController? = nil
+    ) {
+        self.activities = activities
+        self.showCalendarConnect = showCalendarConnect
+        self.showTimerPresets = showTimerPresets
+        self.actions = actions
+        self.controller = controller
+    }
 
     var body: some View {
         let hasNowPlaying = activities.contains { $0.kind == .nowPlaying }
@@ -27,12 +66,28 @@ struct NowTabView: View {
         let urgentEventFirst = activities.first?.kind == .upcomingEvent
 
         VStack(alignment: .leading, spacing: 10) {
+            if controller != nil || actions.openMirror != nil {
+                HStack {
+                    Spacer(minLength: 0)
+                    MirrorHeaderButton {
+                        if let controller {
+                            controller.send(.backgroundTapped)
+                            controller.send(.selectTab(.mirror))
+                        } else {
+                            actions.interacted()
+                            actions.openMirror?()
+                        }
+                    }
+                }
+                .frame(height: 22)
+            }
+
             if !hasNowPlaying && !urgentEventFirst {
                 NothingPlayingSlot()
             }
 
-            ForEach(activities, id: \.kind) { activity in
-                switch activity {
+            ForEach(activities.map(IdentifiedActivity.init)) { entry in
+                switch entry.activity {
                 case let .nowPlaying(info):
                     NowPlayingCard(
                         info: info,
@@ -64,6 +119,11 @@ struct NowTabView: View {
                             actions.openCalendar()
                         }
                     )
+                case let .external(info):
+                    ExternalActivityRow(info: info) { url in
+                        actions.interacted()
+                        actions.openExternalURL(url)
+                    }
                 }
             }
 
@@ -92,6 +152,189 @@ struct NowTabView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
+    }
+}
+
+private struct MirrorHeaderButton: View {
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Image(systemName: "camera.fill")
+                    .font(.system(size: 10, weight: .semibold))
+                Text("Mirror")
+                    .font(.system(size: 11, weight: .medium))
+            }
+            .foregroundStyle(.white.opacity(isHovered ? 0.94 : 0.68))
+            .padding(.horizontal, 8)
+            .frame(height: 22)
+            .background(Capsule().fill(.white.opacity(isHovered ? 0.16 : 0.08)))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(IslandPressButtonStyle())
+        .onHover { isHovered = $0 }
+        .help("Open Camera Mirror (⌥⌘M)")
+        .accessibilityLabel("Open Camera Mirror")
+    }
+}
+
+struct ExternalActivityRow: View {
+    let info: ExternalActivity
+    let onOpen: (URL) -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isOpenHovered = false
+    @State private var indeterminatePhase: CGFloat = -0.35
+
+    init(info: ExternalActivity, onOpen: @escaping (URL) -> Void = { SafeURLOpener.openActivity($0) }) {
+        self.info = info
+        self.onOpen = onOpen
+    }
+
+    private var resolvedSymbol: String {
+        (!info.symbol.isEmpty && NSImage(systemSymbolName: info.symbol, accessibilityDescription: nil) != nil)
+            ? info.symbol
+            : MediaSymbols.bolt
+    }
+
+    private var badgeFill: Color {
+        switch info.state {
+        case .running: .white.opacity(0.10)
+        case .succeeded: .green.opacity(0.18)
+        case .failed: .red.opacity(0.20)
+        }
+    }
+
+    private var badgeTint: Color {
+        switch info.state {
+        case .running: .white.opacity(0.90)
+        case .succeeded: .green
+        case .failed: .red
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 10) {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(badgeFill)
+                    .frame(width: 26, height: 26)
+                    .overlay {
+                        Image(systemName: resolvedSymbol)
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(badgeTint)
+                    }
+                    .accessibilityHidden(true)
+
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(info.title)
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+
+                    if let subtitle = info.subtitle, !subtitle.isEmpty {
+                        Text(subtitle)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.white.opacity(0.62))
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                trailingStatus
+
+                if let openURL = info.openURL {
+                    Button {
+                        onOpen(openURL)
+                    } label: {
+                        Text("Open")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 10)
+                            .frame(height: 24)
+                            .background(Capsule().fill(.white.opacity(isOpenHovered ? 0.22 : 0.14)))
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(IslandPressButtonStyle())
+                    .onHover { isOpenHovered = $0 }
+                    .accessibilityLabel("Open \(info.title)")
+                }
+            }
+
+            if info.state == .running {
+                progressBar
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(.white.opacity(0.06))
+        )
+        .accessibilityElement(children: .contain)
+    }
+
+    @ViewBuilder
+    private var trailingStatus: some View {
+        switch info.state {
+        case .running:
+            if let progress = info.progress {
+                let pct = Int((min(max(0, progress), 1) * 100).rounded())
+                Text("\(pct)%")
+                    .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(.white.opacity(0.65))
+            }
+        case .succeeded:
+            Image(systemName: "checkmark.circle.fill")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(.green)
+                .accessibilityLabel("Succeeded")
+        case .failed:
+            Image(systemName: "xmark.circle.fill")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(.red)
+                .accessibilityLabel("Failed")
+        }
+    }
+
+    private var progressBar: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(.white.opacity(0.14))
+
+                if let progress = info.progress {
+                    let clamped = min(max(0, progress), 1)
+                    Capsule()
+                        .fill(.white.opacity(0.88))
+                        .frame(width: max(4, geo.size.width * clamped))
+                        .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: clamped)
+                } else {
+                    let segmentWidth = max(28, geo.size.width * 0.30)
+                    Capsule()
+                        .fill(.white.opacity(0.70))
+                        .frame(width: segmentWidth)
+                        .offset(x: reduceMotion ? (geo.size.width - segmentWidth) / 2 : geo.size.width * indeterminatePhase)
+                }
+            }
+            .clipShape(Capsule())
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: 3.5)
+        .onAppear {
+            guard info.progress == nil, !reduceMotion else { return }
+            indeterminatePhase = -0.35
+            withAnimation(.easeInOut(duration: 1.25).repeatForever(autoreverses: false)) {
+                indeterminatePhase = 1.05
+            }
+        }
     }
 }
 

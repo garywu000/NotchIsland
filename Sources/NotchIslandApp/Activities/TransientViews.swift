@@ -1,49 +1,97 @@
 import AppKit
 import IslandCore
+import IslandPlatform
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct TransientView: View {
     let event: TransientEvent
+    let controller: IslandController?
+    let onDismiss: (() -> Void)?
 
-    init(event: TransientEvent) {
+    init(event: TransientEvent, controller: IslandController? = nil, onDismiss: (() -> Void)? = nil) {
         self.event = event
+        self.controller = controller
+        self.onDismiss = onDismiss
     }
 
     var body: some View {
         VStack(spacing: 0) {
             Spacer(minLength: 32)
-            TransientContentRow(event: event, compactBanner: false)
+            if case let .screenshotTaken(url) = event {
+                ScreenshotTransientContent(
+                    url: url,
+                    controller: controller,
+                    onDismiss: dismissAction
+                )
+                .padding(.horizontal, 16)
+                .padding(.bottom, 10)
+                .frame(maxWidth: .infinity)
+                .frame(height: 82)
+            } else {
+                TransientContentRow(
+                    event: event,
+                    compactBanner: false,
+                    controller: controller,
+                    onDismiss: dismissAction
+                )
                 .padding(.horizontal, 22)
                 .padding(.bottom, 3)
                 .frame(height: 32).frame(maxWidth: .infinity)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: event.kind.acceptsClicks ? .contain : .combine)
         .accessibilityLabel(TransientAnnouncement.text(for: event))
+    }
+
+    private func dismissAction() {
+        if let onDismiss {
+            onDismiss()
+        } else {
+            controller?.send(.escape)
+        }
     }
 }
 
 struct TransientBanner: View {
     let event: TransientEvent
+    let controller: IslandController?
+    let onDismiss: (() -> Void)?
 
-    init(event: TransientEvent) {
+    init(event: TransientEvent, controller: IslandController? = nil, onDismiss: (() -> Void)? = nil) {
         self.event = event
+        self.controller = controller
+        self.onDismiss = onDismiss
     }
 
     private var bannerWidth: CGFloat {
         switch event.kind {
         case .volume, .brightness: 240
+        case .meeting: 288
+        case .screenshot, .activity: 268
         default: 244
         }
     }
 
     var body: some View {
-        TransientContentRow(event: event, compactBanner: true)
-            .padding(.horizontal, 14)
-            .frame(width: bannerWidth, height: 28)
-            .background(Capsule().fill(.white.opacity(0.08)))
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel(TransientAnnouncement.text(for: event))
+        TransientContentRow(
+            event: event,
+            compactBanner: true,
+            controller: controller,
+            onDismiss: {
+                if let onDismiss {
+                    onDismiss()
+                } else {
+                    controller?.send(.escape)
+                }
+            }
+        )
+        .padding(.horizontal, 14)
+        .frame(width: bannerWidth, height: 28)
+        .background(Capsule().fill(.white.opacity(0.08)))
+        .accessibilityElement(children: event.kind.acceptsClicks ? .contain : .combine)
+        .accessibilityLabel(TransientAnnouncement.text(for: event))
     }
 }
 
@@ -89,6 +137,129 @@ enum TransientAnnouncement {
 
         case let .timerFinished(label):
             return label.isEmpty ? "Timer Done" : "Timer Done, \(label)"
+
+        case .screenshotTaken:
+            return "Screenshot captured. Drag anywhere or click to mark up."
+
+        case let .meetingStarting(info):
+            let title = info.title.isEmpty ? "Meeting" : info.title
+            return "\(title) starting soon"
+
+        case let .activityFinished(activity):
+            let status = activity.state == .failed ? "failed" : "finished"
+            if let subtitle = activity.subtitle, !subtitle.isEmpty {
+                return "\(activity.title) \(status), \(subtitle)"
+            }
+            return "\(activity.title) \(status)"
+        }
+    }
+}
+
+private struct ScreenshotTransientContent: View {
+    let url: URL
+    let controller: IslandController?
+    let onDismiss: () -> Void
+
+    @State private var localKept: Bool?
+    @State private var isKeepHovered = false
+    @State private var isThumbnailHovered = false
+
+    private var isKept: Bool {
+        if let localKept { return localKept }
+        return controller?.hub.screenshots.items.first(where: { $0.url == url })?.isKept ?? false
+    }
+
+    private var thumbnailImage: NSImage {
+        if let service = controller?.hub.screenshots {
+            return service.thumbnail(for: url)
+        }
+        return NSImage(contentsOf: url) ?? NSWorkspace.shared.icon(for: .image)
+    }
+
+    var body: some View {
+        HStack(spacing: 11) {
+            ZStack {
+                Image(nsImage: thumbnailImage)
+                    .resizable()
+                    .aspectRatio(contentMode: .fill)
+                    .frame(width: 84, height: 52)
+                    .clipped()
+            }
+            .frame(width: 84, height: 52)
+            .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .strokeBorder(.white.opacity(isThumbnailHovered ? 0.34 : 0.16), lineWidth: 1)
+                    .allowsHitTesting(false)
+            }
+            .overlay {
+                if let service = controller?.hub.screenshots {
+                    ScreenshotDragSource(
+                        urls: [url],
+                        service: service,
+                        onDragBegan: onDismiss,
+                        onClick: { _ in
+                            service.markup(url)
+                            onDismiss()
+                        }
+                    )
+                } else {
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            NSWorkspace.shared.open(url)
+                            onDismiss()
+                        }
+                }
+            }
+            .onHover { isThumbnailHovered = $0 }
+            .accessibilityLabel("Screenshot thumbnail")
+            .accessibilityHint("Drag to share, or click to mark up")
+
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Text("Screenshot")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+
+                    Spacer(minLength: 4)
+
+                    Button {
+                        let next = !isKept
+                        localKept = next
+                        if next {
+                            controller?.hub.screenshots.keep(url)
+                        } else {
+                            controller?.hub.screenshots.unkeep(url)
+                        }
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: isKept ? "bookmark.fill" : "bookmark")
+                                .font(.system(size: 9.5, weight: .semibold))
+                            Text(isKept ? "Kept" : "Keep")
+                                .font(.system(size: 11, weight: .semibold))
+                        }
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 8)
+                        .frame(height: 22)
+                        .background(
+                            Capsule().fill(.white.opacity(isKept ? 0.24 : (isKeepHovered ? 0.20 : 0.12)))
+                        )
+                        .contentShape(Capsule())
+                    }
+                    .buttonStyle(IslandPressButtonStyle())
+                    .onHover { isKeepHovered = $0 }
+                    .accessibilityLabel(isKept ? "Unkeep screenshot" : "Keep screenshot")
+                }
+
+                Text("Drag anywhere · Click to mark up")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.60))
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 }
@@ -96,9 +267,15 @@ enum TransientAnnouncement {
 private struct TransientContentRow: View {
     let event: TransientEvent
     let compactBanner: Bool
+    let controller: IslandController?
+    let onDismiss: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var timerPulse = false
+    @State private var isJoinHovered = false
+    @State private var isDismissHovered = false
+    @State private var isKeepHovered = false
+    @State private var localScreenshotKept: Bool?
 
     private var iconSize: CGFloat { compactBanner ? 14 : 17 }
     private var iconSlotWidth: CGFloat { compactBanner ? 18 : 22 }
@@ -131,10 +308,19 @@ private struct TransientContentRow: View {
                 inputSourceRow(name: name, shortName: shortName)
             case let .timerFinished(label):
                 timerFinishedRow(label: label)
+            case let .screenshotTaken(url):
+                screenshotBannerRow(url: url)
+            case let .meetingStarting(info):
+                meetingStartingRow(info: info)
+            case let .activityFinished(activity):
+                activityFinishedRow(activity: activity)
             }
         }
         .onAppear { updateTimerPulse() }
-        .onChange(of: event.kind) { _, _ in updateTimerPulse() }
+        .onChange(of: event.kind) { _, _ in
+            localScreenshotKept = nil
+            updateTimerPulse()
+        }
     }
 
     private func updateTimerPulse() {
@@ -383,6 +569,201 @@ private struct TransientContentRow: View {
                 .frame(width: closeSize, height: closeSize)
                 .background(Circle().fill(.white.opacity(0.12)))
                 .accessibilityHidden(true)
+        }
+    }
+
+    // MARK: Screenshot (Banner)
+
+    private func screenshotBannerRow(url: URL) -> some View {
+        let isKept = localScreenshotKept
+            ?? controller?.hub.screenshots.items.first(where: { $0.url == url })?.isKept
+            ?? false
+        let thumb: NSImage = controller?.hub.screenshots.thumbnail(for: url)
+            ?? NSImage(contentsOf: url)
+            ?? NSWorkspace.shared.icon(for: .image)
+
+        return HStack(spacing: 7) {
+            Image(nsImage: thumb)
+                .resizable()
+                .aspectRatio(contentMode: .fill)
+                .frame(width: 24, height: 15)
+                .clipShape(RoundedRectangle(cornerRadius: 3.5, style: .continuous))
+                .overlay {
+                    if let service = controller?.hub.screenshots {
+                        ScreenshotDragSource(
+                            urls: [url],
+                            service: service,
+                            onDragBegan: onDismiss,
+                            onClick: { _ in service.markup(url) }
+                        )
+                    }
+                }
+
+            Text("Screenshot")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+
+            Spacer(minLength: 6)
+
+            Button {
+                let next = !isKept
+                localScreenshotKept = next
+                if next {
+                    controller?.hub.screenshots.keep(url)
+                } else {
+                    controller?.hub.screenshots.unkeep(url)
+                }
+            } label: {
+                Text(isKept ? "Kept" : "Keep")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 7)
+                    .frame(height: 18)
+                    .background(Capsule().fill(.white.opacity(isKept ? 0.24 : (isKeepHovered ? 0.20 : 0.14))))
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(IslandPressButtonStyle())
+            .onHover { isKeepHovered = $0 }
+        }
+    }
+
+    // MARK: Meeting Starting
+
+    private func meetingStartingRow(info: CalendarEventInfo) -> some View {
+        let title = info.title.isEmpty ? "Meeting" : info.title
+        let closeSize: CGFloat = compactBanner ? 18 : 20
+
+        return TimelineView(.periodic(from: .now, by: 15)) { ctx in
+            let countdown = meetingCountdownText(start: info.start, now: ctx.date)
+
+            HStack(spacing: 7) {
+                Circle()
+                    .fill(info.calendarColor.swiftUIColor)
+                    .frame(width: 8, height: 8)
+                    .accessibilityHidden(true)
+
+                Text(title)
+                    .font(.system(size: compactBanner ? 11.5 : 12.5, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+
+                Text(countdown)
+                    .font(.system(size: compactBanner ? 11 : 11.5, weight: .medium, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(.white.opacity(0.60))
+                    .lineLimit(1)
+                    .fixedSize()
+
+                Spacer(minLength: 4)
+
+                if let joinURL = info.joinURL {
+                    Button {
+                        if let controller {
+                            controller.hub.join(joinURL)
+                        } else {
+                            SafeURLOpener.openMeeting(joinURL, calendar: CalendarService())
+                        }
+                        onDismiss()
+                    } label: {
+                        Text("Join")
+                            .font(.system(size: compactBanner ? 11 : 11.5, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, compactBanner ? 9 : 11)
+                            .frame(height: compactBanner ? 20 : 22)
+                            .background(Capsule().fill(Color.green.opacity(isJoinHovered ? 0.88 : 1.0)))
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(IslandPressButtonStyle())
+                    .onHover { isJoinHovered = $0 }
+                    .accessibilityLabel("Join \(title)")
+                }
+
+                Button(action: onDismiss) {
+                    Image(systemName: MediaSymbols.close)
+                        .font(.system(size: compactBanner ? 8 : 8.5, weight: .bold))
+                        .foregroundStyle(.white.opacity(isDismissHovered ? 0.90 : 0.60))
+                        .frame(width: closeSize, height: closeSize)
+                        .background(Circle().fill(.white.opacity(isDismissHovered ? 0.22 : 0.12)))
+                        .contentShape(Circle())
+                }
+                .buttonStyle(IslandPressButtonStyle())
+                .onHover { isDismissHovered = $0 }
+                .accessibilityLabel("Dismiss meeting alert")
+            }
+        }
+    }
+
+    private func meetingCountdownText(start: Date, now: Date) -> String {
+        let delta = start.timeIntervalSince(now)
+        if delta <= 45 { return "now" }
+        let mins = max(1, Int(ceil(delta / 60)))
+        return "in \(mins) min"
+    }
+
+    // MARK: Activity Finished
+
+    private func activityFinishedRow(activity: ExternalActivity) -> some View {
+        let validSymbol = (!activity.symbol.isEmpty
+            && NSImage(systemSymbolName: activity.symbol, accessibilityDescription: nil) != nil)
+            ? activity.symbol
+            : MediaSymbols.bolt
+        let failed = activity.state == .failed
+        let statusSymbol = failed ? "xmark.circle.fill" : "checkmark.circle.fill"
+        let statusColor: Color = failed ? .red : .green
+
+        return HStack(spacing: 8) {
+            Image(systemName: validSymbol)
+                .font(.system(size: compactBanner ? 13 : 15, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.90))
+                .frame(width: iconSlotWidth)
+
+            if compactBanner {
+                HStack(spacing: 5) {
+                    Text(activity.title)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    if let subtitle = activity.subtitle, !subtitle.isEmpty {
+                        Text(subtitle)
+                            .font(.system(size: 11))
+                            .foregroundStyle(.white.opacity(0.60))
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 0.5) {
+                    Text(activity.title)
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    if let subtitle = activity.subtitle, !subtitle.isEmpty {
+                        Text(subtitle)
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.white.opacity(0.60))
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                }
+            }
+
+            Spacer(minLength: 6)
+
+            Image(systemName: statusSymbol)
+                .font(.system(size: compactBanner ? 14 : 16, weight: .semibold))
+                .foregroundStyle(statusColor)
+                .accessibilityHidden(true)
+        }
+        .contentShape(Rectangle())
+        .onTapGesture {
+            if let openURL = activity.openURL {
+                SafeURLOpener.openActivity(openURL)
+            }
+            onDismiss()
         }
     }
 }

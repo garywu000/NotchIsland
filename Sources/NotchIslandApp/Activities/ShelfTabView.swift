@@ -41,13 +41,19 @@ struct ShelfView: View {
         let items = service.shelf.items
         let selection = service.shelf.selection
 
-        VStack(alignment: .leading, spacing: 8) {
-            headerRow(items: items, selection: selection)
+        VStack(alignment: .leading, spacing: 10) {
+            if controller.hub.settings.screenshotsEnabled {
+                ScreenshotStripView(controller: controller)
+            }
 
-            if items.isEmpty {
-                ShelfEmptyState()
-            } else {
-                tilesStrip(items: items, selection: selection)
+            VStack(alignment: .leading, spacing: 8) {
+                headerRow(items: items, selection: selection)
+
+                if items.isEmpty {
+                    ShelfEmptyState()
+                } else {
+                    tilesStrip(items: items, selection: selection)
+                }
             }
         }
         .padding(.horizontal, 22)

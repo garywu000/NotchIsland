@@ -1,0 +1,51 @@
+#!/bin/sh
+set -eu
+encode() {
+    printf '%s' "$1" | od -An -v -tx1 | while read -r line; do
+        for byte in $line; do printf '%%%s' "$byte"; done
+    done
+}
+usage() {
+    printf '%s\n' 'Usage: notchisland notify --id ID --title TITLE [--subtitle TEXT] [--symbol NAME] [--progress N] [--state STATE] [--open URL]' '       notchisland end --id ID' '       notchisland run --id ID --title TITLE -- command [args...]' >&2
+    exit 2
+}
+post() {
+    open -g "notchisland://activity?$1"
+}
+[ "$#" -gt 0 ] || usage
+action=$1
+shift
+query=
+id=
+title=
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --) shift; break ;;
+        --id|--title|--subtitle|--symbol|--progress|--state|--open)
+            key=${1#--}
+            [ "$#" -ge 2 ] || usage
+            if [ "$action" = run ] && [ "$key" = state ]; then usage; fi
+            case "$key" in id) id=$2;; title) title=$2;; esac
+            query="${query}&$key=$(encode "$2")"
+            shift 2 ;;
+        *) usage ;;
+    esac
+done
+[ -n "$id" ] || usage
+query=${query#&}
+case "$action" in
+    notify) [ -n "$title" ] && [ "$#" -eq 0 ] || usage; post "$query" ;;
+    end) [ "$#" -eq 0 ] || usage; post "$query&action=end" ;;
+    run)
+        [ -n "$title" ] && [ "$#" -gt 0 ] || usage
+        start=$(date +%s)
+        post "$query&state=running" || :
+        status=0
+        "$@" || status=$?
+        duration=$(($(date +%s) - start))
+        state=succeeded
+        [ "$status" -eq 0 ] || state=failed
+        post "id=$(encode "$id")&title=$(encode "$title")&state=$state&subtitle=$(encode "Exit $status · ${duration}s")" || :
+        exit "$status" ;;
+    *) usage ;;
+esac

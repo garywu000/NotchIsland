@@ -36,7 +36,7 @@ struct AcceptanceLayoutTests {
     // MARK: - Section 2: Layout size table & radii
 
     @Test func acceptanceExpandedTabCaseOrder() {
-        #expect(ExpandedTab.allCases == [.now, .menuBar, .shelf])
+        #expect(ExpandedTab.visibleTabs == [.now, .clipboard, .shelf, .menuBar])
     }
 
     @Test func acceptanceIdleSpecMatchesNotchAndIgnoresCompactStyle() {
