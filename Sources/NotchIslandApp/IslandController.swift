@@ -341,8 +341,10 @@ final class IslandController {
                 guard let self else { return }
                 let onIsland = self.pointerOverIsland
                 if e.type == .rightMouseDown || e.type == .otherMouseDown {
-                    // Other buttons on the island just cancel a pending dwell (Codex r2 #7).
+                    // Other buttons on the island just cancel a pending dwell (Codex r2 #7); a right-click on an
+                    // expanded island pins it so a context menu can't lose it to hover-close (M3 review #9).
                     self.send(.pointerMoved(NSEvent.mouseLocation, time: uptime(), buttonsDown: true))
+                    if onIsland, self.presentation.isExpanded { self.send(.backgroundTapped) }
                     return
                 }
                 if e.type == .leftMouseDown {

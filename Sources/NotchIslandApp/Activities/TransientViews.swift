@@ -64,6 +64,7 @@ enum TransientAnnouncement {
             let pct = min(max(0, percent), 100)
             return isCharging ? "Charging, \(pct) percent" : "On Battery, \(pct) percent"
 
+        case let .notice(title, _): return title
         case let .fullyCharged(percent):
             let pct = min(max(0, percent), 100)
             return "Fully Charged, \(pct) percent"
@@ -112,6 +113,12 @@ private struct TransientContentRow: View {
                 brightnessRow(level: level)
             case let .charging(isCharging, percent):
                 chargingRow(isCharging: isCharging, percent: percent)
+            case let .notice(title, symbol):   // added by Claude (M3 review #5)
+                HStack(spacing: 8) {
+                    Image(systemName: symbol).font(.system(size: 15, weight: .semibold)).foregroundStyle(.white.opacity(0.85))
+                    Text(title).font(.system(size: 13, weight: .semibold)).foregroundStyle(.white).lineLimit(1)
+                    Spacer(minLength: 0)
+                }
             case let .fullyCharged(percent):
                 fullyChargedRow(percent: percent)
             case let .notCharging(percent):

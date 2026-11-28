@@ -90,6 +90,7 @@ public enum TransientEvent: Sendable, Equatable {
     case charging(isCharging: Bool, percent: Int)           // plugged in / unplugged
     case fullyCharged(percent: Int)                         // M3: on power, battery full
     case notCharging(percent: Int)                          // M3: on power but holding (Optimized Charging)
+    case notice(title: String, symbol: String)              // M3: short message, e.g. "Couldn't open Google Drive"
     case lowBattery(percent: Int)
     case bluetoothConnected(name: String, symbol: String, batteryPercent: Int?)   // symbol = SF Symbol name
     case inputSource(name: String, shortName: String)       // e.g. "Pinyin – Simplified", "拼"
@@ -98,7 +99,7 @@ public enum TransientEvent: Sendable, Equatable {
     public var kind: TransientKind {
         switch self {
         case .volume: .volume; case .brightness: .brightness; case .charging: .charging
-        case .fullyCharged, .notCharging: .charging
+        case .fullyCharged, .notCharging, .notice: .charging   // 272 pt, 2.5 s, passive tier
         case .lowBattery: .lowBattery; case .bluetoothConnected: .bluetooth
         case .inputSource: .inputSource; case .timerFinished: .timerFinished
         }

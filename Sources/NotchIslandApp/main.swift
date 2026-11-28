@@ -60,6 +60,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         add(menu, island?.presentation.isExpanded == true ? "Close island" : "Pin open", #selector(togglePinned), "p", enabled: hasNotch)
         let chin = add(menu, "Preview chin layout", #selector(toggleChin), "", enabled: hasNotch)
         chin.state = island?.previewChin == true ? .on : .off
+        if let tray = island?.tray, tray.dividerPlaced {
+            // Always reachable, even without Accessibility or the island open (Codex review M3 #1).
+            add(menu, tray.tucking ? "Show Tucked Icons" : "Tuck Menu Bar Icons", #selector(toggleTuck), "", enabled: true)
+        }
         switch hub.calendarAccess {
         case .denied:
             add(menu, "Calendar Access Off — Open Settings…", #selector(reconnectCalendar), "", enabled: true)
@@ -86,6 +90,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// Wing clearance (reading menu bar icon positions) and Esc-to-close need Accessibility.
     @objc private func grantAccessibility() {
         _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
+    }
+
+    @objc private func toggleTuck() {
+        guard let tray = island?.tray else { return }
+        if tray.tucking { tray.showTuckedIcons() } else { tray.setTucking(true) }
     }
 
     @objc private func reconnectCalendar() { hub.reconnectCalendar() }
