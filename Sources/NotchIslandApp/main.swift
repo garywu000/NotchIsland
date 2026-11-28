@@ -10,9 +10,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var island: IslandController?
     /// Activities and services live as long as the app, independent of the notched display.
     private let hub = ActivityHub()
+    private let settings = SettingsStore()
+    private let settingsWindow = SettingsWindow()
     private var debug: DebugBridge?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        hub.applySettings(settings.value)
+        settings.onChange = { [weak self] value in self?.hub.applySettings(value) }
         hub.start()
         syncWithDisplays()
         // Create the island when a notched display appears (e.g. lid opened after launching in clamshell
@@ -38,7 +42,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func syncWithDisplays() {
         if let g = NotchGeometry.builtIn, island == nil {
             island = IslandController(geometry: g, hub: hub)
-            debug = island.flatMap(DebugBridge.init(island:))
+            debug = island.flatMap { DebugBridge(island: $0, settings: settings) }
         } else if NotchGeometry.builtIn == nil, let old = island {
             debug?.invalidate()
             debug = nil
@@ -55,6 +59,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             ?? "No notched display connected"
         menu.addItem(withTitle: info, action: nil, keyEquivalent: "")
         menu.addItem(.separator())
+        add(menu, "Settings…", #selector(openSettings), ",", enabled: true)
         let live = island?.machine.hasLiveActivity ?? false
         add(menu, live ? "End demo activity" : "Start demo activity", #selector(toggleDemo), "d", enabled: hasNotch)
         add(menu, island?.presentation.isExpanded == true ? "Close island" : "Pin open", #selector(togglePinned), "p", enabled: hasNotch)
@@ -96,6 +101,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard let tray = island?.tray else { return }
         if tray.tucking { tray.showTuckedIcons() } else { tray.setTucking(true) }
     }
+
+    @objc private func openSettings() { settingsWindow.show(store: settings, hub: hub) }
 
     @objc private func reconnectCalendar() { hub.reconnectCalendar() }
 

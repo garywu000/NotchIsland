@@ -35,7 +35,9 @@ public final class NowPlayingService {
     public func stop() {
         running = false
         restartTask?.cancel()
-        teardownProcess(publishNil: false)
+        restartTask = nil
+        backoff = 1
+        teardownProcess(publishNil: true)
     }
 
     isolated deinit { stop(); continuation.finish() }

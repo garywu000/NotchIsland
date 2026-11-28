@@ -51,6 +51,7 @@ public enum IslandInput: Sendable, Equatable {
     case fileDragApproached
     case fileDragExited
     case filesDropped
+    case preferencesChanged(InteractionConfig, disabledPopups: Set<String>)
 }
 
 public enum IslandEffect: Sendable, Equatable {
@@ -71,7 +72,8 @@ public struct IslandStateMachine: Sendable {
     public var expandedHeight: CGFloat = 170
 
     private let geometry: NotchGeometry
-    private let config: InteractionConfig
+    private var config: InteractionConfig
+    private var disabledPopups: Set<String> = []
     private var runningTimers: Set<TimerID> = []
     private var dragPrevious: IslandPresentation?
     private var pendingBluetooth: TransientEvent?
@@ -113,6 +115,26 @@ public struct IslandStateMachine: Sendable {
     }
 
     public mutating func send(_ input: IslandInput) -> [IslandEffect] {
+        if case let .preferencesChanged(next, disabled) = input {
+            var effects: [IslandEffect] = []
+            if next != config {
+                config = next
+                effects += cancel(.settle) + cancel(.anticipation) + cancel(.dwellOpen)
+                if case .anticipation = presentation { presentation = rest }
+            }
+            disabledPopups = disabled
+            if let pendingBluetooth, disabled.contains(pendingBluetooth.kind.rawValue) { self.pendingBluetooth = nil }
+            if let currentTransient, disabled.contains(currentTransient.kind.rawValue) {
+                effects += cancel(.transientExpire)
+                self.currentTransient = nil
+                if case .transient = presentation { presentation = rest }
+                if let pending = pendingBluetooth {
+                    pendingBluetooth = nil
+                    effects += send(.transient(pending))
+                }
+            }
+            return effects
+        }
         if presentation == .dropTarget {
             switch input {
             case .fileDragExited, .escape:
@@ -143,7 +165,7 @@ public struct IslandStateMachine: Sendable {
             gesture = nil
             stretch = 0
             return cancelAll()
-        case .fileDragExited, .filesDropped:
+        case .fileDragExited, .filesDropped, .preferencesChanged:
             return []
         case let .pointerMoved(point, time, buttonsDown):
             return movePointer(to: point, time: time, buttonsDown: buttonsDown)
@@ -171,6 +193,7 @@ public struct IslandStateMachine: Sendable {
         case let .timerFired(id):
             return timerFired(id)
         case let .transient(event):
+            guard !disabledPopups.contains(event.kind.rawValue) else { return [] }
             // Priority tiers (design review #4): a lower tier never cuts short a higher one still showing.
             if let showing = currentTransient, showing.kind != event.kind, event.kind.tier < showing.kind.tier {
                 // Output switches can coincide with a volume HUD. Show the connection as soon

@@ -11,6 +11,7 @@ final class ActivityHub {
     enum CalendarAccess { case notAsked, granted, denied }
 
     let shelf = ShelfService()
+    private(set) var settings = AppSettings()
     private(set) var center = ActivityCenter()
     private(set) var calendarAccess: CalendarAccess
     private(set) var calendarPromptDismissed: Bool
@@ -51,7 +52,7 @@ final class ActivityHub {
         if let helper = Bundle.main.resourceURL?.appendingPathComponent("libMediaRemoteHelper.dylib") {
             let service = NowPlayingService(helperURL: helper)
             nowPlaying = service
-            service.start()
+            if settings.nowPlayingEnabled { service.start() }
             listen(service.updates) { hub, info in hub.nowPlayingChanged(info) }
         }
         // Volume/brightness keys: only taken over with Accessibility. Until then macOS shows its own HUD,
@@ -129,10 +130,26 @@ final class ActivityHub {
     @ObservationIgnored var sampleNowPlaying: NowPlayingInfo? { didSet { nowPlayingChanged(sampleNowPlaying) } }
 
     private func nowPlayingChanged(_ real: NowPlayingInfo?) {
+        guard settings.nowPlayingEnabled else { return }
         let info = sampleNowPlaying ?? real
         if let info { center.update(.nowPlaying(info), now: .now) } else { center.remove(.nowPlaying) }
         changed()
     }
+
+    func applySettings(_ value: AppSettings) {
+        let previous = settings
+        settings = value
+        keys.takesVolumeKeys = value.shows(.volume)
+        keys.takesBrightnessKeys = value.shows(.brightness)
+        if previous.nowPlayingEnabled != value.nowPlayingEnabled {
+            if value.nowPlayingEnabled { nowPlaying?.start() }
+            else { nowPlaying?.stop(); center.remove(.nowPlaying) }
+        }
+        island?.applySettings(value)
+        changed()
+    }
+
+    func setDropTargetActive(_ active: Bool) { keys.temporarilyPassthrough = active }
 
     private func changed() { island?.activitiesChanged() }
 

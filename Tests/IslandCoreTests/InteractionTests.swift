@@ -336,3 +336,21 @@ private func hoverOpen(_ m: inout IslandStateMachine) {
     #expect(m.currentSpec.frame.height > idle.frame.height)
     #expect(m.currentSpec.earRadius == 0)
 }
+
+@Test func preferencesApplyLiveToDwellAndPopups() throws {
+    var m = try machine()
+    _ = m.send(.pointerMoved(inside, time: 0, buttonsDown: false))
+    var settings = AppSettings()
+    settings.hoverDelay = 0.7
+    settings.setPopup(.brightness, enabled: false)
+    #expect(m.send(.preferencesChanged(settings.interaction, disabledPopups: settings.disabledPopups)) == [.cancel(.anticipation), .cancel(.dwellOpen)])
+    #expect(m.send(.pointerMoved(inside, time: 1, buttonsDown: false)) == [.schedule(.anticipation, after: 0.1), .schedule(.dwellOpen, after: 0.7)])
+    _ = m.send(.transient(.brightness(level: 0.5)))
+    #expect(m.currentTransient == nil)
+    _ = m.send(.transient(.volume(level: 0.5, muted: false)))
+    #expect(m.presentation == .transient(.volume))
+    settings.setPopup(.volume, enabled: false)
+    _ = m.send(.preferencesChanged(settings.interaction, disabledPopups: settings.disabledPopups))
+    #expect(m.presentation == .idle)
+    #expect(m.currentTransient == nil)
+}

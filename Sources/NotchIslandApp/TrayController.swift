@@ -196,6 +196,15 @@ final class TrayController {
         refresh()
     }
 
+    func resetDivider() {
+        showTuckedIcons()
+        dividerPlaced = false
+        tuckedIDs.removeAll()
+        UserDefaults.standard.set(false, forKey: "TuckDividerPlaced")
+        UserDefaults.standard.removeObject(forKey: "TuckedIDs")
+        refresh()
+    }
+
     func openAccessibilitySettings() {
         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
     }

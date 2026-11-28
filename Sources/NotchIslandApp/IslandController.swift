@@ -107,8 +107,9 @@ final class IslandController {
     init(geometry: NotchGeometry, hub: ActivityHub) {
         self.hub = hub
         self.geometry = geometry
-        var m = IslandStateMachine(geometry: geometry)
+        var m = IslandStateMachine(geometry: geometry, config: hub.settings.interaction)
         _ = m.send(.compactStyleChanged(.chin))   // nothing measured yet: never start with wings (Codex r2 #2)
+        _ = m.send(.preferencesChanged(hub.settings.interaction, disabledPopups: hub.settings.disabledPopups))
         self.machine = m
         self.panel = IslandPanel(geometry: geometry)
         let host = NSHostingView(rootView: IslandRootView(controller: self))
@@ -159,11 +160,16 @@ final class IslandController {
 
     /// Pop-ups: shown by the state machine; announced for VoiceOver because they replace system HUDs.
     func showTransient(_ event: TransientEvent) {
+        guard hub.settings.shows(event.kind) else { return }
         send(.transient(event))
         guard machine.currentTransient == event else { return }   // rejected by priority: don't announce (review #12)
         NSAccessibility.post(element: panel, notification: .announcementRequested,
                              userInfo: [.announcement: TransientAnnouncement.text(for: event),
                                         .priority: NSAccessibilityPriorityLevel.high.rawValue])
+    }
+
+    func applySettings(_ settings: AppSettings) {
+        send(.preferencesChanged(settings.interaction, disabledPopups: settings.disabledPopups))
     }
 
     func close() { if presentation.isExpanded { send(.collapseTapped) } }
@@ -218,6 +224,7 @@ final class IslandController {
             motion = Self.motion(from: before, to: next.presentation, swiping: swiping, reduceMotion: reduceMotion)
         }
         withAnimation(motion.horizontal) { machine = next }
+        hub.setDropTargetActive(next.presentation == .dropTarget)
         effects.forEach(apply)
         if case .selectTab = input { updateExpandedHeight() }
         if case .filesDropped = input { updateExpandedHeight() }
@@ -460,6 +467,7 @@ final class IslandController {
     /// The app delegate calls this when the notched display goes away (Codex review M1 #9, #10).
     func shutdown() {
         fileDragWatcher?.stop()
+        hub.setDropTargetActive(false)
         monitors.forEach(NSEvent.removeMonitor)
         monitors.removeAll()
         observers.forEach { NSWorkspace.shared.notificationCenter.removeObserver($0); NotificationCenter.default.removeObserver($0) }
@@ -482,10 +490,12 @@ final class IslandController {
     private func screensChanged() {
         guard let g = NotchGeometry.builtIn else { return }   // the app delegate tears us down
         geometry = g
-        var fresh = IslandStateMachine(geometry: g)
+        var fresh = IslandStateMachine(geometry: g, config: hub.settings.interaction)
+        _ = fresh.send(.preferencesChanged(hub.settings.interaction, disabledPopups: hub.settings.disabledPopups))
         _ = fresh.send(.compactStyleChanged(machine.compactStyle))
         _ = fresh.send(.activityChanged(isLive: machine.hasLiveActivity))
         machine = fresh
+        hub.setDropTargetActive(false)
         timers.values.forEach { $0.cancel() }
         timers.removeAll()
         panel.setFrame(IslandPanel.frame(for: g), display: true)

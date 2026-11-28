@@ -9,12 +9,14 @@ import IslandPlatform
 @MainActor
 final class DebugBridge {
     private let island: IslandController
+    private let settings: SettingsStore
     private var backdrop: NSWindow?
     private var observer: NSObjectProtocol?
 
-    init?(island: IslandController) {
+    init?(island: IslandController, settings: SettingsStore) {
         guard UserDefaults.standard.bool(forKey: "DebugCommands") else { return nil }
         self.island = island
+        self.settings = settings
         observer = DistributedNotificationCenter.default().addObserver(
             forName: Notification.Name("dev.notchisland.debug"), object: nil, queue: .main) { [weak self] note in
             let command = note.object as? String ?? ""
@@ -36,6 +38,9 @@ final class DebugBridge {
         switch parts.first {
         case "shelf-drop-target": island.send(.fileDragApproached)
         case "shelf-cancel": island.send(.fileDragExited)
+        case "settings-diagnostics":
+            let value = settings.value
+            UserDefaults.standard.set("hover=\(value.hoverDelay), volume=\(value.shows(.volume)), brightness=\(value.shows(.brightness)), nowPlaying=\(value.nowPlayingEnabled), onboarding=\(value.onboardingCompleted)", forKey: "LastSettingsDiagnostics")
         case "diagnostics":
             let text = "\(island.hub.keyDiagnostics); \(island.diagnosticSummary)"
             NSLog("NotchIsland diagnostics: \(text)")
