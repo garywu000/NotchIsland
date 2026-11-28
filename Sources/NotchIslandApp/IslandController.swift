@@ -265,10 +265,15 @@ final class IslandController {
         }
         // A connection alert and a live activity are two sizes of the same island.
         // Move both edges, height, corner radii and menu bar veil on the same curve.
-        if (from == .compact && to == .transient(.bluetooth)) ||
-            (from == .transient(.bluetooth) && to == .compact) {
-            let morph = Animation.easeInOut(duration: 0.42)
-            return Motion(horizontal: morph, vertical: morph, veil: morph)
+        // Springs, not ease-in-out: momentum carries the edges out and settles them like Apple's island.
+        // Out to the AirPods bloom with a hint of overshoot; back to the wings a little softer.
+        if from == .compact && to == .transient(.bluetooth) {
+            let out = Animation.spring(response: 0.46, dampingFraction: 0.80)
+            return Motion(horizontal: out, vertical: out, veil: out)
+        }
+        if from == .transient(.bluetooth) && to == .compact {
+            let back = Animation.spring(response: 0.50, dampingFraction: 0.86)
+            return Motion(horizontal: back, vertical: back, veil: .easeOut(duration: 0.3))
         }
         switch (from.isExpanded, to.isExpanded) {
         case (false, true):   // springs out of the notch, overshooting a little; height lags width slightly

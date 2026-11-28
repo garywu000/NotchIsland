@@ -123,6 +123,27 @@ private struct CompactConnectionContent: View {
         let connecting = controller.presentation == .transient(.bluetooth)
         let fade = Animation.easeInOut(duration: controller.reduceMotion ? 0.18 : 0.30)
 
+        // Now Playing in two wings: a true morph (cover → AirPods, waveform → ring) whose slots ride the
+        // island's own spring. Other activities keep the layered cross-fade below.
+        if case let .nowPlaying(info)? = controller.hub.primary,
+           case let .wings(l, t) = controller.machine.compactStyle, l > 0, t > 0 {
+            let device: ConnectionMorphView.Device? = {
+                guard connecting, case let .bluetoothConnected(name, symbol, battery) = controller.machine.currentTransient
+                else { return nil }
+                return .init(name: name, symbol: symbol, battery: battery)
+            }()
+            ConnectionMorphView(info: info, device: device, compactWing: min(l, t),
+                                notchWidth: geometry.notchRect.width)
+                .frame(width: target.width, height: target.height)
+                .allowsHitTesting(!connecting)
+        } else {
+            layered(connecting: connecting, fade: fade, compact: compact, bluetooth: bluetooth, target: target)
+        }
+    }
+
+    @ViewBuilder
+    private func layered(connecting: Bool, fade: Animation, compact: CGRect, bluetooth: CGRect, target: CGRect) -> some View {
+        let geometry = controller.geometry
         ZStack(alignment: .top) {
             CompactActivity(controller: controller)
                 .frame(width: compact.width, height: compact.height)
