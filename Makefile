@@ -1,4 +1,4 @@
-.PHONY: build test app run spike-rebuild spike-nowplaying spike-menubar spike-press spike-keys spike-keys-swallow spike-focus clean
+.PHONY: build test app install run spike-rebuild spike-nowplaying spike-menubar spike-press spike-keys spike-keys-swallow spike-focus clean
 
 SPIKE_APP := dist/NotchIslandSpikeLab.app
 OUT := $(CURDIR)/docs/spikes/out
@@ -53,3 +53,9 @@ spike-focus:
 
 clean:
 	rm -rf .build dist
+
+# Copy the signed app into /Applications and restart it there (keeps Launch at login pointing at a stable path).
+install: app
+	-pkill -x NotchIsland
+	ditto dist/NotchIsland.app /Applications/NotchIsland.app
+	open /Applications/NotchIsland.app

@@ -90,6 +90,7 @@ Sources/SpikeLab/          probes + `SpikeLab island <cmd>` to drive a running a
 ```bash
 make test          # swift test (IslandCoreTests + IslandPlatformTests)
 make app           # dist/NotchIsland.app, signed automatically with the valid "Apple Development" identity
+make install       # copy it to /Applications and restart it there (Launch at login uses this copy)
 open dist/NotchIsland.app
 ```
 - Signing: `scripts/bundle.sh` picks the first **valid** Apple Development identity, so Accessibility grants survive rebuilds. (The WWDR G3 intermediate is installed on this Mac.)

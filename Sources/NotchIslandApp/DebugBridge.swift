@@ -1,3 +1,4 @@
+import ServiceManagement
 import AppKit
 import IslandCore
 import IslandPlatform
@@ -74,6 +75,11 @@ final class DebugBridge {
             for url in urls where !FileManager.default.fileExists(atPath: url.path) { try? "Sample".write(to: url, atomically: true, encoding: .utf8) }
             island.hub.shelf.add(fileURLs: urls)
         case "shelf-clear": island.hub.shelf.clear()
+        case "login-on", "login-off":   // same as Settings → Launch at login, for the running bundle
+            if parts[0] == "login-on" { try? SMAppService.mainApp.register() } else { try? SMAppService.mainApp.unregister() }
+            UserDefaults.standard.set("\(SMAppService.mainApp.status.rawValue) \(Bundle.main.bundlePath)", forKey: "LastLoginStatus")
+        case "login-status":
+            UserDefaults.standard.set("\(SMAppService.mainApp.status.rawValue) \(Bundle.main.bundlePath)", forKey: "LastLoginStatus")
         case "external-pill":
             if parts.last == "on" { settings.value.externalPillEnabled = true }
             if parts.last == "off" { settings.value.externalPillEnabled = false }
