@@ -1,0 +1,43 @@
+import AppKit
+
+@MainActor
+public final class TuckDivider {
+    nonisolated static let dividerTitle = "│"
+    private static let compactLength: CGFloat = 8
+    private static let tuckedLength: CGFloat = 10_000
+    private static let preferenceKey = "TuckEnabled"
+
+    private var item: NSStatusItem?
+    public let statusItemID: String
+
+    public init(autosaveName: String = "NotchIslandDivider") {
+        let owner = Bundle.main.bundleIdentifier ?? ProcessInfo.processInfo.processName
+        statusItemID = MenuBarScanner.statusItemID(owner: owner, identifier: autosaveName, title: nil, index: 0)
+        let item = NSStatusBar.system.statusItem(withLength: Self.compactLength)
+        item.autosaveName = autosaveName
+        item.button?.title = Self.dividerTitle
+        item.button?.font = .systemFont(ofSize: 13, weight: .light)
+        item.button?.toolTip = "NotchIsland divider — ⌘-drag to choose what gets tucked"
+        item.button?.setAccessibilityIdentifier(autosaveName)
+        self.item = item
+        item.length = isTucking ? Self.tuckedLength : Self.compactLength
+    }
+
+    public var isTucking: Bool {
+        get { UserDefaults.standard.bool(forKey: Self.preferenceKey) }
+        set {
+            UserDefaults.standard.set(newValue, forKey: Self.preferenceKey)
+            item?.length = newValue ? Self.tuckedLength : Self.compactLength
+        }
+    }
+
+    public var frame: CGRect? { item?.button?.window?.frame }
+
+    public func invalidate() {
+        guard let item else { return }
+        NSStatusBar.system.removeStatusItem(item)
+        self.item = nil
+    }
+
+    isolated deinit { invalidate() }
+}
