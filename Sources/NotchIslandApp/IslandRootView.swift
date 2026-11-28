@@ -324,6 +324,8 @@ extension ExpandedView {
                 dismissCalendarConnect: { hub.dismissCalendarPrompt() },
                 interacted: { controller.send(.backgroundTapped) }))   // using a control pins a hover-opened island
             .padding(.horizontal, 22)   // one grid with the header (QA #2)
+            // PLACEHOLDER (Codex): replaced by Gemini view
+            Button("Mirror") { controller.openTab(.mirror) }.buttonStyle(.plain)
         } else {
             if tab == .menuBar {
                 let tray = controller.tray
@@ -349,6 +351,9 @@ extension ExpandedView {
                         .padding(.trailing, 26).padding(.bottom, 4)
                     }
                 }
+            } else if tab == .clipboard || tab == .mirror {
+                // PLACEHOLDER (Codex): replaced by Gemini view
+                Text(tab.title).foregroundStyle(.white)
             } else {
                 ShelfView(controller: controller)
             }
@@ -367,6 +372,8 @@ private struct CompactActivity: View {
         case let .nowPlaying(info)?: NowPlayingCompactView(info: info, style: style, notchWidth: notchWidth)
         case let .timer(info)?: TimerCompactView(info: info, style: style, notchWidth: notchWidth)
         case let .upcomingEvent(info)?: EventCompactView(info: info, style: style, notchWidth: notchWidth)
+        case let .external(info)?: // PLACEHOLDER (Codex): replaced by Gemini view
+            Image(systemName: info.symbol)
         case nil: Color.clear
         }
     }
@@ -398,13 +405,15 @@ private struct EmptyStateView: View {
 
 extension ExpandedTab {
     var title: String {
-        switch self { case .now: "Now"; case .menuBar: "Menu Bar"; case .shelf: "Shelf" }
+        switch self { case .now: "Now"; case .menuBar: "Menu Bar"; case .shelf: "Shelf"; case .clipboard: "Clipboard"; case .mirror: "Mirror" }
     }
     /// Milestone 1 placeholders: honest about what isn't built yet (design review #5).
     var emptyState: (symbol: String, title: String, body: String) {
         switch self {
         case .now: ("music.note", "Now Playing", "Media controls and live activities arrive in the next update.")
         case .menuBar: ("menubar.rectangle", "Menu Bar", "Icons macOS hides beside the notch will appear here in a later update.")
+        case .clipboard: ("clipboard", "Clipboard", "")
+        case .mirror: ("camera", "Mirror", "")
         case .shelf: ("tray.and.arrow.down", "File Shelf", "Drag-and-drop file holding arrives in a later update.")
         }
     }

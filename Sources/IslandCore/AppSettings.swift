@@ -10,7 +10,56 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public var onboardingCompleted = false
     public var externalPillEnabled = false
 
+    public var clipboardEnabled: Bool = true
+    public var clipboardLimit: Int = 30
+    public var clipboardPersistHistory: Bool = false
+    public var clipboardPasteDirectly: Bool = true
+    public var clipboardExcludedBundleIDs: Set<String> = ["com.agilebits.onepassword7", "com.agilebits.onepassword-osx", "com.1password.1password", "com.bitwarden.desktop", "com.bitwarden.desktop.app", "com.apple.keychainaccess", "com.apple.Passwords"]
+    public var activityAPIEnabled: Bool = true
+    public var screenshotsEnabled: Bool = true
+    public var screenshotTidyDays: Int = 7
+    public var screenshotsManaged: Bool = false
+    public struct ScreenshotDefaults: Codable, Sendable, Equatable {
+        public var location: String?
+        public var showThumbnail: Bool?
+        public init(location: String?, showThumbnail: Bool?) {
+            self.location = location
+            self.showThumbnail = showThumbnail
+        }
+    }
+    public var screenshotPreviousDefaults: ScreenshotDefaults?
+    public var meetingAlertMinutes: Int = 2
+    public var watchedCalendarIDs: Set<String>? = nil
+
     public init() {}
+
+    private enum CodingKeys: String, CodingKey {
+        case version, hoverDelay, disabledPopups, nowPlayingEnabled, onboardingCompleted, externalPillEnabled
+        case clipboardEnabled, clipboardLimit, clipboardPersistHistory, clipboardPasteDirectly, clipboardExcludedBundleIDs, activityAPIEnabled, screenshotsEnabled, screenshotTidyDays, screenshotsManaged, screenshotPreviousDefaults, meetingAlertMinutes, watchedCalendarIDs
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        version = try c.decodeIfPresent(Int.self, forKey: .version) ?? version
+        hoverDelay = try c.decodeIfPresent(Double.self, forKey: .hoverDelay) ?? hoverDelay
+        disabledPopups = try c.decodeIfPresent(Set<String>.self, forKey: .disabledPopups) ?? disabledPopups
+        nowPlayingEnabled = try c.decodeIfPresent(Bool.self, forKey: .nowPlayingEnabled) ?? nowPlayingEnabled
+        onboardingCompleted = try c.decodeIfPresent(Bool.self, forKey: .onboardingCompleted) ?? onboardingCompleted
+        externalPillEnabled = try c.decodeIfPresent(Bool.self, forKey: .externalPillEnabled) ?? externalPillEnabled
+        clipboardEnabled = try c.decodeIfPresent(Bool.self, forKey: .clipboardEnabled) ?? clipboardEnabled
+        clipboardLimit = try c.decodeIfPresent(Int.self, forKey: .clipboardLimit) ?? clipboardLimit
+        clipboardPersistHistory = try c.decodeIfPresent(Bool.self, forKey: .clipboardPersistHistory) ?? clipboardPersistHistory
+        clipboardPasteDirectly = try c.decodeIfPresent(Bool.self, forKey: .clipboardPasteDirectly) ?? clipboardPasteDirectly
+        clipboardExcludedBundleIDs = try c.decodeIfPresent(Set<String>.self, forKey: .clipboardExcludedBundleIDs) ?? clipboardExcludedBundleIDs
+        activityAPIEnabled = try c.decodeIfPresent(Bool.self, forKey: .activityAPIEnabled) ?? activityAPIEnabled
+        screenshotsEnabled = try c.decodeIfPresent(Bool.self, forKey: .screenshotsEnabled) ?? screenshotsEnabled
+        screenshotTidyDays = try c.decodeIfPresent(Int.self, forKey: .screenshotTidyDays) ?? screenshotTidyDays
+        screenshotsManaged = try c.decodeIfPresent(Bool.self, forKey: .screenshotsManaged) ?? screenshotsManaged
+        screenshotPreviousDefaults = try c.decodeIfPresent(ScreenshotDefaults.self, forKey: .screenshotPreviousDefaults)
+        meetingAlertMinutes = try c.decodeIfPresent(Int.self, forKey: .meetingAlertMinutes) ?? meetingAlertMinutes
+        watchedCalendarIDs = try c.decodeIfPresent(Set<String>.self, forKey: .watchedCalendarIDs) ?? watchedCalendarIDs
+        clipboardLimit = min(100, max(10, clipboardLimit))
+    }
 
     public func shows(_ kind: TransientKind) -> Bool {
         !disabledPopups.contains(kind.rawValue)

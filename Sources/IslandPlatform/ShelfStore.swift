@@ -292,6 +292,10 @@ public final class ShelfStore {
         }
     }
 
+    func hasOwnedCacheFolder(_ id: UUID) -> Bool {
+        ownershipMarker(for: cacheDirectory.appendingPathComponent(id.uuidString, isDirectory: true)) != nil
+    }
+
     func discardCacheFolder(for id: UUID) {
         deleteCacheFolder(cacheDirectory.appendingPathComponent(id.uuidString, isDirectory: true))
     }

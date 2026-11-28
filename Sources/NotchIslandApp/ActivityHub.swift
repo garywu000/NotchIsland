@@ -12,6 +12,10 @@ final class ActivityHub {
     enum CalendarAccess { case notAsked, granted, denied }
 
     let shelf = ShelfService()
+    let clipboard = ClipboardHistoryService()
+    let activityAPI = ActivityAPIService()
+    let camera = CameraMirrorService()
+    @ObservationIgnored lazy var screenshots = ScreenshotService(shelf: shelf)
     private(set) var settings = AppSettings()
     private(set) var center = ActivityCenter()
     private(set) var calendarAccess: CalendarAccess
@@ -22,6 +26,7 @@ final class ActivityHub {
             guard started else { return }
             if islands.isEmpty { keys.stop() }
             else if oldValue.isEmpty { keys.start() }
+            updateCameraVisibility()
         }
     }
     @ObservationIgnored var checkDisplayVisibility: (() -> Void)?
@@ -42,7 +47,7 @@ final class ActivityHub {
     @ObservationIgnored private let power = PowerWatcher()
     @ObservationIgnored private let bluetooth = BluetoothWatcher()
     @ObservationIgnored private let inputSource = InputSourceWatcher()
-    @ObservationIgnored private let calendar = CalendarService()
+    @ObservationIgnored let calendar = CalendarService()
     @ObservationIgnored private var tasks: [Task<Void, Never>] = []
     @ObservationIgnored private var timerFinish: DispatchWorkItem?
     @ObservationIgnored private var tick: Timer?
@@ -74,6 +79,18 @@ final class ActivityHub {
             return island.machine.isFullScreen || island.presentation == .dropTarget || island.isMeasuringAnimation
         }
         started = true
+        clipboard.collapse = { [weak self] in self?.islands.forEach { $0.close() } }
+        clipboard.start(settings: settings)
+        activityAPI.enabled = settings.activityAPIEnabled
+        activityAPI.start()
+        screenshots.start(settings: settings)
+        listen(activityAPI.updates) { hub, activities in
+            hub.center.setExternalActivities(activities)
+            hub.changed()
+        }
+        for events in [activityAPI.events, screenshots.events, calendar.events] {
+            listen(events) { hub, event in hub.island?.showTransient(event) }
+        }
         if island != nil { keys.start() }
         listen(keys.interceptedEvents) { hub, e in
             // Only key presses we actually intercepted, and only while the tap really owns the keys
@@ -90,6 +107,10 @@ final class ActivityHub {
             }
         }
         power.start(); bluetooth.start(); inputSource.start()
+        listen(calendar.updates) { hub, event in
+            if let event { hub.center.update(.upcomingEvent(event), now: .now) } else { hub.center.remove(.upcomingEvent) }
+            hub.changed()
+        }
         if calendarAccess == .granted { startCalendar() }
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.reconcileTimer(); self?.changed() }
@@ -103,6 +124,8 @@ final class ActivityHub {
                 if self.island != nil, !self.keys.isActive, AXIsProcessTrusted() { self.keys.start() }
                 self.checkDisplayVisibility?()
                 self.reconcileTimer()
+                self.activityAPI.expire()
+                self.screenshots.reconcileFolder()
                 self.reconcileCalendarAccess()
                 if CBManager.authorization == .allowedAlways { self.bluetooth.start() }
                 self.changed()
@@ -112,6 +135,7 @@ final class ActivityHub {
 
     func stop() {
         shelf.flush()
+        clipboard.stop(); activityAPI.stop(); camera.stop(); screenshots.stop()
         tasks.forEach { $0.cancel() }
         tasks.removeAll()
         nowPlaying?.stop()
@@ -171,6 +195,13 @@ final class ActivityHub {
     func applySettings(_ value: AppSettings) {
         let previous = settings
         settings = value
+        if started {
+            clipboard.applySettings(value)
+            activityAPI.enabled = value.activityAPIEnabled
+            screenshots.applySettings(value)
+        }
+        calendar.watchedCalendarIDs = value.watchedCalendarIDs
+        calendar.meetingAlertMinutes = value.meetingAlertMinutes
         keys.takesVolumeKeys = value.shows(.volume)
         keys.takesBrightnessKeys = value.shows(.brightness)
         if previous.nowPlayingEnabled != value.nowPlayingEnabled {
@@ -264,7 +295,18 @@ final class ActivityHub {
         Duration.seconds(t).formatted(.units(allowed: [.hours, .minutes], width: .abbreviated))
     }
 
-    func join(_ url: URL) { NSWorkspace.shared.open(url); island?.close() }
+    func join(_ url: URL) {
+        let native = calendar.nativeJoinURL(for: url)
+        if !NSWorkspace.shared.open(native), native != url { NSWorkspace.shared.open(url) }
+        island?.close()
+    }
+
+    func updateCameraVisibility() {
+        if islands.contains(where: {
+            if case .expanded(_, .mirror) = $0.presentation { return !$0.machine.isFullScreen }
+            return false
+        }) { camera.start() } else { camera.stop() }
+    }
 
     func openApp(_ bundleID: String) {
         if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
@@ -330,11 +372,5 @@ final class ActivityHub {
         if actual != .granted, wasGranted { calendar.stop(); center.remove(.upcomingEvent) }
     }
 
-    private func startCalendar() {
-        calendar.start()
-        listen(calendar.updates) { hub, event in
-            if let event { hub.center.update(.upcomingEvent(event), now: .now) } else { hub.center.remove(.upcomingEvent) }
-            hub.changed()
-        }
-    }
+    private func startCalendar() { calendar.start() }
 }

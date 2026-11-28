@@ -87,6 +87,9 @@ enum TransientAnnouncement {
             let label = name.isEmpty ? shortName : name
             return label.isEmpty ? "Input source changed" : "Input source \(label)"
 
+        case .screenshotTaken: return "Screenshot"
+        case let .meetingStarting(info): return info.title
+        case let .activityFinished(info): return info.title
         case let .timerFinished(label):
             return label.isEmpty ? "Timer Done" : "Timer Done, \(label)"
         }
@@ -129,6 +132,8 @@ private struct TransientContentRow: View {
                 bluetoothRow(name: name, symbol: symbol, batteryPercent: batteryPercent)
             case let .inputSource(name, shortName):
                 inputSourceRow(name: name, shortName: shortName)
+            case .screenshotTaken, .meetingStarting, .activityFinished: // PLACEHOLDER (Codex): replaced by Gemini view
+                Text(TransientAnnouncement.text(for: event))
             case let .timerFinished(label):
                 timerFinishedRow(label: label)
             }

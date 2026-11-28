@@ -281,7 +281,38 @@ final class IslandController: TrayHost {
         send(.preferencesChanged(settings.interaction, disabledPopups: settings.disabledPopups))
     }
 
-    func close() { if presentation.isExpanded { send(.collapseTapped) } }
+    func close() { send(.collapseTapped) }
+    func openTab(_ tab: ExpandedTab) {
+        send(.selectTab(tab))
+        if !presentation.isExpanded { send(.togglePinned) }
+    }
+    var clipboardQuery: String {
+        get { clipboardSearchQuery }
+        set { clipboardSearchQuery = newValue }
+    }
+    private var clipboardSearchQuery = ""
+    @ObservationIgnored private var clipboardSearchPanel: NSPanel?
+    @ObservationIgnored private var clipboardSearchTarget: ClipboardSearchTarget?
+    func beginClipboardSearch() {
+        if let panel = clipboardSearchPanel { panel.makeKeyAndOrderFront(nil); return }
+        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 300, height: 66),
+                            styleMask: [.titled, .closable, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.title = "Search Clipboard"
+        panel.isReleasedWhenClosed = false
+        let field = NSSearchField(frame: NSRect(x: 12, y: 18, width: 276, height: 28))
+        field.stringValue = clipboardQuery
+        let target = ClipboardSearchTarget { [weak self] query in self?.clipboardQuery = query }
+        clipboardSearchTarget = target
+        field.target = target
+        field.action = #selector(ClipboardSearchTarget.changed(_:))
+        field.sendsSearchStringImmediately = true
+        panel.contentView?.addSubview(field)
+        clipboardSearchPanel = panel
+        panel.center()
+        panel.makeKeyAndOrderFront(nil)
+        panel.makeFirstResponder(field)
+    }
+
 
     @ObservationIgnored private var lastPrimaryKind: LiveActivityKind?
 
@@ -298,7 +329,7 @@ final class IslandController: TrayHost {
     /// between 176 and 330 pt (Gemini design review #1, refined after the first integration capture).
     private func updateExpandedHeight() {
         let content = contentHeights[machine.lastTab] ?? 64
-        let h = min(330, max(176, (content + 96).rounded()))   // tighter chrome (QA #3)
+        let h = machine.lastTab == .mirror ? 300 : min(330, max(176, (content + 96).rounded()))   // tighter chrome (QA #3)
         guard abs(h - machine.expandedHeight) > 0.5 else { return }
         let animation: Animation = reduceMotion ? .easeOut(duration: 0.18)
             : .spring(response: 0.34, dampingFraction: 0.82)
@@ -350,6 +381,14 @@ final class IslandController: TrayHost {
             storedMachine = next
         }
         effects.forEach(apply)
+        if before != presentation {
+            hub.updateCameraVisibility()
+            if case .expanded(_, .clipboard) = presentation {} else {
+                clipboardSearchPanel?.close()
+                clipboardSearchPanel = nil
+                clipboardSearchTarget = nil
+            }
+        }
         if case .expanded(_, .shelf) = presentation,
            before != .expanded(.hover, .shelf), before != .expanded(.pinned, .shelf) {
             hub.shelf.refreshMissing()
@@ -779,4 +818,10 @@ extension IslandCore.ScrollPhase {
 
 extension CGRect {
     var area: CGFloat { width * height }
+}
+
+@MainActor private final class ClipboardSearchTarget: NSObject {
+    let onChange: (String) -> Void
+    init(onChange: @escaping (String) -> Void) { self.onChange = onChange }
+    @objc func changed(_ field: NSSearchField) { onChange(field.stringValue) }
 }

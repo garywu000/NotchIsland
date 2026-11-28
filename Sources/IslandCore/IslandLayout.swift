@@ -2,7 +2,9 @@ import CoreGraphics
 
 public enum OpenMode: Sendable, Equatable { case hover, pinned }
 
-public enum ExpandedTab: String, Sendable, CaseIterable { case now, menuBar, shelf }
+public enum ExpandedTab: String, Sendable, CaseIterable { case now, menuBar, shelf, clipboard, mirror
+    public static let visibleTabs: [Self] = [.now, .clipboard, .shelf, .menuBar]
+}
 
 public enum IslandPresentation: Sendable, Equatable {
     case idle

@@ -38,11 +38,29 @@ private struct OnboardingView: View {
     let hub: ActivityHub
     let finish: () -> Void
     @State private var refresh = Date.now
+    @State private var page = 0
+    @State private var managedConfirmation = false
+    @State private var managedFailed = false
     private let clock = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
     var body: some View {
         let _ = refresh
+        // PLACEHOLDER (Codex): replaced by Gemini view
         VStack(alignment: .leading, spacing: 14) {
+            if page == 1 {
+                Text("Screenshots").font(.largeTitle.bold())
+                Text("Screenshot Inbox can watch your Desktop with folder access, or use a managed Screenshots folder in your home folder.")
+                Button("Use managed folder…") { managedConfirmation = true }
+                if hub.screenshots.needsDesktopAccess { Text("To keep using Desktop, allow folder access in System Settings.") }
+                if managedFailed { Text("Could not enable managed screenshots.").foregroundStyle(.red) }
+                Spacer()
+                Button("Continue") { page = 2 }.keyboardShortcut(.defaultAction)
+            } else if page == 2 {
+                Text("Camera mirror").font(.largeTitle.bold())
+                Text("Open the mirror with ⌥⌘M. Camera access is requested on first use; video stays on your Mac and is never recorded.")
+                Spacer()
+                Button("Finish", action: finish).keyboardShortcut(.defaultAction)
+            } else {
             Text("Make your notch useful").font(.largeTitle.bold())
             Text("These permissions are optional. You can skip any of them and revisit this guide from the menu bar.")
                 .foregroundStyle(.secondary)
@@ -66,8 +84,15 @@ private struct OnboardingView: View {
             HStack {
                 Text("Permissions update automatically.").font(.caption).foregroundStyle(.secondary)
                 Spacer()
-                Button("Continue", action: finish).keyboardShortcut(.defaultAction)
+                Button("Continue") { page = 1 }.keyboardShortcut(.defaultAction)
             }
+            }
+        }
+        .confirmationDialog("Manage screenshots?", isPresented: $managedConfirmation, titleVisibility: .visible) {
+            Button("Enable") { Task { managedFailed = !(await hub.screenshots.enableManaged()) } }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("NotchIsland will save new screenshots to the Screenshots folder in your home folder and turn off the macOS floating thumbnail, since the island shows it instead. You can restore the macOS defaults at any time.")
         }
         .padding(24)
         .frame(width: 520, height: 540)

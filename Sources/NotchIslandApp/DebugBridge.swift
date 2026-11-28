@@ -135,7 +135,21 @@ final class DebugBridge {
         case "demo-off": island.setDemoActivity(false)
         case "chin-on": island.previewChin = true
         case "chin-off": island.previewChin = false
-        case "tab": if let t = parts.dropFirst().first.flatMap(ExpandedTab.init(rawValue:)) { island.send(.selectTab(t)) }
+        case "clipboard-sample": island.hub.clipboard.addSample()
+        case "clipboard-clear": island.hub.clipboard.clearSamples()
+        case "activity":
+            if parts.count == 4 {
+                var components = URLComponents(string: "notchisland://activity")!
+                components.queryItems = [URLQueryItem(name: "id", value: parts[1]), URLQueryItem(name: "title", value: "Sample activity"),
+                                         URLQueryItem(name: "state", value: parts[2]), URLQueryItem(name: "progress", value: parts[3])]
+                if let url = components.url { island.hub.activityAPI.handle(url) }
+            }
+        case "screenshot-sample": island.hub.screenshots.addSample()
+        case "meeting-sample":
+            island.showTransient(.meetingStarting(CalendarEventInfo(id: "sample", title: "Sample meeting",
+                start: .now.addingTimeInterval(120), end: .now.addingTimeInterval(1800),
+                calendarColor: RGB(r: 0.3, g: 0.8, b: 0.4))))
+        case "tab": if let t = parts.dropFirst().first.flatMap(ExpandedTab.init(rawValue:)) { island.openTab(t) }
         case "backdrop-on": showBackdrop(true, white: 0.55)
         case "backdrop-off": showBackdrop(false)
         default: NSLog("NotchIsland debug: unknown command \(command)")

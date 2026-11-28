@@ -75,13 +75,14 @@ public enum LiveActivity: Sendable, Equatable {
     case nowPlaying(NowPlayingInfo)
     case timer(TimerInfo)
     case upcomingEvent(CalendarEventInfo)
+    case external(ExternalActivity)
 
     public var kind: LiveActivityKind {
-        switch self { case .nowPlaying: .nowPlaying; case .timer: .timer; case .upcomingEvent: .upcomingEvent }
+        switch self { case .nowPlaying: .nowPlaying; case .timer: .timer; case .upcomingEvent: .upcomingEvent; case .external: .external }
     }
 }
 
-public enum LiveActivityKind: String, Sendable, CaseIterable { case nowPlaying, timer, upcomingEvent }
+public enum LiveActivityKind: String, Sendable, CaseIterable { case nowPlaying, timer, upcomingEvent, external }
 
 /// Something brief that blooms out of the notch and goes away by itself.
 public enum TransientEvent: Sendable, Equatable {
@@ -95,6 +96,9 @@ public enum TransientEvent: Sendable, Equatable {
     case bluetoothConnected(name: String, symbol: String, batteryPercent: Int?)   // symbol = SF Symbol name
     case inputSource(name: String, shortName: String)       // e.g. "Pinyin – Simplified", "拼"
     case timerFinished(label: String)
+    case screenshotTaken(url: URL)
+    case meetingStarting(CalendarEventInfo)
+    case activityFinished(ExternalActivity)
 
     public var kind: TransientKind {
         switch self {
@@ -102,12 +106,13 @@ public enum TransientEvent: Sendable, Equatable {
         case .fullyCharged, .notCharging, .notice: .charging   // 272 pt, 2.5 s, passive tier
         case .lowBattery: .lowBattery; case .bluetoothConnected: .bluetooth
         case .inputSource: .inputSource; case .timerFinished: .timerFinished
+        case .screenshotTaken: .screenshot; case .meetingStarting: .meeting; case .activityFinished: .activity
         }
     }
 }
 
 public enum TransientKind: String, Sendable, CaseIterable {
-    case volume, brightness, charging, lowBattery, bluetooth, inputSource, timerFinished
+    case volume, brightness, charging, lowBattery, bluetooth, inputSource, timerFinished, screenshot, meeting, activity
 }
 
 // Design review decisions #3/#4 (shared so layout and views agree).
@@ -116,18 +121,18 @@ public extension TransientKind {
     var islandWidth: CGFloat {
         switch self {
         case .volume, .brightness, .inputSource: 224
-        case .bluetooth: 305                     // notch + 60 pt each side: iPhone-style AirPods bloom
+        case .bluetooth, .meeting: 305                     // notch + 60 pt each side: iPhone-style AirPods bloom
         default: 272
         }
     }
     /// Height below the camera: drop-down pop-ups add a 32 pt band; the AirPods bloom grows sideways
     /// (like the iPhone) and only 6 pt down.
-    var extraHeight: CGFloat { self == .bluetooth ? 6 : 32 }
+    var extraHeight: CGFloat { self == .screenshot ? 88 : self == .bluetooth ? 6 : 32 }
     var bottomRadius: CGFloat { self == .bluetooth ? 14 : 22 }
     /// Only Timer Done takes clicks (to dismiss); every other pop-up lets clicks through to what's below.
-    var acceptsClicks: Bool { self == .timerFinished }
+    var acceptsClicks: Bool { [.timerFinished, .screenshot, .meeting, .activity].contains(self) }
     /// Higher tiers are never cut short by lower ones while still showing.
     var tier: Int {
-        switch self { case .timerFinished, .lowBattery: 3; case .volume, .brightness, .inputSource: 2; case .charging, .bluetooth: 1 }
+        switch self { case .timerFinished, .lowBattery, .meeting: 3; case .volume, .brightness, .inputSource, .screenshot, .activity: 2; case .charging, .bluetooth: 1 }
     }
 }

@@ -30,6 +30,9 @@ public extension TransientKind {
         case .bluetooth: 3
         case .inputSource: 1.2
         case .timerFinished: 6
+        case .screenshot: 6
+        case .meeting: 10
+        case .activity: 4
         }
     }
 }
@@ -203,10 +206,11 @@ public struct IslandStateMachine: Sendable {
             }
         case .collapseTapped, .escape:
             if isExpanded { return close() }
+            if case let .transient(kind) = presentation, [.screenshot, .meeting, .activity].contains(kind) { return close() }
         case let .scroll(dx, dy, phase):
             return scroll(dx: dx, dy: dy, phase: phase)
         case let .selectTab(tab):
-            guard geometry.tabs.contains(tab) else { return [] }
+            guard tab == .mirror || geometry.tabs.contains(tab) else { return [] }
             lastTab = tab
             if case let .expanded(mode, _) = presentation {
                 presentation = .expanded(mode, tab)
@@ -281,6 +285,7 @@ public struct IslandStateMachine: Sendable {
         currentTransient = nil
         pendingBluetooth = nil
         presentation = rest
+        if lastTab == .mirror { lastTab = .now }
         stretch = 0
         return cancelAll()
     }
@@ -417,9 +422,9 @@ public struct IslandStateMachine: Sendable {
             if case let .expanded(mode, tab) = presentation, abs(active.x) >= config.tabSwipeDistance {
                 active.committed = true
                 let tabs = geometry.tabs
-                let index = tabs.firstIndex(of: tab)!
+                let index = tabs.firstIndex(of: tab) ?? 0
                 let nextIndex = max(0, min(tabs.count - 1, index + (active.x > 0 ? -1 : 1)))
-                if nextIndex != index {
+                if nextIndex != index || tab == .mirror {
                     let nextTab = tabs[nextIndex]
                     presentation = .expanded(mode, nextTab)
                     lastTab = nextTab

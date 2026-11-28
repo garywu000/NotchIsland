@@ -32,6 +32,9 @@ struct SettingsView: View {
     let hub: ActivityHub
     @State private var loginStatus = SMAppService.mainApp.status
     @State private var loginError: String?
+    @State private var managedConfirmation = false
+    @State private var featureMessage: String?
+    @State private var managedBusy = false
 
     var body: some View {
         Form {
@@ -52,6 +55,57 @@ struct SettingsView: View {
                 }
                 if let loginError { Text(loginError).foregroundStyle(.red).font(.caption) }
             }
+            // PLACEHOLDER (Codex): replaced by Gemini view
+            Section("Clipboard") {
+                Toggle("Clipboard history", isOn: $store.value.clipboardEnabled)
+                Stepper("History limit: \(store.value.clipboardLimit)", value: $store.value.clipboardLimit, in: 10...100)
+                Toggle("Keep history between launches", isOn: $store.value.clipboardPersistHistory)
+                Toggle("Paste directly when Accessibility is granted", isOn: $store.value.clipboardPasteDirectly)
+                TextField("Excluded bundle IDs", text: Binding(
+                    get: { store.value.clipboardExcludedBundleIDs.sorted().joined(separator: ", ") },
+                    set: { store.value.clipboardExcludedBundleIDs = Set($0.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }) }))
+            }
+            Section("Activity API") {
+                Toggle("Enable activity API", isOn: $store.value.activityAPIEnabled)
+                Button("Install Command-Line Tool…") {
+                    do {
+                        _ = try hub.activityAPI.installCommandLineTool()
+                        featureMessage = "Installed in ~/.local/bin. Add that directory to your PATH."
+                    } catch { featureMessage = error.localizedDescription }
+                }
+            }
+            Section("Screenshots") {
+                Toggle("Screenshot Inbox", isOn: $store.value.screenshotsEnabled)
+                Stepper("Tidy: \(store.value.screenshotTidyDays == 0 ? "Never" : "\(store.value.screenshotTidyDays) days")", value: $store.value.screenshotTidyDays, in: 0...30)
+                Toggle("Managed screenshots", isOn: Binding(get: { store.value.screenshotsManaged }, set: { enabled in
+                    if enabled { managedConfirmation = true }
+                    else if !hub.screenshots.restoreDefaults() { featureMessage = "Could not restore screenshot defaults." }
+                })).disabled(managedBusy)
+                if hub.screenshots.needsDesktopAccess {
+                    Text("Allow Desktop folder access in Privacy & Security to see screenshots saved there.").font(.caption)
+                }
+            }
+            Section("Meetings") {
+                Stepper("Alert minutes: \(store.value.meetingAlertMinutes)", value: $store.value.meetingAlertMinutes, in: 0...30)
+                Toggle("All calendars", isOn: Binding(get: { store.value.watchedCalendarIDs == nil }, set: { all in
+                    store.value.watchedCalendarIDs = all ? nil : Set(hub.calendar.availableCalendars().map(\.id))
+                }))
+                if store.value.watchedCalendarIDs != nil {
+                    ForEach(hub.calendar.availableCalendars(), id: \.id) { calendar in
+                        Toggle(calendar.title + " · " + calendar.sourceTitle, isOn: Binding(
+                            get: { store.value.watchedCalendarIDs?.contains(calendar.id) == true },
+                            set: { enabled in
+                                if enabled { store.value.watchedCalendarIDs?.insert(calendar.id) }
+                                else { store.value.watchedCalendarIDs?.remove(calendar.id) }
+                            }))
+                    }
+                }
+            }
+            Section("Camera") {
+                LabeledContent("Open mirror", value: "⌥⌘M")
+                Text("Camera access is requested only when you use the mirror.").font(.caption)
+            }
+            if let featureMessage { Text(featureMessage).font(.caption) }
             Section("Pop-ups") {
                 ForEach(TransientKind.allCases, id: \.self) { kind in
                     Toggle(label(kind), isOn: Binding(
@@ -76,6 +130,18 @@ struct SettingsView: View {
             }
             if let error = store.error { Text(error).foregroundStyle(.red) }
         }
+        .confirmationDialog("Manage screenshots?", isPresented: $managedConfirmation, titleVisibility: .visible) {
+            Button("Enable") {
+                managedBusy = true
+                Task {
+                    if !(await hub.screenshots.enableManaged()) { featureMessage = "Could not enable managed screenshots." }
+                    managedBusy = false
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("NotchIsland will save new screenshots to the Screenshots folder in your home folder and turn off the macOS floating thumbnail, since the island shows it instead. You can restore the macOS defaults at any time.")
+        }
         .formStyle(.grouped)
         .frame(width: 500, height: 590)
         .onAppear { loginStatus = SMAppService.mainApp.status }
@@ -93,6 +159,9 @@ struct SettingsView: View {
         case .bluetooth: "Bluetooth and AirPods"
         case .inputSource: "Input source"
         case .timerFinished: "Timer finished"
+        case .screenshot: "Screenshot"
+        case .meeting: "Meeting starting"
+        case .activity: "Activity finished"
         }
     }
 

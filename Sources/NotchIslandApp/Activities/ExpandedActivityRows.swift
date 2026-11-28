@@ -31,7 +31,7 @@ struct NowTabView: View {
                 NothingPlayingSlot()
             }
 
-            ForEach(activities, id: \.kind) { activity in
+            ForEach(Array(activities.enumerated()), id: \.offset) { _, activity in
                 switch activity {
                 case let .nowPlaying(info):
                     NowPlayingCard(
@@ -52,6 +52,8 @@ struct NowTabView: View {
                             actions.cancelTimer()
                         }
                     )
+                case let .external(info): // PLACEHOLDER (Codex): replaced by Gemini view
+                    Text(info.title)
                 case let .upcomingEvent(info):
                     EventRow(
                         info: info,

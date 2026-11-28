@@ -8,7 +8,7 @@ import IslandPlatform
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem?
     private var island: IslandController? { hub.island }
-    private lazy var shortcut = IslandShortcut { [weak self] in self?.hub.shortcutIsland?.togglePinned() }
+    private lazy var shortcut = IslandShortcut(action: { [weak self] in self?.hub.shortcutIsland?.togglePinned() }, mirrorAction: { [weak self] in self?.hub.shortcutIsland?.openTab(.mirror) })
     private var observers: [NSObjectProtocol] = []
     private var settledRefresh: DispatchWorkItem?
     /// Activities and services live as long as the app, independent of the notched display.
@@ -19,6 +19,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var debug: DebugBridge?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        hub.screenshots.settingsStore = settings
         hub.applySettings(settings.value)
         settings.onChange = { [weak self] value in
             guard let self else { return }

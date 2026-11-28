@@ -36,6 +36,7 @@ cp "$BIN" "$APP/Contents/MacOS/$APP_NAME"
 if [[ "$PRODUCT" == "NotchIslandApp" ]]; then
   swift build -c "$CONFIG" --product MediaRemoteHelper "${BUILD_ARGS[@]}"
   cp "$(dirname "$BIN")/libMediaRemoteHelper.dylib" "$APP/Contents/Resources/"
+  cp "$ROOT/Resources/notchisland" "$APP/Contents/Resources/"
   codesign --force --sign "$SIGN_IDENTITY" --timestamp=none "$APP/Contents/Resources/libMediaRemoteHelper.dylib"
 fi
 
@@ -54,6 +55,8 @@ plutil -insert NSHighResolutionCapable -bool true "$P"
 plutil -insert NSAppleEventsUsageDescription -string "Reads what Spotify, Music and QuickTime are playing so it can show it in the notch." "$P"
 plutil -insert NSBluetoothAlwaysUsageDescription -string "Shows a pop-up when your AirPods or headphones connect." "$P"
 plutil -insert NSCalendarsFullAccessUsageDescription -string "Shows your next event in the notch." "$P"
+plutil -insert NSCameraUsageDescription -string "NotchIsland shows a mirror of your camera when you ask for it. Video never leaves your Mac and is never recorded." "$P"
+plutil -insert CFBundleURLTypes -json '[{"CFBundleURLName":"dev.notchisland.activity","CFBundleURLSchemes":["notchisland"]}]' "$P"
 plutil -lint "$P" >/dev/null
 codesign --force --sign "$SIGN_IDENTITY" --timestamp=none "$APP"
 # Rollback-safe swap: keep the old bundle until the new one is in place.
