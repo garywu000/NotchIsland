@@ -67,8 +67,8 @@ import Testing
                   element: AXUIElementCreateApplication(pid), title: title, bundleID: "example.app", isOwn: own)
         }
         return .init(items: [
-            entry("hidden", x: 870), entry("overflow", x: 900, overflow: true),
-            entry("divider", x: 920, own: true, title: "│"), entry("own", x: 950, own: true),
+            entry("hidden", x: 870, pid: 11), entry("overflow", x: 900, overflow: true, pid: 12),
+            entry("divider", x: 920, own: true, title: "│", pid: 13), entry("own", x: 950, own: true, pid: 14),
             entry("visible", x: 980, title: "Menu", pid: 42)
         ].filter { count == 1 || $0.item.id != "visible" })
     }, isTrusted: { trusted.withLock { $0 } }, perform: { element, action in
@@ -94,4 +94,124 @@ import Testing
     #expect(await service.items(dividerID: "divider", tucking: true, geometry: geometry) == nil)
     trusted.withLock { $0 = true }
     #expect(await !service.activate("hidden"))
+}
+
+private func statusEntry(_ baseID: String, pid: pid_t, x: CGFloat = 870, stable: Bool = true,
+                         own: Bool = false, readable: Bool = true) -> MenuBarScanner.StatusItem {
+    .init(item: .init(id: baseID, owner: "App",
+                      frame: readable ? CGRect(x: x, y: 970, width: 8, height: 30) : .null,
+                      isOverflowButton: false),
+          element: AXUIElementCreateApplication(pid), title: baseID, bundleID: "example.app",
+          isOwn: own, hasStableIdentifier: stable)
+}
+
+@Test func fallbackIdentitiesFollowLiveReferencesAndInvalidateChangedGroups() throws {
+    var tracker = MenuBarScanner.IdentityTracker()
+    let first = statusEntry("same-title", pid: 101, stable: false)
+    let second = statusEntry("same-title", pid: 102, stable: false)
+    let initial = tracker.resolve(.init(items: [first, second]))
+    let firstID = try #require(initial.items.first { CFEqual($0.element, first.element) }?.item.id)
+    let secondID = try #require(initial.items.first { CFEqual($0.element, second.element) }?.item.id)
+    #expect(firstID != secondID)
+    #expect(firstID != first.item.id)
+    let reordered = tracker.resolve(.init(items: [second, first]))
+    #expect(reordered.items.map(\.item.id) == [secondID, firstID])
+    #expect(reordered.invalidatedIDs.isEmpty)
+    let removed = tracker.resolve(.init(items: [second]))
+    #expect(removed.invalidatedIDs == [firstID, secondID])
+    #expect(![firstID, secondID].contains(try #require(removed.items.first?.item.id)))
+    var restarted = MenuBarScanner.IdentityTracker()
+    #expect(restarted.resolve(.init(items: [second])).items.first?.item.id != removed.items.first?.item.id)
+}
+
+@Test func duplicateStableIdentifiersNeverReclaimTheOldDurableID() throws {
+    var tracker = MenuBarScanner.IdentityTracker()
+    let first = statusEntry("stable", pid: 201)
+    let second = statusEntry("stable", pid: 202, readable: false)
+    #expect(tracker.resolve(.init(items: [first])).items.first?.item.id == "stable")
+    let duplicate = tracker.resolve(.init(items: [first, second], unreadableFrameCount: 1))
+    #expect(!duplicate.isComplete)
+    #expect(duplicate.invalidatedIDs.contains("stable"))
+    #expect(Set(duplicate.items.map(\.item.id)).count == 2)
+    #expect(!duplicate.items.contains { $0.item.id == "stable" })
+    let surviving = tracker.resolve(.init(items: [first]))
+    #expect(surviving.invalidatedIDs.contains("stable"))
+    #expect(surviving.items.first?.item.id != "stable")
+    #expect(duplicate.items.allSatisfy { surviving.invalidatedIDs.contains($0.item.id) })
+}
+
+@Test func indistinguishableAXReferencesCannotBeActivated() {
+    var tracker = MenuBarScanner.IdentityTracker()
+    let first = statusEntry("duplicate", pid: 301, stable: false)
+    let ambiguous = tracker.resolve(.init(items: [first, first]))
+    #expect(!ambiguous.isComplete)
+    #expect(Set(ambiguous.items.map(\.item.id)).count == 2)
+    #expect(ambiguous.items.allSatisfy { !$0.isActivatable })
+}
+
+@Test func menuBarPartialInventoryRetainsUnreadableRowsAndRetries() async throws {
+    let trusted = Mutex(true)
+    let scanCount = Mutex(0)
+    let geometry = try #require(NotchGeometry(screenFrame: CGRect(x: 0, y: 0, width: 1500, height: 1000),
+                                              leftAuxRect: CGRect(x: 0, y: 970, width: 650, height: 30),
+                                              rightAuxRect: CGRect(x: 850, y: 970, width: 650, height: 30),
+                                              safeAreaTop: 30))
+    let service = MenuBarService(scan: {
+        let count = scanCount.withLock { count in count += 1; return count }
+        let divider = statusEntry("divider", pid: 401, x: 920, own: true)
+        let tucked = statusEntry("tucked", pid: 402, readable: count != 3)
+        let removed = statusEntry("removed", pid: 403, x: 980)
+        switch count {
+        case 1: return .init(items: [divider, tucked, removed], unavailablePIDs: [])
+        case 2: return .init(items: [divider], incompleteAppCount: 1, unavailablePIDs: [402])
+        case 3: return .init(items: [divider, tucked], unreadableFrameCount: 1, unavailablePIDs: [])
+        default: return .init(items: [divider, tucked], unavailablePIDs: [])
+        }
+    }, isTrusted: { trusted.withLock { $0 } }, perform: { _, _ in .success })
+
+    let initial = try #require(await service.scanItems(dividerID: "divider", tucking: true, geometry: geometry))
+    #expect(initial.isComplete && initial.canTuck && !initial.needsRetry)
+    #expect(initial.items.map(\.id) == ["tucked", "removed"])
+    #expect(initial.items.first?.placement == .tucked)
+    #expect(await service.activate("tucked"))
+
+    let timedOut = try #require(await service.scanItems(dividerID: "divider", tucking: true, geometry: geometry))
+    #expect(!timedOut.isComplete && !timedOut.canTuck && timedOut.needsRetry)
+    #expect(timedOut.items.map(\.id) == ["tucked"])
+    #expect(timedOut.items.first?.placement == .tucked)
+    #expect(timedOut.retainedIDs == ["tucked"])
+    #expect(timedOut.invalidatedIDs.contains("removed"))
+    #expect(await !service.activate("tucked"))
+    #expect(await !service.activate("removed"))
+
+    let unreadable = try #require(await service.scanItems(dividerID: "divider", tucking: true, geometry: geometry))
+    #expect(!unreadable.isComplete && unreadable.needsRetry)
+    #expect(unreadable.retainedIDs == ["tucked"])
+    #expect(await !service.activate("tucked"))
+
+    let recovered = try #require(await service.scanItems(dividerID: "divider", tucking: true, geometry: geometry))
+    #expect(recovered.isComplete && recovered.canTuck)
+    #expect(recovered.retainedIDs.isEmpty)
+    #expect(recovered.items.map(\.id) == ["tucked"])
+    #expect(await service.activate("tucked"))
+
+    trusted.withLock { $0 = false }
+    #expect(await service.scanItems(dividerID: "divider", tucking: true, geometry: geometry) == nil)
+    trusted.withLock { $0 = true }
+    #expect(await !service.activate("tucked"))
+}
+
+@Test func menuBarDoesNotAllowTuckingWithoutAReadableDivider() async throws {
+    let geometry = try #require(NotchGeometry(screenFrame: CGRect(x: 0, y: 0, width: 1500, height: 1000),
+                                              leftAuxRect: CGRect(x: 0, y: 970, width: 650, height: 30),
+                                              rightAuxRect: CGRect(x: 850, y: 970, width: 650, height: 30),
+                                              safeAreaTop: 30))
+    let service = MenuBarService(scan: { .init(items: [statusEntry("item", pid: 501)]) },
+                                 isTrusted: { true }, perform: { _, _ in .success })
+    let missing = try #require(await service.scanItems(dividerID: "divider", tucking: false, geometry: geometry))
+    #expect(!missing.isComplete && !missing.canTuck && missing.needsRetry)
+    let noDividerRequested = try #require(await service.scanItems(dividerID: nil, tucking: false, geometry: geometry))
+    #expect(noDividerRequested.isComplete && !noDividerRequested.canTuck)
+    let tuckedWithoutDivider = try #require(await service.scanItems(dividerID: nil, tucking: true, geometry: geometry))
+    #expect(!tuckedWithoutDivider.isComplete && tuckedWithoutDivider.needsRetry)
 }

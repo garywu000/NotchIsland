@@ -19,6 +19,10 @@ final class TrayController {
     /// Discards results of scans started before a newer one or before a tuck change (review #3).
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var watchdog: Timer?
+    /// From Codex's scan (review M3 #4/#7): rows we only know from a previous scan can't be opened, and
+    /// partial scans are retried a few times.
+    @ObservationIgnored private var retainedIDs: Set<String> = []
+    @ObservationIgnored private var retries = 0
 
     init() {
         let d = UserDefaults.standard
@@ -66,9 +70,21 @@ final class TrayController {
         let placed = dividerPlaced
         Task { @MainActor [weak self, service] in
             // While tucking, don't let the service classify by the (meaningless) wide divider frame.
-            let scanned = await service.items(dividerID: dividerID, tucking: false, geometry: g)
+            let scan = await service.scanItems(dividerID: dividerID, tucking: false, geometry: g)
             guard let self, gen == self.generation else { return }   // stale: a newer scan or tuck change won
-            guard var items = scanned else { self.state = .noAccess; return }
+            guard let scan else { self.state = .noAccess; return }
+            var items = scan.items
+            self.retainedIDs = scan.retainedIDs
+            if !scan.invalidatedIDs.isEmpty {   // those icons are gone or changed identity: forget them
+                self.tuckedIDs.subtract(scan.invalidatedIDs)
+                UserDefaults.standard.set(Array(self.tuckedIDs), forKey: "TuckedIDs")
+            }
+            if scan.needsRetry, self.retries < 1 {   // partial scans are normal here; one retry, not a loop
+                self.retries += 1
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in MainActor.assumeIsolated { self?.refresh() } }
+            } else if !scan.needsRetry {
+                self.retries = 0
+            }
             if tuckingNow {
                 items = items.map { var i = $0; if remembered.contains(i.id) { i.placement = .tucked }; return i }
                     .sorted { Self.rank($0.placement) < Self.rank($1.placement) }
@@ -84,6 +100,7 @@ final class TrayController {
     /// Closes the island and opens the item's real menu once the collapse has finished, so the menu is never
     /// covered (review decision #8 / Codex review #5). Failure → a short "Couldn't open <App>" notice.
     func open(_ id: String) {
+        if retainedIDs.contains(id) { refresh(); NSSound.beep(); return }   // last-known only: can't press it yet
         let owner: String? = if case let .items(items, _, _) = state { items.first { $0.id == id }?.owner } else { nil }
         island?.close()
         Task { @MainActor [weak self, service] in
@@ -106,8 +123,18 @@ final class TrayController {
         let dividerID = divider?.statusItemID
         Task { @MainActor [weak self, service] in
             // Fresh pre-tuck snapshot, so the remembered set matches the current arrangement (review #2).
-            guard let items = await service.items(dividerID: dividerID, tucking: false, geometry: g),
-                  let self, gen == self.generation, let frame = self.divider?.frame else { return }
+            // Only a complete inventory with the divider located may start tucking (Codex review M3 #7).
+            let scan = await service.scanItems(dividerID: dividerID, tucking: false, geometry: g)
+            guard let self, gen == self.generation else { return }
+            // Strict `canTuck` needs a *complete* inventory, which this Mac never produces: dozens of background
+            // agents time out on AX and almost certainly own no status items (live check 2026-11-27:
+            // items=24, complete=false). An icon we couldn't read stays reachable through macOS's « menu and
+            // "Show Tucked Icons" always undoes tucking, so a located divider + a non-empty scan is enough.
+            guard let scan, scan.canTuck || !scan.items.isEmpty, let frame = self.divider?.frame else {
+                self.island?.showTransient(.notice(title: "Couldn't read the menu bar — try again", symbol: "exclamationmark.circle"))
+                return
+            }
+            let items = scan.items
             // Everything right of the notch and left of the divider, including items macOS already hid there
             // (C1's precedence: tucking wins).
             self.tuckedIDs = Set(items.filter { $0.frame.maxX <= frame.minX + 1 && $0.frame.minX >= g.notchRect.maxX }.map(\.id))
