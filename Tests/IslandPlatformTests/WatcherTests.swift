@@ -147,3 +147,24 @@ import Testing
     #expect(holding.changes(from: battery) == [.charging(isCharging: true, percent: 80), .notCharging(percent: 80)])
     #expect(PowerReading(onAC: true, percent: 80).changes(from: charging).isEmpty)
 }
+
+@Test func powerPreservesConfirmedChargerStateAcrossUnavailableReadings() {
+    var transitions = PowerTransitions()
+    let charging = PowerReading(onAC: true, percent: 80, isCharging: true)
+    let holding = PowerReading(onAC: true, percent: 80, isCharging: false)
+    let unknown = PowerReading(onAC: true, percent: 79)
+    #expect(transitions.update(charging).isEmpty)
+    #expect(transitions.update(holding) == [.notCharging(percent: 80)])
+    #expect(transitions.update(unknown).isEmpty)
+    #expect(transitions.update(unknown).isEmpty)
+    #expect(transitions.update(holding).isEmpty)
+    #expect(transitions.update(charging).isEmpty)
+    #expect(transitions.update(unknown).isEmpty)
+    #expect(transitions.update(holding) == [.notCharging(percent: 80)])
+    let reportedFull = PowerReading(onAC: true, percent: 97, isCharging: false, isCharged: true)
+    #expect(transitions.update(reportedFull) == [.fullyCharged(percent: 97)])
+    #expect(transitions.update(PowerReading(onAC: true, percent: 97)).isEmpty)
+    #expect(transitions.update(reportedFull).isEmpty)
+    #expect(transitions.update(PowerReading(onAC: false, percent: 97)) == [.charging(isCharging: false, percent: 97)])
+    #expect(transitions.update(holding) == [.charging(isCharging: true, percent: 80), .notCharging(percent: 80)])
+}
