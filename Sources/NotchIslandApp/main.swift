@@ -20,6 +20,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         hub.screenshots.settingsStore = settings
+        observeSettingsRequests()
         hub.applySettings(settings.value)
         settings.onChange = { [weak self] value in
             guard let self else { return }
@@ -177,6 +178,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func openOnboarding() { onboarding.show(store: settings, hub: hub) }
 
     @objc private func openSettings() { settingsWindow.show(store: settings, hub: hub) }
+    private var openSettingsObserver: NSObjectProtocol?
+    /// Views inside the island ask for a Settings section (e.g. Quick Controls setup) through a notification.
+    private func observeSettingsRequests() {
+        openSettingsObserver = NotificationCenter.default.addObserver(forName: .notchIslandOpenSettings, object: nil, queue: .main) { [weak self] note in
+            let section = note.object as? SettingsSection
+            MainActor.assumeIsolated { guard let self else { return }; self.settingsWindow.show(store: self.settings, hub: self.hub, section: section) }
+        }
+    }
 
     @objc private func reconnectCalendar() { hub.reconnectCalendar() }
 

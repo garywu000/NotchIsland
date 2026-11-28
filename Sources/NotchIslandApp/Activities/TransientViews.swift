@@ -68,7 +68,7 @@ struct TransientBanner: View {
     private var bannerWidth: CGFloat {
         switch event.kind {
         case .volume, .brightness: 240
-        case .meeting: 288
+        case .meeting, .privacy: 288
         case .screenshot, .activity: 268
         default: 244
         }
@@ -145,13 +145,15 @@ enum TransientAnnouncement {
             let title = info.title.isEmpty ? "Meeting" : info.title
             return "\(title) starting soon"
 
-        case .captureStarted: return "Capture started" // PLACEHOLDER (Codex)
         case let .activityFinished(activity):
             let status = activity.state == .failed ? "failed" : "finished"
             if let subtitle = activity.subtitle, !subtitle.isEmpty {
                 return "\(activity.title) \(status), \(subtitle)"
             }
             return "\(activity.title) \(status)"
+
+        case let .captureStarted(usage):
+            return PrivacyCopy.announcement(for: usage)
         }
     }
 }
@@ -276,7 +278,9 @@ private struct TransientContentRow: View {
     @State private var isJoinHovered = false
     @State private var isDismissHovered = false
     @State private var isKeepHovered = false
+    @State private var isMuteHovered = false
     @State private var localScreenshotKept: Bool?
+    @State private var localMicMuted: Bool?
 
     private var iconSize: CGFloat { compactBanner ? 14 : 17 }
     private var iconSlotWidth: CGFloat { compactBanner ? 18 : 22 }
@@ -313,15 +317,16 @@ private struct TransientContentRow: View {
                 screenshotBannerRow(url: url)
             case let .meetingStarting(info):
                 meetingStartingRow(info: info)
-            case .captureStarted:
-                Text("Capture started") // PLACEHOLDER (Codex)
             case let .activityFinished(activity):
                 activityFinishedRow(activity: activity)
+            case let .captureStarted(usage):
+                captureStartedRow(usage: usage)
             }
         }
         .onAppear { updateTimerPulse() }
-        .onChange(of: event.kind) { _, _ in
+        .onChange(of: event) { _, _ in
             localScreenshotKept = nil
+            localMicMuted = nil
             updateTimerPulse()
         }
     }
@@ -767,6 +772,108 @@ private struct TransientContentRow: View {
                 SafeURLOpener.openActivity(openURL)
             }
             onDismiss()
+        }
+    }
+
+    // MARK: Privacy Capture Started
+
+    private func captureStartedRow(usage: PrivacyUsage) -> some View {
+        let primaryApp = PrivacyCopy.primaryApp(for: usage)
+        let rawAppName = primaryApp?.name.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let isCameraGuessOnly = !usage.microphoneOn && usage.cameraOn && primaryApp != nil
+        let appDisplayName: String? = rawAppName.isEmpty
+            ? nil
+            : (isCameraGuessOnly ? "Likely \(rawAppName)" : rawAppName)
+        let deviceText = PrivacyCopy.deviceAttributedText(for: usage)
+        let isMuted = localMicMuted ?? controller?.hub.privacy.usage.microphoneMuted ?? usage.microphoneMuted
+        let badgeSize: CGFloat = compactBanner ? 18 : 22
+
+        return HStack(spacing: 8) {
+            captureAppIcon(app: primaryApp, usage: usage, size: badgeSize)
+
+            if compactBanner {
+                HStack(spacing: 5) {
+                    if let appDisplayName {
+                        Text(appDisplayName)
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                    Text(deviceText)
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+            } else if let appDisplayName {
+                VStack(alignment: .leading, spacing: 0.5) {
+                    Text(appDisplayName)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Text(deviceText)
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+            } else {
+                Text(deviceText)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+
+            Spacer(minLength: 6)
+
+            if usage.microphoneOn {
+                Button {
+                    let next = !isMuted
+                    localMicMuted = next
+                    controller?.hub.privacy.setMicrophoneMuted(next)
+                } label: {
+                    Text(isMuted ? "Muted" : "Mute")
+                        .font(.system(size: compactBanner ? 10.5 : 11, weight: .semibold))
+                        .foregroundStyle(isMuted ? Color.black : Color.orange)
+                        .padding(.horizontal, compactBanner ? 8 : 9)
+                        .frame(height: compactBanner ? 18 : 22)
+                        .background(
+                            Capsule().fill(
+                                isMuted
+                                    ? Color.orange.opacity(isMuteHovered ? 0.88 : 1.0)
+                                    : Color.orange.opacity(isMuteHovered ? 0.30 : 0.22)
+                            )
+                        )
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(IslandPressButtonStyle())
+                .onHover { isMuteHovered = $0 }
+                .accessibilityLabel(isMuted ? "Unmute microphone" : "Mute microphone")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func captureAppIcon(app: CaptureApp?, usage: PrivacyUsage, size: CGFloat) -> some View {
+        if let icon = PrivacyCopy.appIcon(for: app) {
+            Image(nsImage: icon)
+                .resizable()
+                .aspectRatio(contentMode: .fit)
+                .frame(width: size, height: size)
+                .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                .accessibilityHidden(true)
+        } else {
+            let tint: Color = usage.cameraOn && !usage.microphoneOn ? .green : (usage.microphoneOn ? .orange : .red)
+            let symbol = usage.cameraOn && !usage.microphoneOn ? "video.fill" : (usage.microphoneOn ? "mic.fill" : "record.circle")
+            RoundedRectangle(cornerRadius: 5.5, style: .continuous)
+                .fill(tint.opacity(0.22))
+                .frame(width: size, height: size)
+                .overlay {
+                    Image(systemName: symbol)
+                        .font(.system(size: max(9.5, size * 0.50), weight: .semibold))
+                        .foregroundStyle(tint)
+                }
+                .accessibilityHidden(true)
         }
     }
 }

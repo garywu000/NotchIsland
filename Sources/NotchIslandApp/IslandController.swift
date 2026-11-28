@@ -330,7 +330,7 @@ final class IslandController: TrayHost {
     /// between 176 and 330 pt (Gemini design review #1, refined after the first integration capture).
     private func updateExpandedHeight() {
         let content = contentHeights[machine.lastTab] ?? 64
-        let h = machine.lastTab == .mirror ? 300 : min(330, max(176, (content + 96).rounded()))   // tighter chrome (QA #3)
+        let h = machine.lastTab == .mirror ? 300 : min(348, max(176, (content + 96).rounded()))   // tighter chrome (QA #3)
         guard abs(h - machine.expandedHeight) > 0.5 else { return }
         let animation: Animation = reduceMotion ? .easeOut(duration: 0.18)
             : .spring(response: 0.34, dampingFraction: 0.82)
