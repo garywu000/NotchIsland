@@ -42,10 +42,19 @@ public struct TimerInfo: Sendable, Equatable {
     public var label: String                    // e.g. "Focus", or "" for a plain timer
     public var endDate: Date
     public var totalDuration: TimeInterval
-    public init(id: UUID = UUID(), label: String = "", endDate: Date, totalDuration: TimeInterval) {
+    /// M3: non-nil while paused (the frozen remaining time); `endDate` is meaningless while paused.
+    public var pausedRemaining: TimeInterval?
+    /// When it was paused (for the "paused < 30 s stays in compact" rule).
+    public var pausedAt: Date?
+    public init(id: UUID = UUID(), label: String = "", endDate: Date, totalDuration: TimeInterval,
+                pausedRemaining: TimeInterval? = nil, pausedAt: Date? = nil) {
         self.id = id; self.label = label; self.endDate = endDate; self.totalDuration = totalDuration
+        self.pausedRemaining = pausedRemaining; self.pausedAt = pausedAt
     }
-    public func remaining(at date: Date) -> TimeInterval { max(0, endDate.timeIntervalSince(date)) }
+    public var isPaused: Bool { pausedRemaining != nil }
+    public func remaining(at date: Date) -> TimeInterval {
+        pausedRemaining.map { max(0, $0) } ?? max(0, endDate.timeIntervalSince(date))
+    }
 }
 
 public struct CalendarEventInfo: Sendable, Equatable {
@@ -79,6 +88,8 @@ public enum TransientEvent: Sendable, Equatable {
     case volume(level: Double, muted: Bool)                 // 0…1
     case brightness(level: Double)                          // 0…1
     case charging(isCharging: Bool, percent: Int)           // plugged in / unplugged
+    case fullyCharged(percent: Int)                         // M3: on power, battery full
+    case notCharging(percent: Int)                          // M3: on power but holding (Optimized Charging)
     case lowBattery(percent: Int)
     case bluetoothConnected(name: String, symbol: String, batteryPercent: Int?)   // symbol = SF Symbol name
     case inputSource(name: String, shortName: String)       // e.g. "Pinyin – Simplified", "拼"
@@ -87,6 +98,7 @@ public enum TransientEvent: Sendable, Equatable {
     public var kind: TransientKind {
         switch self {
         case .volume: .volume; case .brightness: .brightness; case .charging: .charging
+        case .fullyCharged, .notCharging: .charging
         case .lowBattery: .lowBattery; case .bluetoothConnected: .bluetooth
         case .inputSource: .inputSource; case .timerFinished: .timerFinished
         }

@@ -17,3 +17,4 @@ docs/spikes/out/
 # Screenshots can contain the user's screen; only curated QA captures are added explicitly
 .multimodel/**/screenshots/raw/
 .multimodel/**/screenshots/*reference*
+.multimodel/bin/

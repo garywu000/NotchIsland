@@ -56,6 +56,8 @@ enum TransientAnnouncement {
             let pct = Int((min(max(0, level), 1) * 100).rounded())
             return "Volume \(pct) percent"
 
+        case let .fullyCharged(percent): return "Fully charged, \(percent) percent"   // TEMPORARY (M3 setup)
+        case let .notCharging(percent): return "Not charging, \(percent) percent"
         case let .brightness(level):
             let pct = Int((min(max(0, level), 1) * 100).rounded())
             return "Brightness \(pct) percent"
@@ -104,6 +106,9 @@ private struct TransientContentRow: View {
                 brightnessRow(level: level)
             case let .charging(isCharging, percent):
                 chargingRow(isCharging: isCharging, percent: percent)
+            // TEMPORARY (Claude, M3 setup): Gemini replaces these with dedicated designs.
+            case let .fullyCharged(percent), let .notCharging(percent):
+                chargingRow(isCharging: false, percent: percent)
             case let .lowBattery(percent):
                 lowBatteryRow(percent: percent)
             case let .bluetoothConnected(name, symbol, batteryPercent):
