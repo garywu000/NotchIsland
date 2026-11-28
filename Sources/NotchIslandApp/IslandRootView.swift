@@ -12,15 +12,18 @@ struct IslandRootView: View {
         let geometry = controller.geometry
         let presentation = controller.presentation
         let shape = IslandSilhouette(bottomRadius: d.bottomRadius, earRadius: d.earRadius,
-                                     minBodyWidth: geometry.notchRect.width, minHeight: geometry.notchRect.height)
-        let lifted = presentation != .idle || controller.launchPulse   // rim + shadow only when not hiding as the notch
+                                     minBodyWidth: geometry.notchRect.width, minHeight: geometry.notchRect.height,
+                                     isFloating: geometry.isFloating)
+        // A rim along a wing at camera height draws a grey ledge against the black hardware.
+        let lifted = geometry.isFloating || d.frame.height > geometry.notchRect.height
+        let hardwareOnly = !geometry.isFloating && presentation == .idle && !controller.launchPulse && !controller.pressed
         let offsetX = d.frame.midX - geometry.notchRect.midX           // panel is centred on the notch
         let bodyInPanel = CGRect(x: IslandPanel.size.width / 2 + offsetX - d.frame.width / 2, y: 0,
                                  width: d.frame.width, height: d.frame.height)
         // Pressing a collapsed island: from idle it bulges out of the bezel (squeezing would hide behind it);
         // from compact it squeezes in.
         let press: CGSize = !controller.pressed || controller.reduceMotion ? CGSize(width: 1, height: 1)
-            : presentation == .idle ? CGSize(width: 1.04, height: 1.14) : CGSize(width: 0.95, height: 0.92)
+            : presentation == .idle ? CGSize(width: 1.04, height: 1.14) : CGSize(width: 0.95, height: lifted ? 0.92 : 1)
 
         ZStack(alignment: .topLeading) {
             // Untinted, system-appearance blur over the real menu bar icons beside the island.
@@ -46,6 +49,7 @@ struct IslandRootView: View {
                         .blur(radius: contentBlur)
                 }
                 .clipShape(shape)
+                .opacity(hardwareOnly ? 0 : 1)
                 .shadow(color: .black.opacity(presentation.isExpanded ? 0.45 : 0), radius: 18, y: 8)
                 // Height (and corner radii) on the vertical spring…
                 .frame(height: d.frame.height)
@@ -225,7 +229,7 @@ private struct ExpandedView: View {
             .animation(.easeOut(duration: 0.18), value: bluetoothShowing)
 
             HStack(spacing: 6) {
-                ForEach(ExpandedTab.allCases, id: \.self) { t in
+                ForEach(controller.geometry.tabs, id: \.self) { t in
                     Button { controller.send(.selectTab(t)) } label: {
                         Text(t.title)
                             .font(.system(size: 12, weight: .medium))

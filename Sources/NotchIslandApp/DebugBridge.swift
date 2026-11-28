@@ -38,6 +38,9 @@ final class DebugBridge {
         switch parts.first {
         case "shelf-drop-target": island.send(.fileDragApproached)
         case "shelf-cancel": island.send(.fileDragExited)
+        case "external-pill":
+            if parts.last == "on" { settings.value.externalPillEnabled = true }
+            if parts.last == "off" { settings.value.externalPillEnabled = false }
         case "settings-diagnostics":
             let value = settings.value
             UserDefaults.standard.set("hover=\(value.hoverDelay), volume=\(value.shows(.volume)), brightness=\(value.shows(.brightness)), nowPlaying=\(value.nowPlayingEnabled), onboarding=\(value.onboardingCompleted)", forKey: "LastSettingsDiagnostics")

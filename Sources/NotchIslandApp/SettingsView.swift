@@ -41,6 +41,8 @@ struct SettingsView: View {
                     Text("\(Int(store.value.hoverDelay * 1000)) ms").monospacedDigit()
                         .frame(width: 62, alignment: .trailing)
                 }
+                LabeledContent("Toggle island", value: hub.shortcutAvailable ? "⌥⌘N" : "Shortcut unavailable")
+                Toggle("Show floating pill on external displays", isOn: $store.value.externalPillEnabled)
                 Toggle("Show Now Playing", isOn: $store.value.nowPlayingEnabled)
                 Toggle("Launch at login", isOn: Binding(
                     get: { loginStatus == .enabled || loginStatus == .requiresApproval },
@@ -60,7 +62,7 @@ struct SettingsView: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section("Menu Bar") {
-                if let tray = hub.island?.tray {
+                if let tray = hub.notchedIsland?.tray {
                     Toggle("Tuck menu bar icons", isOn: Binding(get: { tray.tucking }, set: { tray.setTucking($0) }))
                         .disabled(!tray.dividerPlaced)
                     HStack {

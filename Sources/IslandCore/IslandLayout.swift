@@ -81,7 +81,12 @@ public enum IslandLayout {
             shape.frame.size.width = screen.width
         }
         shape.frame.size.height += stretch
-        shape.frame.origin.y = screen.maxY - shape.frame.height
+        if geometry.isFloating {
+            shape.earRadius = 0
+            shape.bottomRadius = min(28, shape.frame.height / 2)
+            if p == .dropTarget { shape.frame = CGRect(x: notch.midX - 90, y: 0, width: 180, height: shape.frame.height) }
+        }
+        shape.frame.origin.y = notch.maxY - shape.frame.height
         return shape
     }
 }

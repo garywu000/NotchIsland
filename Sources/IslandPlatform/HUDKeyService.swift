@@ -109,7 +109,7 @@ public final class HUDKeyService {
     }
     public var takesVolumeKeys = true
     public var takesBrightnessKeys = true
-    public var temporarilyPassthrough = false
+    public var shouldPassThrough: @MainActor () -> Bool = { false }
     private let brightness = DisplayBrightness()
     private var tap: (any EventTap)?
     private var statusTimer: Timer?
@@ -255,7 +255,7 @@ public final class HUDKeyService {
         let phase = (ns.data1 >> 8) & 0xff
         if phase == 0x0b { return handledKeys.remove(key) != nil }
         guard phase == 0x0a else { return false }
-        guard !temporarilyPassthrough else { return false }
+        guard !shouldPassThrough() else { return false }
         switch key {
         case .volumeUp, .volumeDown, .mute: guard takesVolumeKeys else { return false }
         case .brightnessUp, .brightnessDown: guard takesBrightnessKeys else { return false }

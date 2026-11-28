@@ -760,7 +760,7 @@ struct AcceptanceInteractionTests {
 
     // MARK: - R14: Full screen
 
-    @Test func acceptanceR14FullScreenCancelsDwellAndSettleSuppressesHoverButAllowsClickAndSwipe() {
+    @Test func acceptanceR14FullScreenCancelsDwellAndIgnoresClickAndSwipe() {
         // 1. Entering full screen from compact with pending dwell cancels timers and transitions to .idle
         var m = makeMachine()
         _ = m.send(.activityChanged(isLive: true))
@@ -776,20 +776,10 @@ struct AcceptanceInteractionTests {
         #expect(m.send(.pointerMoved(Self.insideNotch, time: 2.15, buttonsDown: false)).isEmpty)
         #expect(m.presentation == .idle)
 
-        // 3. Click still opens pinned while full screen; close lands on .idle even with live activity
-        let eClick = m.send(.click(Self.insideNotch))
-        #expect(m.presentation == .expanded(.pinned, .now))
-        #expect(eClick == [.haptic(.levelChange)])
-        _ = m.send(.collapseTapped)
-        #expect(m.presentation == .idle)
-
-        // 4. Swipe still opens while full screen
-        _ = m.send(.scroll(dx: 0, dy: 0, phase: .began))
-        let eSwipe = m.send(.scroll(dx: 0, dy: 45, phase: .changed))
-        #expect(m.presentation == .expanded(.pinned, .now))
-        #expect(eSwipe == [.haptic(.alignment)])
-        _ = m.send(.scroll(dx: 0, dy: 0, phase: .ended))
-        _ = m.send(.escape)
+        #expect(m.send(.click(Self.insideNotch)).isEmpty)
+        #expect(m.send(.togglePinned).isEmpty)
+        #expect(m.send(.scroll(dx: 0, dy: 0, phase: .began)).isEmpty)
+        #expect(m.send(.scroll(dx: 0, dy: 45, phase: .changed)).isEmpty)
         #expect(m.presentation == .idle)
 
         // 5. Leaving full screen with live activity restores .compact

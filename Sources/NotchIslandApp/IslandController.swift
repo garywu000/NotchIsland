@@ -27,7 +27,7 @@ final class IslandPanel: NSPanel {
     }
 
     static func frame(for g: NotchGeometry) -> CGRect {
-        CGRect(x: g.notchRect.midX - size.width / 2, y: g.screenFrame.maxY - size.height,
+        CGRect(x: g.notchRect.midX - size.width / 2, y: g.notchRect.maxY - size.height,
                width: size.width, height: size.height)
     }
 }
@@ -42,9 +42,10 @@ struct Motion {
 
 /// Owns the interaction state machine and connects it to real input, timers, haptics and the panel.
 @MainActor @Observable
-final class IslandController {
+final class IslandController: TrayHost {
     private(set) var machine: IslandStateMachine
-    private(set) var geometry: NotchGeometry
+    let geometry: NotchGeometry
+    let displayID: CGDirectDisplayID
     /// Launch "ready" breath (design review #10): briefly draws the anticipation size.
     private(set) var launchPulse = false
     /// Mouse is held down on a collapsed island: it squeezes, then opens on release (like a tap on iPhone).
@@ -77,7 +78,8 @@ final class IslandController {
 
     /// Menu bar blur beside the island: fully when expanded, a little while it notices the pointer or is pressed.
     var veilIntensity: CGFloat {
-        switch presentation {
+        guard !geometry.isFloating else { return 0 }
+        return switch presentation {
         case .expanded: 1
         case .transient: 0.85   // pop-ups are wider than the notch: soften the icons they overlap
         default: 0   // only when the card actually spreads into the menu bar (visual QA r2 #6)
@@ -85,7 +87,8 @@ final class IslandController {
     }
     /// How far the blur reaches beyond the island; animated outward with the expand (a "push" wave).
     var veilReach: CGFloat {
-        switch presentation {
+        guard !geometry.isFloating else { return 0 }
+        return switch presentation {
         case .expanded: 120
         case .transient: 48
         default: 0
@@ -104,18 +107,21 @@ final class IslandController {
                                  stretch: reduceMotion ? 0 : machine.stretch, expandedHeight: machine.expandedHeight)
     }
 
-    init(geometry: NotchGeometry, hub: ActivityHub) {
+    init(geometry: NotchGeometry, displayID: CGDirectDisplayID, fullScreen: Bool, hub: ActivityHub) {
+        self.displayID = displayID
         self.hub = hub
         self.geometry = geometry
         var m = IslandStateMachine(geometry: geometry, config: hub.settings.interaction)
-        _ = m.send(.compactStyleChanged(.chin))   // nothing measured yet: never start with wings (Codex r2 #2)
+        _ = m.send(.fullScreenChanged(fullScreen))
+        _ = m.send(.compactStyleChanged(geometry.isFloating ? .wings(leading: 50, trailing: 50) : .chin))   // nothing measured yet: never start with wings (Codex r2 #2)
         _ = m.send(.preferencesChanged(hub.settings.interaction, disabledPopups: hub.settings.disabledPopups))
         self.machine = m
         self.panel = IslandPanel(geometry: geometry)
         let host = NSHostingView(rootView: IslandRootView(controller: self))
+        host.safeAreaRegions = []
         host.sizingOptions = []
         panel.contentView = host
-        panel.orderFrontRegardless()
+        if !fullScreen { panel.orderFrontRegardless() }
         if UserDefaults.standard.object(forKey: "StickyIsland") as? Bool ?? true {
             sticky = StickySpace()   // nil → keep the public all-Spaces behaviour
             if sticky?.attach(panel) == false { sticky?.invalidate(); sticky = nil }
@@ -136,11 +142,9 @@ final class IslandController {
         }
         installMonitors()
         installObservers()
-        refreshFullScreen()
         refreshMenuBarLayout()
-        playLaunchPulse()
-        hub.island = self
-        tray.attach(self)
+        if !fullScreen { playLaunchPulse() }
+        if !geometry.isFloating { tray.attach(self) }
         activitiesChanged()
     }
 
@@ -203,6 +207,7 @@ final class IslandController {
     // MARK: Input → state machine → effects
 
     func send(_ input: IslandInput) {
+        if machine.isFullScreen, case .pointerMoved = input { return }
         let before = machine.presentation
         let beforeSpec = spec
         var next = machine
@@ -224,7 +229,6 @@ final class IslandController {
             motion = Self.motion(from: before, to: next.presentation, swiping: swiping, reduceMotion: reduceMotion)
         }
         withAnimation(motion.horizontal) { machine = next }
-        hub.setDropTargetActive(next.presentation == .dropTarget)
         effects.forEach(apply)
         if case .selectTab = input { updateExpandedHeight() }
         if case .filesDropped = input { updateExpandedHeight() }
@@ -261,15 +265,17 @@ final class IslandController {
     @ObservationIgnored private var hitExpiry: DispatchWorkItem?
 
     func isOnIsland(_ p: CGPoint) -> Bool {
+        guard !machine.isFullScreen else { return false }
         // Passive pop-ups (volume, charging…) never take clicks: they pass through to what's below (review #4).
         if case let .transient(kind) = presentation, !kind.acceptsClicks { return false }
         let s = (ProcessInfo.processInfo.systemUptime < transitionHitUntil ? transitionHitSpec : nil) ?? spec
         guard s.frame.insetBy(dx: -s.earRadius - 1, dy: -1).contains(p) else { return false }
-        let top = geometry.screenFrame.maxY
+        let top = geometry.notchRect.maxY
         // Silhouette in top-down coordinates, exactly as IslandRootView draws it.
         let rect = CGRect(x: s.frame.minX - s.earRadius, y: 0, width: s.frame.width + 2 * s.earRadius, height: s.frame.height)
         let path = IslandSilhouette(bottomRadius: s.bottomRadius, earRadius: s.earRadius,
-                                    minBodyWidth: geometry.notchRect.width, minHeight: geometry.notchRect.height).path(in: rect)
+                                    minBodyWidth: geometry.notchRect.width, minHeight: geometry.notchRect.height,
+                                    isFloating: geometry.isFloating).path(in: rect)
         return path.contains(CGPoint(x: p.x, y: top - p.y))
     }
 
@@ -347,7 +353,7 @@ final class IslandController {
         add(NSEvent.addGlobalMonitorForEvents(matching: downTypes) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                self.fileDragWatcher?.begin()
+                if !self.machine.isFullScreen { self.fileDragWatcher?.begin() }
                 self.send(.pointerMoved(NSEvent.mouseLocation, time: uptime(), buttonsDown: true))
                 // Clicks that went *through* a passive pop-up belong to the app underneath (Codex review M2 #7).
                 if case let .transient(kind) = self.presentation, !kind.acceptsClicks { return }
@@ -361,7 +367,7 @@ final class IslandController {
         // On an expanded island the views handle clicks.
         add(NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp, .rightMouseDown, .otherMouseDown]) { [weak self] e in
             MainActor.assumeIsolated {
-                guard let self else { return }
+                guard let self, !self.machine.isFullScreen else { return }
                 let onIsland = self.pointerOverIsland
                 if e.type == .rightMouseDown || e.type == .otherMouseDown {
                     // Other buttons on the island just cancel a pending dwell (Codex r2 #7); a right-click on an
@@ -442,10 +448,7 @@ final class IslandController {
         observers.append(ws.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.remeasureLeftSide() }
         })
-        observers.append(NotificationCenter.default.addObserver(
-            forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.screensChanged() }
-        })
+
     }
 
     @ObservationIgnored private var pendingRefresh: DispatchWorkItem?
@@ -457,7 +460,7 @@ final class IslandController {
         scanGeneration += 1   // whatever is in flight now describes the old environment (Codex r2 #3)
         pendingRefresh?.cancel()
         let item = DispatchWorkItem { [weak self] in
-            MainActor.assumeIsolated { self?.refreshFullScreen(); self?.refreshMenuBarLayout() }
+            MainActor.assumeIsolated { self?.refreshMenuBarLayout() }
         }
         pendingRefresh = item
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.45, execute: item)
@@ -467,7 +470,6 @@ final class IslandController {
     /// The app delegate calls this when the notched display goes away (Codex review M1 #9, #10).
     func shutdown() {
         fileDragWatcher?.stop()
-        hub.setDropTargetActive(false)
         monitors.forEach(NSEvent.removeMonitor)
         monitors.removeAll()
         observers.forEach { NSWorkspace.shared.notificationCenter.removeObserver($0); NotificationCenter.default.removeObserver($0) }
@@ -481,48 +483,26 @@ final class IslandController {
         scanGeneration += 1
         sticky?.invalidate()
         sticky = nil
-        if hub.island === self { hub.island = nil }
         tray.detach()   // the hub (and its timers) keeps running
         panel.orderOut(nil)
         panel.contentView = nil
     }
 
-    private func screensChanged() {
-        guard let g = NotchGeometry.builtIn else { return }   // the app delegate tears us down
-        geometry = g
-        var fresh = IslandStateMachine(geometry: g, config: hub.settings.interaction)
-        _ = fresh.send(.preferencesChanged(hub.settings.interaction, disabledPopups: hub.settings.disabledPopups))
-        _ = fresh.send(.compactStyleChanged(machine.compactStyle))
-        _ = fresh.send(.activityChanged(isLive: machine.hasLiveActivity))
-        machine = fresh
-        hub.setDropTargetActive(false)
-        timers.values.forEach { $0.cancel() }
-        timers.removeAll()
-        panel.setFrame(IslandPanel.frame(for: g), display: true)
-        panel.orderFrontRegardless()
-        sticky?.attach(panel)
-        refreshFullScreen()
-        refreshMenuBarLayout()
-    }
-
-    /// Full screen = the frontmost app has a window covering the whole notched screen.
-    private func refreshFullScreen() {
-        guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier,
-              let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
-        else { return }
-        // Compare full bounds in CoreGraphics' top-left global space, so a full-screen window on another
-        // display of the same size doesn't count (Codex review M1 #8).
-        let primaryHeight = CGDisplayBounds(CGMainDisplayID()).height
-        let f = geometry.screenFrame
-        let target = CGRect(x: f.minX, y: primaryHeight - f.maxY, width: f.width, height: f.height)
-        let full = list.contains { w in
-            guard (w[kCGWindowOwnerPID as String] as? pid_t) == pid, (w[kCGWindowLayer as String] as? Int) == 0,
-                  let d = w[kCGWindowBounds as String] as? NSDictionary,
-                  let b = CGRect(dictionaryRepresentation: d) else { return false }
-            return abs(b.minX - target.minX) < 1 && abs(b.minY - target.minY) < 1
-                && abs(b.width - target.width) < 1 && abs(b.height - target.height) < 1
+    func setFullScreen(_ full: Bool) {
+        guard full != machine.isFullScreen else { return }
+        if full {
+            panel.ignoresMouseEvents = true
+            panel.orderOut(nil)
+            fileDragWatcher?.stop()
+            pressed = false
+            scrollOwned = false
         }
-        if full != machine.isFullScreen { send(.fullScreenChanged(full)) }
+        send(.fullScreenChanged(full))
+        transitionHitSpec = nil
+        if !full {
+            panel.orderFrontRegardless()
+            updateMouseHandling()
+        }
     }
 
     /// Right-side occupancy from a complete scan or the measured system overflow boundary.
@@ -540,6 +520,7 @@ final class IslandController {
     /// 15 pt wide), so it still fits beside the « button on a crowded menu bar (user request).
     /// Everything else uses the general rules (≥ 36 pt wings, single wing ≥ 56 pt, otherwise the chin).
     private func measuredStyle() -> CompactStyle {
+        if geometry.isFloating { return .wings(leading: 50, trailing: 50) }
         guard let right = measuredRightMinX else { return .chin }   // nothing measured yet: never cover icons
         let g = geometry
         let leftMaxX = measuredLeftMaxX ?? g.notchRect.minX
@@ -580,6 +561,7 @@ final class IslandController {
             if machine.compactStyle != forced { send(.compactStyleChanged(forced)) }
             return
         }
+        guard !geometry.isFloating else { return }
         let g = geometry
         scanGeneration += 1
         let generation = scanGeneration
@@ -625,8 +607,7 @@ final class IslandController {
         if live { hub.startTimer(300) } else { hub.cancelTimer() }
     }
     func togglePinned() {
-        if presentation.isExpanded { send(.collapseTapped) }
-        else { send(.click(CGPoint(x: spec.frame.midX, y: spec.frame.midY))) }
+        send(.togglePinned)
     }
 }
 

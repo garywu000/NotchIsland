@@ -37,6 +37,7 @@ public extension TransientKind {
 public enum IslandInput: Sendable, Equatable {
     case pointerMoved(CGPoint, time: TimeInterval, buttonsDown: Bool)
     case click(CGPoint)
+    case togglePinned
     case backgroundTapped
     case collapseTapped
     case escape
@@ -135,6 +136,22 @@ public struct IslandStateMachine: Sendable {
             }
             return effects
         }
+        if case let .fullScreenChanged(full) = input {
+            guard full != isFullScreen else { return [] }
+            isFullScreen = full
+            dragPrevious = nil
+            gesture = nil
+            pointer = nil
+            return close()
+        }
+        if isFullScreen {
+            switch input {
+            case .activityChanged(let live): hasLiveActivity = live
+            case .compactStyleChanged(let style): compactStyle = style
+            default: break
+            }
+            return []
+        }
         if presentation == .dropTarget {
             switch input {
             case .fileDragExited, .escape:
@@ -148,8 +165,6 @@ public struct IslandStateMachine: Sendable {
                 return open(.pinned)
             case .activityChanged(let live):
                 hasLiveActivity = live
-            case .fullScreenChanged(let full):
-                isFullScreen = full
             case .compactStyleChanged(let style):
                 compactStyle = style
             default: break
@@ -186,6 +201,7 @@ public struct IslandStateMachine: Sendable {
         case let .scroll(dx, dy, phase):
             return scroll(dx: dx, dy: dy, phase: phase)
         case let .selectTab(tab):
+            guard geometry.tabs.contains(tab) else { return [] }
             lastTab = tab
             if case let .expanded(mode, _) = presentation {
                 presentation = .expanded(mode, tab)
@@ -228,15 +244,10 @@ public struct IslandStateMachine: Sendable {
             if presentation == .idle || presentation == .compact {
                 presentation = rest
             }
-        case let .fullScreenChanged(fullScreen):
-            isFullScreen = fullScreen
-            if case .transient = presentation { return [] }
-            if !isExpanded {
-                if fullScreen { return close() }
-                if presentation == .idle || presentation == .compact {
-                    presentation = rest
-                }
-            }
+        case .fullScreenChanged:
+            break
+        case .togglePinned:
+            return isExpanded ? close() : open(.pinned)
         case let .compactStyleChanged(style):
             compactStyle = style
         }
@@ -400,7 +411,7 @@ public struct IslandStateMachine: Sendable {
         case .horizontal:
             if case let .expanded(mode, tab) = presentation, abs(active.x) >= config.tabSwipeDistance {
                 active.committed = true
-                let tabs = ExpandedTab.allCases
+                let tabs = geometry.tabs
                 let index = tabs.firstIndex(of: tab)!
                 let nextIndex = max(0, min(tabs.count - 1, index + (active.x > 0 ? -1 : 1)))
                 if nextIndex != index {

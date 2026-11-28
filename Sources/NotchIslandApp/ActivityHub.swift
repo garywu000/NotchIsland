@@ -17,13 +17,19 @@ final class ActivityHub {
     private(set) var calendarAccess: CalendarAccess
     private(set) var calendarPromptDismissed: Bool
 
-    /// The island currently on screen. Key takeover only while there is one: without a visible island,
-    /// swallowing the keys would leave no feedback at all (Codex review M2 r2 #1).
-    @ObservationIgnored weak var island: IslandController? {
+    var islands: [IslandController] = [] {
         didSet {
             guard started else { return }
-            if island == nil { keys.stop() } else if !keys.isActive { keys.start() }
+            if islands.isEmpty { keys.stop() }
+            else if oldValue.isEmpty { keys.start() }
         }
+    }
+    @ObservationIgnored var checkDisplayVisibility: (() -> Void)?
+    var shortcutAvailable = false
+    var notchedIsland: IslandController? { islands.first { !$0.geometry.isFloating } }
+    /// Address the display under the pointer. If it has no island, use the built-in one.
+    var island: IslandController? {
+        islands.first { $0.geometry.screenFrame.contains(NSEvent.mouseLocation) } ?? notchedIsland ?? islands.first
     }
     @ObservationIgnored private var started = false
     @ObservationIgnored private var nowPlaying: NowPlayingService?
@@ -58,6 +64,10 @@ final class ActivityHub {
         }
         // Volume/brightness keys: only taken over with Accessibility. Until then macOS shows its own HUD,
         // so ours stays quiet — never both at once (user: "eliminate the doubling up").
+        keys.shouldPassThrough = { [weak self] in
+            guard let island = self?.island else { return true }
+            return island.machine.isFullScreen || island.presentation == .dropTarget
+        }
         started = true
         if island != nil { keys.start() }
         listen(keys.interceptedEvents) { hub, e in
@@ -71,7 +81,7 @@ final class ActivityHub {
         }
         listen(bluetooth.batteryUpdates) { hub, event in
             if case let .bluetoothConnected(name, symbol, percent?) = event {
-                hub.island?.send(.bluetoothBatteryUpdated(name: name, symbol: symbol, percent: percent))
+                for island in hub.islands { island.send(.bluetoothBatteryUpdated(name: name, symbol: symbol, percent: percent)) }
             }
         }
         power.start(); bluetooth.start(); inputSource.start()
@@ -86,6 +96,7 @@ final class ActivityHub {
                 guard let self else { return }
                 // Accessibility granted while running → take over the keys without a relaunch.
                 if self.island != nil, !self.keys.isActive, AXIsProcessTrusted() { self.keys.start() }
+                self.checkDisplayVisibility?()
                 self.reconcileTimer()
                 self.reconcileCalendarAccess()
                 if CBManager.authorization == .allowedAlways { self.bluetooth.start() }
@@ -147,13 +158,11 @@ final class ActivityHub {
             if value.nowPlayingEnabled { nowPlaying?.start() }
             else { nowPlaying?.stop(); center.remove(.nowPlaying) }
         }
-        island?.applySettings(value)
+        for island in islands { island.applySettings(value) }
         changed()
     }
 
-    func setDropTargetActive(_ active: Bool) { keys.temporarilyPassthrough = active }
-
-    private func changed() { island?.activitiesChanged() }
+    private func changed() { for island in islands { island.activitiesChanged() } }
 
     // MARK: Actions (from the views)
 

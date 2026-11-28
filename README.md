@@ -4,7 +4,9 @@ Turns the MacBook Pro camera notch into a fluid, iPhone-style Dynamic Island: Li
 
 Native Swift 6 / SwiftUI + AppKit. macOS 27, notched MacBook Pro.
 
-> Status: **Milestones 0–3 done** (island, motion, live activities, pop-ups, menu bar tray). **Start with [`docs/HANDOFF.md`](docs/HANDOFF.md)** for the current state, architecture and the Milestone 4 plan.
+Press **⌥⌘N** to open or close the island while typing in another app. The shortcut targets the display under the pointer when it has an island. Enable **Show floating pill on external displays** in Settings to use the Now and Shelf tabs on a second screen or in clamshell mode. The overlay hides on a display in full screen and returns when you leave it.
+
+Drag files onto the island to collect them in Shelf. Drag a file out to attach it elsewhere, or choose AirDrop from its context menu. Open Settings or the permission guide from the menu bar icon.
 
 ## Build
 

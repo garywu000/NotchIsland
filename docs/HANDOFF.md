@@ -6,6 +6,14 @@ Read this file first, then `README.md`, then the task folder of the milestone yo
 
 ---
 
+## Milestone 4 update
+
+The M4 branch implements the file shelf, live Settings, onboarding, ⌥⌘N and an optional floating pill on each external display. The MacBook keeps the Menu Bar tab and its divider. Every display shares the same timer and file shelf. Full-screen Spaces hide their panel and release its input handling. Live activities resume on return to the desktop.
+
+The idle hardware notch now draws zero overlay pixels. Flush compact wings omit the rim. On the 14-inch MacBook at 2× backing scale, the compact fill ends at the 64-pixel boundary reported by AppKit. The live checks covered native full-screen entry and exit, focus during pinning, shortcut registration and callback delivery, virtual external-display connection and removal, and Quick Look and file-URL transfer with a sample file. All 217 automated tests passed. Fifty open/close cycles preserved focus. Instruments failed to finalize that trace, so a hitch count remains unverified.
+
+The handoff below records the earlier M3 baseline and M4 plan.
+
 ## 1. Status
 
 | Milestone | What | State |

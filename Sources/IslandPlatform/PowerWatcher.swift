@@ -6,11 +6,11 @@ struct PowerReading {
     let onAC: Bool
     let percent: Int
     var isCharging: Bool? = nil
-    var isCharged = false
+    var isCharged: Bool? = nil
 
     fileprivate var chargerState: ChargerState? {
         guard onAC else { return nil }
-        if percent == 100 || isCharged { return .full }
+        if percent == 100 || isCharged == true { return .full }
         if let isCharging { return isCharging ? .charging : .holding }
         return nil
     }
@@ -58,10 +58,12 @@ struct PowerTransitions {
         let settling = pluggedInAt.map { now.timeIntervalSince($0) < Self.plugInGrace } ?? false
         // During the grace period a "holding" reading is neither announced nor confirmed.
         let holdingTooEarly = settling && reading.chargerState == .holding
+        // Some batteries omit IsCharged between two full readings below 100%.
+        let uncertainFull = confirmedChargerState == .full && reading.isCharged == nil && reading.chargerState == .holding
         var changes = reading.changes(from: previous, confirmedChargerState: confirmedChargerState)
-        if holdingTooEarly { changes.removeAll { if case .notCharging = $0 { true } else { false } } }
+        if holdingTooEarly || uncertainFull { changes.removeAll { if case .notCharging = $0 { true } else { false } } }
         if !reading.onAC { confirmedChargerState = nil }
-        else if let state = reading.chargerState, !holdingTooEarly { confirmedChargerState = state }
+        else if let state = reading.chargerState, !holdingTooEarly, !uncertainFull { confirmedChargerState = state }
         previous = reading
         return changes
     }
@@ -109,7 +111,7 @@ public final class PowerWatcher {
                   max > 0, (0...max).contains(current) else { continue }
             let reading = PowerReading(onAC: state == kIOPSACPowerValue, percent: current * 100 / max,
                                        isCharging: data[kIOPSIsChargingKey] as? Bool,
-                                       isCharged: data[kIOPSIsChargedKey] as? Bool ?? false)
+                                       isCharged: data[kIOPSIsChargedKey] as? Bool)
             for change in transitions.update(reading) { stream.continuation.yield(change) }
             return
         }

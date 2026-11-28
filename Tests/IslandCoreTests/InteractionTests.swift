@@ -229,7 +229,7 @@ private func hoverOpen(_ m: inout IslandStateMachine) {
     #expect(m.presentation == .idle)
 }
 
-@Test func r14FullScreenSuppressesHoverButClickAndSwipeStillWork() throws {
+@Test func r14FullScreenSuppressesHoverClickAndSwipe() throws {
     var m = try machine()
     _ = m.send(.activityChanged(isLive: true))
     _ = m.send(.pointerMoved(inside, time: 0, buttonsDown: false))
@@ -238,18 +238,18 @@ private func hoverOpen(_ m: inout IslandStateMachine) {
     #expect(m.isFullScreen && m.hasLiveActivity)
     #expect(m.send(.pointerMoved(inside, time: 1, buttonsDown: false)).isEmpty)
     #expect(m.send(.timerFired(.dwellOpen)).isEmpty)
-    #expect(m.send(.click(inside)) == [.haptic(.levelChange)])
+    #expect(m.send(.click(inside)).isEmpty)
     _ = m.send(.escape)
     #expect(m.presentation == .idle)
-    #expect(m.send(.scroll(dx: 0, dy: 40, phase: .began)) == [.haptic(.alignment)])
-    #expect(m.presentation == .expanded(.pinned, .now))
+    #expect(m.send(.scroll(dx: 0, dy: 40, phase: .began)).isEmpty)
+    #expect(m.presentation == .idle)
     _ = m.send(.collapseTapped)
     #expect(m.presentation == .idle)
     _ = m.send(.fullScreenChanged(false))
     #expect(m.presentation == .compact)
 }
 
-@Test func r14FullScreenCancelsFastSettleAndLeavesExpandedOpen() throws {
+@Test func r14FullScreenCancelsFastSettleAndClosesPinnedIsland() throws {
     var m = try machine()
     _ = m.send(.pointerMoved(outside, time: 0, buttonsDown: false))
     _ = m.send(.pointerMoved(inside, time: 0.01, buttonsDown: false))
@@ -257,8 +257,10 @@ private func hoverOpen(_ m: inout IslandStateMachine) {
     #expect(m.send(.timerFired(.settle)).isEmpty)
     _ = m.send(.click(inside))
     #expect(m.send(.fullScreenChanged(false)).isEmpty)
-    #expect(m.send(.fullScreenChanged(true)).isEmpty)
+    _ = m.send(.togglePinned)
     #expect(m.presentation == .expanded(.pinned, .now))
+    #expect(m.send(.fullScreenChanged(true)).isEmpty)
+    #expect(m.presentation == .idle)
 }
 
 @Test func compactStyleUpdatesCurrentSpecAndCustomConfigDrivesTimers() throws {
@@ -353,4 +355,31 @@ private func hoverOpen(_ m: inout IslandStateMachine) {
     _ = m.send(.preferencesChanged(settings.interaction, disabledPopups: settings.disabledPopups))
     #expect(m.presentation == .idle)
     #expect(m.currentTransient == nil)
+}
+
+@Test func shortcutOpensOverPassiveHUDAndNeverDismissesADragIntoAnotherTab() throws {
+    var m = try machine()
+    _ = m.send(.selectTab(.shelf))
+    _ = m.send(.transient(.timerFinished(label: "Tea")))
+    #expect(m.send(.togglePinned) == [.cancel(.transientExpire)])
+    #expect(m.presentation == .expanded(.pinned, .shelf))
+    _ = m.send(.togglePinned)
+    #expect(m.presentation == .idle)
+    _ = m.send(.fileDragApproached)
+    _ = m.send(.togglePinned)
+    #expect(m.presentation == .dropTarget)
+    _ = m.send(.fullScreenChanged(true))
+    _ = m.send(.filesDropped)
+    _ = m.send(.fileDragApproached)
+    #expect(m.presentation == .idle)
+}
+
+@Test func floatingIslandSwipesDirectlyBetweenNowAndShelf() {
+    let g = NotchGeometry(floatingOn: CGRect(x: 0, y: 0, width: 1920, height: 1080), menuBarInset: 24)
+    var m = IslandStateMachine(geometry: g)
+    _ = m.send(.togglePinned)
+    _ = m.send(.scroll(dx: -60, dy: 0, phase: .began))
+    #expect(m.presentation == .expanded(.pinned, .shelf))
+    _ = m.send(.selectTab(.menuBar))
+    #expect(m.presentation == .expanded(.pinned, .shelf))
 }

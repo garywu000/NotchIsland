@@ -210,3 +210,13 @@ import Testing
     #expect(t.update(PowerReading(onAC: true, percent: 80, isCharging: false), now: start + 40) == [.notCharging(percent: 80)])
     #expect(t.update(PowerReading(onAC: true, percent: 80, isCharging: false), now: start + 50).isEmpty)
 }
+
+@Test func chargedFlagGapBelowOneHundredDoesNotAnnounceAFalseHold() {
+    var transitions = PowerTransitions()
+    let full = PowerReading(onAC: true, percent: 97, isCharging: false, isCharged: true)
+    _ = transitions.update(full)
+    #expect(transitions.update(PowerReading(onAC: true, percent: 97, isCharging: false)).isEmpty)
+    #expect(transitions.update(full).isEmpty)
+    let hold = PowerReading(onAC: true, percent: 97, isCharging: false, isCharged: false)
+    #expect(transitions.update(hold) == [.notCharging(percent: 97)])
+}

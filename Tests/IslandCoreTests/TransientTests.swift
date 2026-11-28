@@ -75,17 +75,13 @@ private let done = TransientEvent.timerFinished(label: "Focus")
     #expect(m.presentation == .idle)
 }
 
-@Test func t6FullScreenAllowsPopupsAndPointerMovementCannotStartDwellOrDismiss() throws {
+@Test func fullScreenDiscardsNewAndPendingPopups() throws {
     var m = IslandStateMachine(geometry: try milestoneGeometry())
     _ = m.send(.activityChanged(isLive: true))
-    _ = m.send(.fullScreenChanged(true))
     _ = m.send(.transient(volume))
-    for fullScreen in [true, false, true] {
-        #expect(m.send(.fullScreenChanged(fullScreen)).isEmpty)
-        #expect(m.send(.pointerMoved(inside, time: 1, buttonsDown: false)).isEmpty)
-        #expect(m.send(.pointerMoved(outside, time: 2, buttonsDown: true)).isEmpty)
-        #expect(m.presentation == .transient(.volume))
-    }
+    #expect(m.send(.fullScreenChanged(true)) == [.cancel(.transientExpire)])
+    #expect(m.send(.transient(volume)).isEmpty)
+    #expect(m.currentTransient == nil)
     #expect(m.send(.timerFired(.transientExpire)).isEmpty)
     #expect(m.presentation == .idle)
     _ = m.send(.fullScreenChanged(false))
