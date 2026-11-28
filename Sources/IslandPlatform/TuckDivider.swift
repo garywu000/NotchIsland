@@ -3,7 +3,7 @@ import AppKit
 @MainActor
 public final class TuckDivider {
     nonisolated static let dividerTitle = "│"
-    private static let compactLength: CGFloat = 8
+    private static let compactLength: CGFloat = 14   // grabbable with ⌘-drag (Gemini design review #3)
     private static let tuckedLength: CGFloat = 10_000
     private static let preferenceKey = "TuckEnabled"
 
