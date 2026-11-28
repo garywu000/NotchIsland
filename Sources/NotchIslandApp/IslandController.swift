@@ -71,6 +71,8 @@ final class IslandController {
     /// Live activities, pop-ups and the services behind them (M2). Owned by the app delegate so a
     /// running timer survives the notched display going away.
     let hub: ActivityHub
+    /// The Menu Bar tab's model (M3).
+    let tray = TrayController()
 
     /// Menu bar blur beside the island: fully when expanded, a little while it notices the pointer or is pressed.
     var veilIntensity: CGFloat {
@@ -123,6 +125,7 @@ final class IslandController {
         refreshMenuBarLayout()
         playLaunchPulse()
         hub.island = self
+        tray.attach(self)
         activitiesChanged()
     }
 
@@ -338,8 +341,10 @@ final class IslandController {
                 guard let self else { return }
                 let onIsland = self.pointerOverIsland
                 if e.type == .rightMouseDown || e.type == .otherMouseDown {
-                    // Other buttons on the island just cancel a pending dwell (Codex r2 #7).
+                    // Other buttons on the island just cancel a pending dwell (Codex r2 #7); a right-click on an
+                    // expanded island pins it so a context menu can't lose it to hover-close (M3 review #9).
                     self.send(.pointerMoved(NSEvent.mouseLocation, time: uptime(), buttonsDown: true))
+                    if onIsland, self.presentation.isExpanded { self.send(.backgroundTapped) }
                     return
                 }
                 if e.type == .leftMouseDown {
@@ -370,7 +375,9 @@ final class IslandController {
             let sign: CGFloat = e.isDirectionInvertedFromDevice ? 1 : -1   // dy > 0 = fingers moving down
             let consumed: Bool = MainActor.assumeIsolated {
                 guard let self else { return false }
-                if phase == .began { self.scrollOwned = e.window === self.panel && self.pointerOverIsland }
+                // In the Menu Bar tab two-finger scrolling belongs to the icon list (review decision #1).
+                let listScrolls = self.presentation == .expanded(.pinned, .menuBar) || self.presentation == .expanded(.hover, .menuBar)
+                if phase == .began { self.scrollOwned = e.window === self.panel && self.pointerOverIsland && !listScrolls }
                 guard self.scrollOwned else { return false }
                 self.send(.scroll(dx: e.scrollingDeltaX * sign, dy: e.scrollingDeltaY * sign, phase: phase))
                 if phase == .ended || phase == .cancelled { self.scrollOwned = false }
@@ -449,7 +456,8 @@ final class IslandController {
         scanGeneration += 1
         sticky?.invalidate()
         sticky = nil
-        if hub.island === self { hub.island = nil }   // the hub (and its timers) keeps running
+        if hub.island === self { hub.island = nil }
+        tray.detach()   // the hub (and its timers) keeps running
         panel.orderOut(nil)
         panel.contentView = nil
     }

@@ -2,7 +2,7 @@ import AppKit
 import IslandCore
 import SwiftUI
 
-/// Every SF Symbol name referenced by Milestone 2 views (verified by unit tests).
+/// Every SF Symbol name referenced by Milestone 2 & 3 views (verified by unit tests).
 enum MediaSymbols {
     static let musicNote = "music.note"
     static let previous = "backward.fill"
@@ -20,18 +20,36 @@ enum MediaSymbols {
     static let sunMax = "sun.max.fill"
     static let bolt = "bolt.fill"
     static let battery100 = "battery.100percent"
+    static let battery100Bolt = "battery.100percent.bolt"
     static let battery75 = "battery.75percent"
     static let battery50 = "battery.50percent"
     static let battery25 = "battery.25percent"
     static let battery0 = "battery.0percent"
+    static let powerplug = "powerplug.fill"
     static let bluetoothFallback = "dot.radiowaves.left.and.right"
+    static let wifi = "wifi"
+    static let clock = "clock"
+    static let controlCenter = "switch.2"
+    static let focus = "moon.fill"
+    static let inputMenu = "keyboard"
+    static let siri = "waveform"
+    static let spotlight = "magnifyingglass"
+    static let display = "rectangle.on.rectangle"
+    static let appDashed = "app.dashed"
+    static let menuBar = "menubar.rectangle"
+    static let lockShield = "lock.shield"
+    static let checkmarkCircle = "checkmark.circle"
+    static let chevronRight = "chevron.right"
+    static let chevronDown = "chevron.down"
 
     static let all: [String] = [
         musicNote, previous, play, pause, next, timer, close, calendar,
         speakerMuted, speakerWave1, speakerWave2, speakerWave3,
         sunMin, sunMax, bolt,
-        battery100, battery75, battery50, battery25, battery0,
-        bluetoothFallback,
+        battery100, battery100Bolt, battery75, battery50, battery25, battery0,
+        powerplug, bluetoothFallback,
+        wifi, clock, controlCenter, focus, inputMenu, siri, spotlight, display,
+        appDashed, menuBar, lockShield, checkmarkCircle, chevronRight, chevronDown,
     ]
 
     static func battery(for percent: Int) -> String {

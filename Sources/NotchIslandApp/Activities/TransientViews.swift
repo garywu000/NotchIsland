@@ -33,7 +33,7 @@ struct TransientBanner: View {
     private var bannerWidth: CGFloat {
         switch event.kind {
         case .volume, .brightness: 240
-        default: 288
+        default: 244
         }
     }
 
@@ -63,6 +63,15 @@ enum TransientAnnouncement {
         case let .charging(isCharging, percent):
             let pct = min(max(0, percent), 100)
             return isCharging ? "Charging, \(pct) percent" : "On Battery, \(pct) percent"
+
+        case let .notice(title, _): return title
+        case let .fullyCharged(percent):
+            let pct = min(max(0, percent), 100)
+            return "Fully Charged, \(pct) percent"
+
+        case let .notCharging(percent):
+            let pct = min(max(0, percent), 100)
+            return "Not Charging, \(pct) percent"
 
         case let .lowBattery(percent):
             return "Low Battery, \(min(max(0, percent), 100)) percent"
@@ -104,6 +113,16 @@ private struct TransientContentRow: View {
                 brightnessRow(level: level)
             case let .charging(isCharging, percent):
                 chargingRow(isCharging: isCharging, percent: percent)
+            case let .notice(title, symbol):   // added by Claude (M3 review #5)
+                HStack(spacing: 8) {
+                    Image(systemName: symbol).font(.system(size: 15, weight: .semibold)).foregroundStyle(.white.opacity(0.85))
+                    Text(title).font(.system(size: 13, weight: .semibold)).foregroundStyle(.white).lineLimit(1)
+                    Spacer(minLength: 0)
+                }
+            case let .fullyCharged(percent):
+                fullyChargedRow(percent: percent)
+            case let .notCharging(percent):
+                notChargingRow(percent: percent)
             case let .lowBattery(percent):
                 lowBatteryRow(percent: percent)
             case let .bluetoothConnected(name, symbol, batteryPercent):
@@ -196,6 +215,50 @@ private struct TransientContentRow: View {
                 .font(.system(size: titleSize, weight: .semibold, design: .rounded))
                 .monospacedDigit()
                 .foregroundStyle(isCharging ? .green : .white.opacity(0.75))
+        }
+    }
+
+    private func fullyChargedRow(percent: Int) -> some View {
+        let pct = min(max(0, percent), 100)
+        return HStack(spacing: 8) {
+            Image(systemName: MediaSymbols.battery100Bolt)
+                .font(.system(size: compactBanner ? 13 : 16, weight: .medium))
+                .foregroundStyle(.green)
+                .frame(width: compactBanner ? 20 : 24)
+
+            Text("Fully Charged")
+                .font(.system(size: titleSize, weight: .semibold))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+
+            Spacer(minLength: 8)
+
+            Text("\(pct)%")
+                .font(.system(size: titleSize, weight: .semibold, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(.green)
+        }
+    }
+
+    private func notChargingRow(percent: Int) -> some View {
+        let pct = min(max(0, percent), 100)
+        return HStack(spacing: 8) {
+            Image(systemName: MediaSymbols.powerplug)
+                .font(.system(size: compactBanner ? 13 : 15.5, weight: .medium))
+                .foregroundStyle(.white)
+                .frame(width: iconSlotWidth)
+
+            Text("Not Charging")
+                .font(.system(size: titleSize, weight: .semibold))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+
+            Spacer(minLength: 8)
+
+            Text("\(pct)%")
+                .font(.system(size: titleSize, weight: .semibold, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(.white.opacity(0.75))
         }
     }
 

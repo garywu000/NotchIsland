@@ -48,6 +48,30 @@ public enum MenuBarLayout {
         return visibility
     }
 
+    public static func trayItems(_ items: [MenuBarItemFrame], divider: CGRect?, tucking: Bool,
+                                 geometry: NotchGeometry, titles: [String: String],
+                                 bundleIDs: [String: String?]) -> [TrayItem] {
+        let visibility = classify(items, geometry: geometry)
+        var groups: [TrayPlacement: [TrayItem]] = [:]
+        for item in items.sorted(by: { $0.frame.minX < $1.frame.minX }) {
+            guard !item.isOverflowButton, item.frame != divider else { continue }
+            let placement: TrayPlacement
+            // Deliberate tucking takes precedence over macOS overflow.
+            if tucking, let divider, item.frame.maxX <= divider.minX,
+               item.frame.minX >= geometry.notchRect.maxX {
+                placement = .tucked
+            } else if visibility[item.id] == .hiddenBehindOverflow || visibility[item.id] == .hiddenByNotch {
+                placement = .hiddenByMacOS
+            } else {
+                placement = .visible
+            }
+            groups[placement, default: []].append(TrayItem(
+                id: item.id, owner: item.owner, bundleID: bundleIDs[item.id] ?? nil,
+                title: titles[item.id] ?? "", frame: item.frame, placement: placement))
+        }
+        return [TrayPlacement.hiddenByMacOS, .tucked, .visible].flatMap { groups[$0] ?? [] }
+    }
+
     /// Left edge of the left-most visible item right of the notch.
     public static func rightOccupancy(_ items: [MenuBarItemFrame], geometry: NotchGeometry) -> CGFloat? {
         let visibility = classify(items, geometry: geometry)

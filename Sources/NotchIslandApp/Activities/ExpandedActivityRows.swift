@@ -5,6 +5,7 @@ struct NowTabActions {
     var send: (MediaCommand) -> Void
     var openApp: (String) -> Void
     var startTimer: (TimeInterval) -> Void
+    var pauseResumeTimer: () -> Void = {}
     var cancelTimer: () -> Void
     var join: (URL) -> Void
     var openCalendar: () -> Void
@@ -40,10 +41,17 @@ struct NowTabView: View {
                         interacted: actions.interacted
                     )
                 case let .timer(info):
-                    TimerRow(info: info) {
-                        actions.interacted()
-                        actions.cancelTimer()
-                    }
+                    TimerRow(
+                        info: info,
+                        onPauseResume: {
+                            actions.interacted()
+                            actions.pauseResumeTimer()
+                        },
+                        onCancel: {
+                            actions.interacted()
+                            actions.cancelTimer()
+                        }
+                    )
                 case let .upcomingEvent(info):
                     EventRow(
                         info: info,
@@ -118,48 +126,88 @@ private struct NothingPlayingSlot: View {
 
 struct TimerRow: View {
     let info: TimerInfo
+    let onPauseResume: () -> Void
     let onCancel: () -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isPauseHovered = false
     @State private var isCancelHovered = false
 
-    init(info: TimerInfo, onCancel: @escaping () -> Void) {
+    init(info: TimerInfo, onPauseResume: @escaping () -> Void = {}, onCancel: @escaping () -> Void) {
         self.info = info
+        self.onPauseResume = onPauseResume
         self.onCancel = onCancel
     }
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 0.5)) { ctx in
-            let remaining = info.remaining(at: ctx.date)
-            let progress = info.totalDuration > 0 ? min(max(0, remaining / info.totalDuration), 1) : 0
-            let timeText = ActivityFormat.timerExpanded(remaining)
-            let title = info.label.isEmpty ? "Timer" : info.label
+        if info.isPaused {
+            rowContent(at: .now)
+        } else {
+            TimelineView(.periodic(from: .now, by: 0.5)) { ctx in
+                rowContent(at: ctx.date)
+            }
+        }
+    }
 
-            HStack(spacing: 10) {
-                ZStack {
-                    Circle()
-                        .stroke(Color.orange.opacity(0.24), lineWidth: 2)
-                    Circle()
-                        .trim(from: 0, to: progress)
-                        .stroke(Color.orange, style: StrokeStyle(lineWidth: 2, lineCap: .round))
-                        .rotationEffect(.degrees(-90))
-                    Image(systemName: MediaSymbols.timer)
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(.orange)
+    private func rowContent(at date: Date) -> some View {
+        let paused = info.isPaused
+        let remaining = info.remaining(at: date)
+        let progress = info.totalDuration > 0 ? min(max(0, remaining / info.totalDuration), 1) : 0
+        let timeText = ActivityFormat.timerExpanded(remaining)
+        let title = info.label.isEmpty ? "Timer" : info.label
+
+        return HStack(spacing: 10) {
+            ZStack {
+                Circle()
+                    .stroke(Color.orange.opacity(paused ? 0.18 : 0.24), lineWidth: 2)
+                Circle()
+                    .trim(from: 0, to: progress)
+                    .stroke(
+                        Color.orange.opacity(paused ? 0.55 : 1.0),
+                        style: StrokeStyle(lineWidth: 2, lineCap: .round)
+                    )
+                    .rotationEffect(.degrees(-90))
+                Image(systemName: paused ? MediaSymbols.pause : MediaSymbols.timer)
+                    .font(.system(size: paused ? 9.5 : 10.5, weight: .semibold))
+                    .foregroundStyle(Color.orange.opacity(paused ? 0.65 : 1.0))
+            }
+            .frame(width: 26, height: 26)
+            .accessibilityHidden(true)
+
+            Text(title)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(.white.opacity(paused ? 0.78 : 0.90))
+                .lineLimit(1)
+
+            Spacer(minLength: 8)
+
+            Text(timeText)
+                .font(.system(size: 22, weight: .semibold, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(Color.orange.opacity(paused ? 0.65 : 1.0))
+                .accessibilityLabel(paused ? "\(timeText) remaining, paused" : "\(timeText) remaining")
+
+            HStack(spacing: 2) {
+                Button(action: onPauseResume) {
+                    Image(systemName: paused ? MediaSymbols.play : MediaSymbols.pause)
+                        .font(.system(size: 10.5, weight: .bold))
+                        .foregroundStyle(paused ? Color.black : Color.orange)
+                        .offset(x: paused ? 0.75 : 0)
+                        .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
+                        .frame(width: 26, height: 26)
+                        .background(
+                            Circle().fill(
+                                paused
+                                    ? Color.orange.opacity(isPauseHovered ? 0.88 : 1.0)
+                                    : Color.orange.opacity(isPauseHovered ? 0.30 : 0.22)
+                            )
+                        )
+                        .frame(width: 30, height: 32)
+                        .contentShape(Rectangle())
                 }
-                .frame(width: 26, height: 26)
-                .accessibilityHidden(true)
-
-                Text(title)
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.90))
-                    .lineLimit(1)
-
-                Spacer(minLength: 8)
-
-                Text(timeText)
-                    .font(.system(size: 22, weight: .semibold, design: .rounded))
-                    .monospacedDigit()
-                    .foregroundStyle(.orange)
+                .buttonStyle(IslandPressButtonStyle())
+                .onHover { isPauseHovered = $0 }
+                .accessibilityLabel(paused ? "Resume \(title)" : "Pause \(title)")
 
                 Button(action: onCancel) {
                     Image(systemName: MediaSymbols.close)
@@ -167,19 +215,19 @@ struct TimerRow: View {
                         .foregroundStyle(.white)
                         .frame(width: 26, height: 26)
                         .background(Circle().fill(.white.opacity(isCancelHovered ? 0.24 : 0.16)))
-                        .frame(width: 32, height: 32)
+                        .frame(width: 30, height: 32)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(IslandPressButtonStyle())
                 .onHover { isCancelHovered = $0 }
                 .accessibilityLabel("Cancel \(title)")
             }
-            .padding(.leading, 10)
-            .padding(.trailing, 7)
-            .frame(height: 42)
-            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(.white.opacity(0.06)))
-            .accessibilityElement(children: .contain)
         }
+        .padding(.leading, 10)
+        .padding(.trailing, 6)
+        .frame(height: 42)
+        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(.white.opacity(0.06)))
+        .accessibilityElement(children: .contain)
     }
 }
 

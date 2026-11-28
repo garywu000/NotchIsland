@@ -128,3 +128,60 @@ import Testing
     #expect(BluetoothWatcher.sameDevice(name: "AirPods", address: "01-23-45-67-89-AB", otherName: "Other", otherAddress: "01:23:45:67:89:ab"))
     #expect(!BluetoothWatcher.sameDevice(name: "AirPods", address: "01-23-45-67-89-AB", otherName: "AirPods", otherAddress: "01:23:45:67:89:ac"))
 }
+
+@Test func powerAnnouncesFullAndHoldingOnlyOnTransitions() {
+    let charging = PowerReading(onAC: true, percent: 80, isCharging: true)
+    let holding = PowerReading(onAC: true, percent: 80, isCharging: false)
+    let full = PowerReading(onAC: true, percent: 100, isCharging: false)
+    let reportedFull = PowerReading(onAC: true, percent: 97, isCharging: false, isCharged: true)
+    let battery = PowerReading(onAC: false, percent: 80, isCharging: false)
+    #expect(holding.changes(from: nil).isEmpty)
+    #expect(full.changes(from: nil).isEmpty)
+    #expect(holding.changes(from: charging) == [.notCharging(percent: 80)])
+    #expect(PowerReading(onAC: true, percent: 79, isCharging: false).changes(from: holding).isEmpty)
+    #expect(charging.changes(from: holding).isEmpty)
+    #expect(full.changes(from: charging) == [.fullyCharged(percent: 100)])
+    #expect(reportedFull.changes(from: charging) == [.fullyCharged(percent: 97)])
+    #expect(full.changes(from: reportedFull).isEmpty)
+    #expect(battery.changes(from: holding) == [.charging(isCharging: false, percent: 80)])
+    #expect(holding.changes(from: battery) == [.charging(isCharging: true, percent: 80), .notCharging(percent: 80)])
+    #expect(PowerReading(onAC: true, percent: 80).changes(from: charging).isEmpty)
+}
+
+// Regression (user report): in Pinyin, switching apps re-announces the same input source — no pop-up.
+@Test func inputSourceSameIDIsNotAnnounced() {
+    #expect(!InputSourceWatcher.shouldAnnounce(newID: "com.apple.inputmethod.SCIM.ITABC",
+                                               previousID: "com.apple.inputmethod.SCIM.ITABC", sinceAppActivation: 5))
+}
+
+@Test func inputSourceChangeRightAfterAppSwitchIsAutomatic() {
+    #expect(!InputSourceWatcher.shouldAnnounce(newID: "com.apple.keylayout.US",
+                                               previousID: "com.apple.inputmethod.SCIM.ITABC", sinceAppActivation: 0.06))
+}
+
+@Test func inputSourceUserSwitchIsAnnounced() {
+    #expect(InputSourceWatcher.shouldAnnounce(newID: "com.apple.keylayout.US",
+                                              previousID: "com.apple.inputmethod.SCIM.ITABC", sinceAppActivation: 8))
+    #expect(!InputSourceWatcher.shouldAnnounce(newID: "com.apple.keylayout.US", previousID: nil, sinceAppActivation: 8))
+}
+
+@Test func powerPreservesConfirmedChargerStateAcrossUnavailableReadings() {
+    var transitions = PowerTransitions()
+    let charging = PowerReading(onAC: true, percent: 80, isCharging: true)
+    let holding = PowerReading(onAC: true, percent: 80, isCharging: false)
+    let unknown = PowerReading(onAC: true, percent: 79)
+    #expect(transitions.update(charging).isEmpty)
+    #expect(transitions.update(holding) == [.notCharging(percent: 80)])
+    #expect(transitions.update(unknown).isEmpty)
+    #expect(transitions.update(unknown).isEmpty)
+    #expect(transitions.update(holding).isEmpty)
+    #expect(transitions.update(charging).isEmpty)
+    #expect(transitions.update(unknown).isEmpty)
+    #expect(transitions.update(holding) == [.notCharging(percent: 80)])
+    let reportedFull = PowerReading(onAC: true, percent: 97, isCharging: false, isCharged: true)
+    #expect(transitions.update(reportedFull) == [.fullyCharged(percent: 97)])
+    #expect(transitions.update(PowerReading(onAC: true, percent: 97)).isEmpty)
+    #expect(transitions.update(reportedFull).isEmpty)
+    #expect(transitions.update(PowerReading(onAC: false, percent: 97)) == [.charging(isCharging: false, percent: 97)])
+    #expect(transitions.update(holding) == [.charging(isCharging: true, percent: 80), .notCharging(percent: 80)])
+}

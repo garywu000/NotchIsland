@@ -1,3 +1,4 @@
+import ApplicationServices
 import IslandCore
 import Testing
 @testable import IslandPlatform
@@ -25,4 +26,82 @@ import Testing
     #expect(!service.isActive)
     service.stop()
     #expect(!service.isActive)
+}
+
+@MainActor
+private final class FakeTrust: TrustProvider {
+    var trusted = false
+    func isTrusted() -> Bool { trusted }
+}
+
+@MainActor
+private final class FakeTap: EventTap {
+    var isValid = true
+    var isEnabled = false
+    func enable() { isEnabled = true }
+    func invalidate() { isValid = false; isEnabled = false }
+}
+
+@MainActor
+private final class FakeTapFactory: EventTapFactory {
+    var taps: [FakeTap] = []
+    var fail = false
+
+    func create(callback: CGEventTapCallBack, context: UnsafeMutableRawPointer) -> (any EventTap)? {
+        guard !fail else { return nil }
+        let tap = FakeTap()
+        taps.append(tap)
+        return tap
+    }
+}
+
+@MainActor @Test func hudReconcilesRevocationAndRegrant() {
+    let trust = FakeTrust()
+    let factory = FakeTapFactory()
+    let service = HUDKeyService(trustProvider: trust, tapFactory: factory)
+    defer { service.stop() }
+    #expect(!service.start())
+    #expect(factory.taps.isEmpty)
+
+    trust.trusted = true
+    service.refreshTapStatus()
+    #expect(service.isActive)
+    #expect(factory.taps.count == 1)
+
+    trust.trusted = false
+    #expect(!service.isActive)
+    service.refreshTapStatus()
+    #expect(factory.taps.first?.isValid == false)
+
+    trust.trusted = true
+    service.refreshTapStatus()
+    #expect(service.isActive)
+    #expect(factory.taps.count == 2)
+    service.stop()
+    #expect(!service.isActive)
+    service.refreshTapStatus()
+    #expect(factory.taps.count == 2)
+}
+
+@MainActor @Test func hudRetriesFailedAndDisabledTaps() {
+    let trust = FakeTrust()
+    trust.trusted = true
+    let factory = FakeTapFactory()
+    factory.fail = true
+    let service = HUDKeyService(trustProvider: trust, tapFactory: factory)
+    defer { service.stop() }
+    #expect(!service.start())
+    factory.fail = false
+    service.refreshTapStatus()
+    #expect(service.isActive)
+    factory.taps.first?.isEnabled = false
+    #expect(!service.isActive)
+    service.refreshTapStatus()
+    #expect(service.isActive)
+    #expect(factory.taps.count == 1)
+    factory.taps.first?.invalidate()
+    #expect(!service.isActive)
+    service.refreshTapStatus()
+    #expect(service.isActive)
+    #expect(factory.taps.count == 2)
 }

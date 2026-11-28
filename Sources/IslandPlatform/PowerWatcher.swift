@@ -5,16 +5,53 @@ import IslandCore
 struct PowerReading {
     let onAC: Bool
     let percent: Int
+    var isCharging: Bool? = nil
+    var isCharged = false
+
+    fileprivate var chargerState: ChargerState? {
+        guard onAC else { return nil }
+        if percent == 100 || isCharged { return .full }
+        if let isCharging { return isCharging ? .charging : .holding }
+        return nil
+    }
+
+    fileprivate enum ChargerState { case full, holding, charging }
 
     func changes(from previous: Self?) -> [TransientEvent] {
+        changes(from: previous, confirmedChargerState: previous?.chargerState)
+    }
+
+    fileprivate func changes(from previous: Self?, confirmedChargerState: ChargerState?) -> [TransientEvent] {
         guard let previous else { return [] }
         var changes: [TransientEvent] = []
         if onAC != previous.onAC {
             changes.append(.charging(isCharging: onAC, percent: percent))
         }
+        if chargerState != confirmedChargerState {
+            switch chargerState {
+            case .full: changes.append(.fullyCharged(percent: percent))
+            case .holding: changes.append(.notCharging(percent: percent))
+            case .charging, nil: break
+            }
+        }
         if !onAC && [20, 10, 5].contains(where: { previous.percent > $0 && percent <= $0 }) {
             changes.append(.lowBattery(percent: percent))
         }
+        return changes
+    }
+}
+
+/// Keep source/percentage readings current while retaining confirmed charger telemetry
+/// throughout an AC session. Unplugging resets the charger-state baseline.
+struct PowerTransitions {
+    private var previous: PowerReading?
+    private var confirmedChargerState: PowerReading.ChargerState?
+
+    mutating func update(_ reading: PowerReading) -> [TransientEvent] {
+        let changes = reading.changes(from: previous, confirmedChargerState: confirmedChargerState)
+        if !reading.onAC { confirmedChargerState = nil }
+        else if let state = reading.chargerState { confirmedChargerState = state }
+        previous = reading
         return changes
     }
 }
@@ -24,7 +61,7 @@ public final class PowerWatcher {
     private let stream = AsyncStream<TransientEvent>.makeStream()
     public var events: AsyncStream<TransientEvent> { stream.stream }
     private var source: CFRunLoopSource?
-    private var previous: PowerReading?
+    private var transitions = PowerTransitions()
 
     public init() {}
 
@@ -45,7 +82,7 @@ public final class PowerWatcher {
     public func stop() {
         if let source { CFRunLoopSourceInvalidate(source) }
         source = nil
-        previous = nil
+        transitions = PowerTransitions()
     }
 
     isolated deinit { stop(); stream.continuation.finish() }
@@ -59,9 +96,10 @@ public final class PowerWatcher {
                   let state = data[kIOPSPowerSourceStateKey] as? String, [kIOPSACPowerValue, kIOPSBatteryPowerValue].contains(state),
                   let current = data[kIOPSCurrentCapacityKey] as? Int, let max = data[kIOPSMaxCapacityKey] as? Int,
                   max > 0, (0...max).contains(current) else { continue }
-            let reading = PowerReading(onAC: state == kIOPSACPowerValue, percent: current * 100 / max)
-            for change in reading.changes(from: previous) { stream.continuation.yield(change) }
-            previous = reading
+            let reading = PowerReading(onAC: state == kIOPSACPowerValue, percent: current * 100 / max,
+                                       isCharging: data[kIOPSIsChargingKey] as? Bool,
+                                       isCharged: data[kIOPSIsChargedKey] as? Bool ?? false)
+            for change in transitions.update(reading) { stream.continuation.yield(change) }
             return
         }
     }

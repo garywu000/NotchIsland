@@ -19,7 +19,7 @@ public struct ActivityCenter: Sendable, Equatable {
     }
 
     public func primary(now: Date) -> LiveActivity? {
-        if case let .timer(timer) = activities[.timer], timer.remaining(at: now) > 0 {
+        if case let .timer(timer) = activities[.timer], !timer.isPaused, timer.remaining(at: now) > 0 {
             return .timer(timer)
         }
 
@@ -33,6 +33,10 @@ public struct ActivityCenter: Sendable, Equatable {
         if case let .upcomingEvent(event) = activities[.upcomingEvent],
            (-900 ..< -300).contains(now.timeIntervalSince(event.start)) {
             return .upcomingEvent(event)
+        }
+        if case let .timer(timer) = activities[.timer], timer.isPaused, timer.remaining(at: now) > 0,
+           let pausedAt = timer.pausedAt, (0..<30).contains(now.timeIntervalSince(pausedAt)) {
+            return .timer(timer)
         }
         if let pausedAt, (0..<30).contains(now.timeIntervalSince(pausedAt)) {
             return activities[.nowPlaying]
