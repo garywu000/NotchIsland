@@ -90,9 +90,14 @@ import Testing
     var value: AppSettings.ScreenshotDefaults
     var reloads = 0
     var rejectWrites = false
+    var partialFailure = false
     init(_ value: AppSettings.ScreenshotDefaults) { self.value = value }
     func read() -> AppSettings.ScreenshotDefaults { value }
     func write(_ value: AppSettings.ScreenshotDefaults) -> Bool {
+        if partialFailure {
+            self.value = .init(location: "/tmp/partially-changed", showThumbnail: false)
+            return false
+        }
         guard !rejectWrites else { return false }
         self.value = value
         return true
@@ -223,10 +228,15 @@ import Testing
     let second = ClipboardHistoryService.SourceApp(pid: 13, bundleID: "com.example.second")
     let item = NSPasteboardItem()
     item.setString("Secret", forType: .string)
-    func process(_ app: ClipboardHistoryService.SourceApp) {
-        service.processChange(frontmost: app) { source in
-            service.capture(items: [item], source: source)
-        }
+    var app = first
+    var count = 0
+    service.frontmostSource = { app }
+    service.pasteboardChangeCount = { count }
+    service.readPasteboardItems = { [item] }
+    func process(_ source: ClipboardHistoryService.SourceApp) {
+        app = source
+        count += 1
+        service.poll()
     }
     service.resetSources(excluded)
     service.recordActivation(first)
@@ -344,4 +354,265 @@ import Testing
     tags.tagNames = ["Kept"]
     try tagged.setResourceValues(tags)
     #expect(service.isKept(other))
+}
+
+@Test @MainActor func m5ClipboardCaptureRevalidatesGenerationAndSource() {
+    let service = ClipboardHistoryService(directory: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+    let allowed = ClipboardHistoryService.SourceApp(pid: 100, bundleID: "com.example.allowed")
+    let excluded = ClipboardHistoryService.SourceApp(pid: 101, bundleID: "com.1password.1password")
+    var app = allowed
+    var count = 1
+    service.frontmostSource = { app }
+    service.pasteboardChangeCount = { count }
+    service.resetSources(allowed)
+    let item = NSPasteboardItem()
+    item.setString("secret", forType: .string)
+    service.readPasteboardItems = {
+        // The app switches before its activation notification is delivered.
+        app = excluded
+        return [item]
+    }
+    service.poll()
+    #expect(service.entries.isEmpty)
+    service.recordActivation(excluded)
+
+    app = allowed
+    service.resetSources(allowed)
+    count = 2
+    service.readPasteboardItems = {
+        count = 3
+        return [item]
+    }
+    service.poll()
+    #expect(service.entries.isEmpty)
+    let safe = NSPasteboardItem()
+    safe.setString("new generation", forType: .string)
+    service.readPasteboardItems = { [safe] }
+    service.poll()
+    #expect(service.entries.map(\.preview) == ["new generation"])
+
+    count = 4
+    service.readPasteboardItems = {
+        // An excluded app activates and leaves during the read, with the same final PID.
+        service.recordActivation(excluded)
+        service.recordActivation(allowed)
+        return [item]
+    }
+    service.poll()
+    #expect(service.entries.map(\.preview) == ["new generation"])
+}
+
+private final class FakeCameraSession: @unchecked Sendable {
+    private let lock = NSLock()
+    private var running = false
+    private var starts = 0
+    private var stops = 0
+    var snapshot: (running: Bool, starts: Int, stops: Int) {
+        lock.withLock { (running, starts, stops) }
+    }
+    func start() { lock.withLock { running = true; starts += 1 } }
+    func stop() { lock.withLock { running = false; stops += 1 } }
+}
+
+@Test @MainActor func m5CameraQueuedStartAfterCollapse() async {
+    let queue = DispatchQueue(label: "test.camera.delayed")
+    let session = FakeCameraSession()
+    let worker = CameraSessionWorker(queue: queue, operations: .init(
+        configure: { true }, isRunning: { session.snapshot.running },
+        start: { session.start() }, stop: { session.stop() }
+    ))
+    let service = CameraMirrorService(authorizationStatus: { .authorized }, accessRequest: {}, worker: worker)
+    queue.suspend()
+    service.setMirrorVisible(true)
+    service.setMirrorVisible(false)
+    queue.resume()
+    await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+        queue.async { done.resume() }
+    }
+    #expect(session.snapshot.starts == 0)
+    #expect(!session.snapshot.running)
+    #expect(!service.isRunning)
+}
+
+@Test @MainActor func m5CameraStopsIfCollapseDuringStart() async {
+    let queue = DispatchQueue(label: "test.camera.start")
+    let session = FakeCameraSession()
+    let started = DispatchSemaphore(value: 0)
+    let finish = DispatchSemaphore(value: 0)
+    let worker = CameraSessionWorker(queue: queue, operations: .init(
+        configure: { true }, isRunning: { session.snapshot.running },
+        start: {
+            session.start()
+            started.signal()
+            finish.wait()
+        }, stop: { session.stop() }
+    ))
+    let service = CameraMirrorService(authorizationStatus: { .authorized }, accessRequest: {}, worker: worker)
+    service.setMirrorVisible(true)
+    let didStart = await withCheckedContinuation { (done: CheckedContinuation<Bool, Never>) in
+        DispatchQueue.global().async { done.resume(returning: started.wait(timeout: .now() + 5) == .success) }
+    }
+    #expect(didStart)
+    service.setMirrorVisible(false)
+    finish.signal()
+    await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+        queue.async { done.resume() }
+    }
+    #expect(session.snapshot.starts == 1)
+    #expect(session.snapshot.stops == 1)
+    #expect(!session.snapshot.running)
+}
+
+@Test @MainActor func m5ClipboardCleanupFailureAndLaunchRetry() throws {
+    let fm = FileManager.default
+    let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? fm.removeItem(at: root) }
+    let ownership = ShelfStore(directory: root, cacheDirectory: root)
+    let service = ClipboardHistoryService(directory: root, ownership: ownership)
+    var settings = AppSettings()
+    settings.clipboardPersistHistory = true
+    service.applySettings(settings)
+    let item = NSPasteboardItem()
+    item.setString("pinned", forType: .string)
+    service.capture(items: [item], source: nil)
+    let pinned = try #require(service.entries.first?.id)
+    service.pin(pinned, true)
+    let other = NSPasteboardItem()
+    other.setString("unpinned", forType: .string)
+    service.capture(items: [other], source: nil)
+    let unpinned = try #require(service.entries.first?.id)
+    let path = root.appendingPathComponent(unpinned.uuidString)
+    ownership.removeCacheItem = { _ in throw CocoaError(.fileWriteNoPermission) }
+    settings.clipboardPersistHistory = false
+    service.applySettings(settings)
+    #expect(service.cleanupError != nil)
+    #expect(fm.fileExists(atPath: path.path))
+    // A deletion operation that reports success without removing the folder must still fail verification.
+    ownership.removeCacheItem = { _ in }
+    service.retryCleanup()
+    #expect(service.cleanupError != nil)
+    service.stop()
+
+    let reopened = ClipboardHistoryService(directory: root)
+    reopened.start(settings: settings)
+    defer { reopened.stop() }
+    #expect(reopened.cleanupError == nil)
+    #expect(!fm.fileExists(atPath: path.path))
+    #expect(reopened.entries.map(\.id) == [pinned])
+    #expect(fm.fileExists(atPath: root.appendingPathComponent(pinned.uuidString).path))
+}
+
+@Test @MainActor func m5ClipboardUnreadableIndexProtectsUnknownPins() throws {
+    let fm = FileManager.default
+    let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? fm.removeItem(at: root) }
+    let service = ClipboardHistoryService(directory: root)
+    var settings = AppSettings()
+    settings.clipboardPersistHistory = true
+    service.applySettings(settings)
+    let first = NSPasteboardItem()
+    first.setString("pinned", forType: .string)
+    service.capture(items: [first], source: nil)
+    let pin = try #require(service.entries.first?.id)
+    service.pin(pin, true)
+    let second = NSPasteboardItem()
+    second.setString("unpinned", forType: .string)
+    service.capture(items: [second], source: nil)
+    let unpin = try #require(service.entries.first?.id)
+    let index = root.appendingPathComponent("index.json")
+    let original = try Data(contentsOf: index)
+    try Data("corrupt".utf8).write(to: index)
+    let unrelated = root.appendingPathComponent(UUID().uuidString)
+    try fm.createDirectory(at: unrelated, withIntermediateDirectories: false)
+    settings.clipboardPersistHistory = false
+
+    let reopened = ClipboardHistoryService(directory: root)
+    reopened.start(settings: settings)
+    defer { reopened.stop() }
+    #expect(reopened.cleanupError != nil)
+    for id in [pin, unpin] {
+        #expect(fm.fileExists(atPath: root.appendingPathComponent(id.uuidString).path))
+    }
+    try original.write(to: index)
+    reopened.retryCleanup()
+    #expect(reopened.cleanupError == nil)
+    #expect(reopened.entries.map(\.id) == [pin])
+    #expect(fm.fileExists(atPath: root.appendingPathComponent(pin.uuidString).path))
+    #expect(!fm.fileExists(atPath: root.appendingPathComponent(unpin.uuidString).path))
+    #expect(fm.fileExists(atPath: unrelated.path))
+}
+
+@Test @MainActor func m5ClipboardAggregateAndDownsampleLimits() throws {
+    let service = ClipboardHistoryService(directory: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+    let fileBytes = Data("file:///tmp/".utf8) + Data(repeating: 97, count: 14_000_000)
+    let files = (0..<3).map { _ in
+        let item = NSPasteboardItem()
+        item.setData(fileBytes, forType: .fileURL)
+        return item
+    }
+    service.capture(items: files, source: nil)
+    let entry = try #require(service.entries.first)
+    #expect(entry.kind == .files)
+    service.writePasteboardItems = { items in
+        #expect(items.count == 2)
+        #expect(items.compactMap { $0.data(forType: .fileURL)?.count }.reduce(0, +) <= 40_000_000)
+        return true
+    }
+    service.copy(entry.id)
+
+    let bitmap = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 9000, pixelsHigh: 2,
+        bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+    bitmap.bitmapData?.initialize(repeating: 255, count: bitmap.bytesPerRow * bitmap.pixelsHigh)
+    let png = try #require(bitmap.representation(using: .png, properties: [:]))
+    let image = NSPasteboardItem()
+    image.setData(png, forType: .png)
+    service.capture(items: [image], source: nil)
+    let imageEntry = try #require(service.entries.first)
+    #expect(imageEntry.kind == .image)
+    service.writePasteboardItems = { items in
+        let bytes = items.first?.data(forType: .png)
+        let decoded = bytes.flatMap { NSBitmapImageRep(data: $0) }
+        #expect(decoded?.pixelsWide == 8192)
+        #expect((bytes?.count ?? Int.max) <= 20_000_000)
+        return true
+    }
+    service.copy(imageEntry.id)
+}
+
+@Test @MainActor func m5ManagedSetupFailureRefreshesSnapshotAndRecovery() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = SettingsStore(file: root.appendingPathComponent("settings.json"))
+    store.value.screenshotsEnabled = false
+    let old = AppSettings.ScreenshotDefaults(location: "/tmp/old", showThumbnail: true)
+    let new = AppSettings.ScreenshotDefaults(location: "/tmp/new", showThumbnail: nil)
+    let preferences = FakeScreenshotPreferences(old)
+    let service = ScreenshotService(directory: root, preferences: preferences, home: root)
+    service.settingsStore = store
+    service.applySettings(store.value)
+    preferences.rejectWrites = true
+    #expect(await service.enableManaged() == false)
+    #expect(store.value.screenshotPreviousDefaults == nil)
+    #expect(!service.managedRecoveryNeeded)
+    preferences.value = new
+    preferences.rejectWrites = false
+    #expect(await service.enableManaged())
+    #expect(store.value.screenshotPreviousDefaults == new)
+    #expect(service.restoreDefaults())
+    #expect(preferences.value == new)
+
+    // Simulate a partial write followed by failed rollback.
+    preferences.partialFailure = true
+    #expect(await service.enableManaged() == false)
+    #expect(service.managedRecoveryNeeded)
+    #expect(store.value.screenshotPreviousDefaults == new)
+    let reopened = ScreenshotService(directory: root, preferences: preferences, home: root)
+    reopened.settingsStore = SettingsStore(file: root.appendingPathComponent("settings.json"))
+    #expect(reopened.managedRecoveryNeeded)
+    #expect(!service.restoreDefaults())
+    #expect(service.managedRecoveryNeeded)
+    preferences.partialFailure = false
+    #expect(service.restoreDefaults())
+    #expect(!service.managedRecoveryNeeded)
+    #expect(preferences.value == new)
 }

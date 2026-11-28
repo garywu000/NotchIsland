@@ -90,6 +90,14 @@ struct SettingsView: View {
                 Text("Pinned items always persist. Turn off to clear unpinned history when NotchIsland quits.")
                     .font(.caption).foregroundStyle(.secondary)
 
+                if let error = hub.clipboard.cleanupError {
+                    HStack {
+                        Text(error).font(.caption).foregroundStyle(.red)
+                        Spacer()
+                        Button("Retry") { hub.clipboard.retryCleanup() }
+                    }
+                }
+
                 Toggle("Paste directly into frontmost app", isOn: $store.value.clipboardPasteDirectly)
                     .disabled(!store.value.clipboardEnabled)
                 if store.value.clipboardPasteDirectly && !axTrusted {
@@ -145,7 +153,10 @@ struct SettingsView: View {
                 Text("Unkept screenshots older than this move to the Trash. Kept screenshots are never removed.")
                     .font(.caption).foregroundStyle(.secondary)
 
-                if store.value.screenshotsManaged {
+                if hub.screenshots.managedRecoveryNeeded {
+                    Text("Screenshot settings could not be restored.").font(.caption).foregroundStyle(.red)
+                    Button("Restore Screenshot Settings") { managedScreenshots.restore(hub.screenshots) }
+                } else if store.value.screenshotsManaged {
                     LabeledContent("Location") {
                         HStack(spacing: 8) {
                             Text("~/Screenshots")

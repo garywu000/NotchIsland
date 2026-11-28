@@ -33,7 +33,10 @@ public final class ScreenshotService {
     @ObservationIgnored public var settingsStore: SettingsStore?
     @ObservationIgnored private let preferences: any ScreenshotPreferences
     @ObservationIgnored private let home: URL
-    @ObservationIgnored private var changingDefaults = false
+    private var changingDefaults = false
+    public var managedRecoveryNeeded: Bool {
+        !changingDefaults && settingsStore?.value.screenshotsManaged == false && settingsStore?.value.screenshotPreviousDefaults != nil
+    }
     public var folder: URL { Self.location(preferences.read().location, home: home) }
 
     public init(directory: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("NotchIsland"), shelf: ShelfService = ShelfService(), preferences: any ScreenshotPreferences = SystemScreenshotPreferences(), home: URL = FileManager.default.homeDirectoryForCurrentUser) {
@@ -301,44 +304,62 @@ public final class ScreenshotService {
     public func enableManaged() async -> Bool {
         guard !changingDefaults, let store = settingsStore else { return false }
         if store.value.screenshotsManaged { return true }
+        guard !managedRecoveryNeeded else { return false }
         changingDefaults = true
         defer { changingDefaults = false }
         let target = home.appendingPathComponent("Screenshots", isDirectory: true)
         do {
             try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
         } catch { return false }
-        let previous = store.value.screenshotPreviousDefaults ?? preferences.read()
+        let previous = preferences.read()
         store.value.screenshotPreviousDefaults = previous
-        guard store.error == nil else { return false }
+        guard store.error == nil else {
+            rollbackSetup(previous, store: store)
+            return false
+        }
         let desired = AppSettings.ScreenshotDefaults(location: target.path, showThumbnail: false)
         guard preferences.write(desired) else {
-            _ = preferences.write(previous)
+            rollbackSetup(previous, store: store)
             return false
         }
         try? await Task.sleep(for: .seconds(1))
         if preferences.read() != desired {
             preferences.reloadSystemUI()
             guard preferences.read() == desired else {
-                _ = preferences.write(previous)
+                rollbackSetup(previous, store: store)
                 return false
             }
         }
         store.value.screenshotsManaged = true
         guard store.error == nil else {
-            _ = preferences.write(previous)
-            store.value.screenshotsManaged = false
+            rollbackSetup(previous, store: store)
             return false
         }
         stop(); start(settings: store.value)
         return true
     }
+    private func rollbackSetup(_ previous: AppSettings.ScreenshotDefaults, store: SettingsStore) {
+        _ = preferences.write(previous)
+        var value = store.value
+        value.screenshotsManaged = false
+        let verified = preferences.read() == previous
+        value.screenshotPreviousDefaults = verified ? nil : previous
+        store.value = value
+        if verified, store.error != nil {
+            // Keep the recovery snapshot if clearing it could not be persisted.
+            store.value.screenshotPreviousDefaults = previous
+        }
+    }
+
     @discardableResult public func restoreDefaults() -> Bool {
         guard !changingDefaults, let store = settingsStore, let previous = store.value.screenshotPreviousDefaults else { return false }
         changingDefaults = true
         defer { changingDefaults = false }
         let managed = preferences.read()
-        guard preferences.write(previous), preferences.read() == previous else {
-            _ = preferences.write(managed)
+        let recovering = !store.value.screenshotsManaged
+        let wrote = preferences.write(previous)
+        guard (wrote || recovering), preferences.read() == previous else {
+            if !recovering { _ = preferences.write(managed) }
             return false
         }
         var value = store.value
@@ -346,7 +367,11 @@ public final class ScreenshotService {
         value.screenshotPreviousDefaults = nil
         let before = store.value
         store.value = value
-        guard store.error == nil else { store.value = before; _ = preferences.write(managed); return false }
+        guard store.error == nil else {
+            store.value = before
+            if !recovering { _ = preferences.write(managed) }
+            return false
+        }
         stop(); start(settings: value)
         return true
     }
