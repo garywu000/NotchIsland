@@ -73,3 +73,38 @@ M5 = **#2 activity API**, **#1 clipboard history**, **#3 camera mirror**, **#4 m
 5. Without that opt-in, watching the Desktop needs the "Desktop folder" permission. Onboarding explains it first.
 
 **Building blocks it reuses:** the Shelf's thumbnail cache and drag source, the pop-up system, Settings and onboarding.
+
+## M6 design (2026-11-28)
+**1. Privacy indicator: who is using the mic, camera or screen.**
+- **Microphone:** CoreAudio *process objects* (public API since macOS 14.2). `kAudioHardwarePropertyProcessObjectList` gives the processes; per process, `kAudioProcessPropertyIsRunningInput` + `kAudioProcessPropertyPID` → the app name and icon. So: "Zoom is using the microphone".
+- **Camera:** CoreMediaIO `kCMIODevicePropertyDeviceIsRunningSomewhere` on video devices says only *whether* the camera is on. No public API names the app. We show "Camera on" plus the most likely app: one already using the mic, or the frontmost app if it is a known call app, marked "likely". We never claim certainty.
+- **Screen sharing/recording:** no public API. Best effort, shown only when sure:
+  - the system's own recording (`screencaptureui` recording state, via its status item through AX);
+  - our own screenshots.
+- **UI:**
+  - A small dot on the right wing of the compact island in any state: orange = mic, green = camera, iPhone colours.
+  - A brief pop-up when use *starts*: app icon, "Zoom · Microphone".
+  - The expanded Now tab shows a row "In use: 🎙 Zoom · 📷 Camera" with a **Mute microphone** button. The mute sets the default input's mute (or volume 0) and restores it.
+  - Never polls faster than the property listeners fire: listeners only, no timers.
+
+**2. Quick controls.** A row of round toggles at the bottom of the Now tab, like Control Center. Which ones show is chosen in Settings.
+| Control | How | Permission |
+|---|---|---|
+| Focus / Do Not Disturb | Reads state with `INFocusStatusCenter`. Toggles by running a Shortcut the user picks in Settings (`shortcuts run`), since no public API sets Focus. A one-time setup card explains: "Create a shortcut with Set Focus → Do Not Disturb → Toggle" | Focus status, Shortcuts |
+| Keep Awake | `IOPMAssertionCreateWithName` (prevent display sleep); 1 h / 2 h / until off; shows as a live activity | none |
+| Mute Microphone | CoreAudio default input mute (fallback: volume 0 and restore) | none |
+| Dark Mode | System Events AppleScript `dark mode of appearance preferences` | Automation (System Events) |
+| Wi‑Fi | CoreWLAN `CWInterface.setPower` | none (may prompt) |
+| Hide Desktop Icons | `com.apple.finder CreateDesktop` + relaunch Finder, restore on toggle | none |
+| Lock Screen | `SACLockScreenImmediate` (private, resolved at runtime) → fallback `pmset displaysleepnow` | none |
+
+## More ideas (backlog, 2026-11-28)
+- **Camera notes ("teleprompter")**: during a call, speaker notes or an agenda scroll right under the camera, so your eyes stay near the lens. Paste text or pick a note. Notch-specific and genuinely useful in calls.
+- **Per-app volume** using CoreAudio process taps (macOS 14.4+): turn down one app (e.g. Slack pings) from the island. A bigger project.
+- **AirDrop target**: drop files onto the island's left ear to open AirDrop to nearby devices directly.
+- **Downloads → Shelf** (tier 2 #7): finished downloads land on the Shelf.
+- **Focus-aware island**: during Focus, hide Now Playing in compact and show only meetings and timers.
+- **Device batteries glance**: AirPods, iPhone, Watch and Magic devices on hover (IOBluetooth plus Continuity where available).
+- **Copied-value helpers**: copying a number with a unit, currency, time zone or tracking number shows a small conversion or "track" chip in the clipboard row.
+- **World clock on hover**: up to 3 time zones under the date in the expanded header.
+- **Pomodoro tied to Focus**: a timer preset that also turns Focus on and off.

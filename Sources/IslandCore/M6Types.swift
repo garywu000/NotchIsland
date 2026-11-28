@@ -1,0 +1,51 @@
+import Foundation
+
+// MARK: Privacy indicator (M6 #1)
+
+/// An app known to be using a capture device.
+public struct CaptureApp: Hashable, Sendable, Codable {
+    public var pid: Int32
+    public var bundleID: String?
+    public var name: String
+    public init(pid: Int32, bundleID: String?, name: String) { self.pid = pid; self.bundleID = bundleID; self.name = name }
+}
+
+/// What is capturing right now. `cameraLikelyApp` is a guess and must be labelled as such in the UI.
+public struct PrivacyUsage: Hashable, Sendable {
+    public var microphoneApps: [CaptureApp]
+    public var cameraOn: Bool
+    public var cameraLikelyApp: CaptureApp?
+    public var screenRecording: Bool
+    public var microphoneMuted: Bool
+    public init(microphoneApps: [CaptureApp] = [], cameraOn: Bool = false, cameraLikelyApp: CaptureApp? = nil,
+                screenRecording: Bool = false, microphoneMuted: Bool = false) {
+        self.microphoneApps = microphoneApps; self.cameraOn = cameraOn; self.cameraLikelyApp = cameraLikelyApp
+        self.screenRecording = screenRecording; self.microphoneMuted = microphoneMuted
+    }
+    public var microphoneOn: Bool { !microphoneApps.isEmpty }
+    public var isEmpty: Bool { !microphoneOn && !cameraOn && !screenRecording }
+    public static let none = PrivacyUsage()
+}
+
+// MARK: Quick controls (M6 #2)
+
+public enum QuickControl: String, Hashable, Sendable, Codable, CaseIterable {
+    case focus, keepAwake, muteMicrophone, darkMode, wifi, hideDesktopIcons, lockScreen
+}
+
+public struct QuickControlState: Hashable, Sendable {
+    public enum Availability: Hashable, Sendable {
+        case available
+        case needsSetup(String)        // e.g. "Choose a Focus shortcut in Settings"
+        case needsPermission(String)   // e.g. "Allow NotchIsland to control System Events"
+        case unavailable(String)       // e.g. "No Wi‑Fi interface"
+    }
+    public var control: QuickControl
+    public var isOn: Bool
+    public var availability: Availability
+    /// e.g. "Until 3:40 PM" for Keep Awake, the Focus name.
+    public var detail: String?
+    public init(control: QuickControl, isOn: Bool, availability: Availability = .available, detail: String? = nil) {
+        self.control = control; self.isOn = isOn; self.availability = availability; self.detail = detail
+    }
+}
