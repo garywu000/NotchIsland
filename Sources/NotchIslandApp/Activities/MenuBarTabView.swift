@@ -17,6 +17,11 @@ struct MenuBarTabActions {
     var interacted: () -> Void
 }
 
+private struct ScrollEdgeState: Equatable {
+    var canScrollUp = false
+    var canScrollDown = false
+}
+
 struct MenuBarTabView: View {
     let state: MenuBarTabState
     let actions: MenuBarTabActions
@@ -24,9 +29,11 @@ struct MenuBarTabView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showInMenuBar = false
     @State private var scrollContentHeight: CGFloat = 0
+    @State private var scrollEdges = ScrollEdgeState()
+    @State private var hasMeasuredScrollGeometry = false
 
-    /// Leaves room for header (24 pt) + spacing (8 pt) inside the 234 pt body budget (330 pt card cap).
-    private static let maxScrollHeight: CGFloat = 200
+    /// Leaves room for header (22 pt) + spacing (6 pt) inside the 234 pt body budget (330 pt card cap).
+    private static let maxScrollHeight: CGFloat = 204
 
     init(state: MenuBarTabState, actions: MenuBarTabActions) {
         self.state = state
@@ -56,8 +63,11 @@ struct MenuBarTabView: View {
         let hidden = items.filter { $0.placement == .hiddenByMacOS }
         let tucked = items.filter { $0.placement == .tucked }
         let visible = items.filter { $0.placement == .visible }
+        let showSectionHeaders = !hidden.isEmpty && !tucked.isEmpty
+        let showBottomFade = scrollEdges.canScrollDown
+            || (!hasMeasuredScrollGeometry && scrollContentHeight > Self.maxScrollHeight + 2)
 
-        return VStack(alignment: .leading, spacing: 8) {
+        return VStack(alignment: .leading, spacing: 6) {
             trayHeader(
                 hiddenCount: hidden.count,
                 tuckedCount: tucked.count,
@@ -67,13 +77,13 @@ struct MenuBarTabView: View {
             )
 
             ScrollView(.vertical, showsIndicators: true) {
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 8) {
                     if !hidden.isEmpty {
-                        sectionBlock(title: "Hidden", items: hidden)
+                        sectionBlock(title: "Hidden", items: hidden, showHeader: showSectionHeaders)
                     }
 
                     if !tucked.isEmpty {
-                        sectionBlock(title: "Tucked", items: tucked)
+                        sectionBlock(title: "Tucked", items: tucked, showHeader: showSectionHeaders)
                     }
 
                     if hidden.isEmpty && tucked.isEmpty {
@@ -100,6 +110,7 @@ struct MenuBarTabView: View {
                         visibleDisclosureSection(items: visible)
                     }
                 }
+                .padding(.bottom, 4)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(
                     GeometryReader { geo in
@@ -111,6 +122,31 @@ struct MenuBarTabView: View {
                     }
                 )
             }
+            .onScrollGeometryChange(for: ScrollEdgeState.self) { geo in
+                let offsetY = geo.contentOffset.y + geo.contentInsets.top
+                let maxOffset = max(0, geo.contentSize.height - geo.containerSize.height)
+                return ScrollEdgeState(
+                    canScrollUp: offsetY > 2,
+                    canScrollDown: maxOffset > 2 && offsetY < maxOffset - 2
+                )
+            } action: { _, newValue in
+                hasMeasuredScrollGeometry = true
+                scrollEdges = newValue
+            }
+            .mask {
+                VStack(spacing: 0) {
+                    if scrollEdges.canScrollUp {
+                        LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
+                            .frame(height: 12)
+                    }
+                    Color.black
+                    if showBottomFade {
+                        LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
+                            .frame(height: 16)
+                    }
+                }
+            }
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: scrollEdges)
             .frame(height: scrollContentHeight > 0 ? min(scrollContentHeight, Self.maxScrollHeight) : nil)
             .frame(maxHeight: Self.maxScrollHeight)
         }
@@ -124,31 +160,50 @@ struct MenuBarTabView: View {
         tucking: Bool,
         dividerPlaced: Bool
     ) -> some View {
-        let summary: String = if hiddenCount > 0 && tuckedCount > 0 {
-            "\(hiddenCount) hidden · \(tuckedCount) tucked"
-        } else if hiddenCount > 0 {
-            "\(hiddenCount) hidden"
-        } else if tuckedCount > 0 {
-            "\(tuckedCount) tucked"
-        } else if totalCount == 0 {
-            "Menu Bar"
-        } else {
-            "All visible"
-        }
-
-        return HStack(spacing: 8) {
-            Text(summary)
-                .font(.system(size: 11.5, weight: .medium))
-                .monospacedDigit()
-                .foregroundStyle(.white.opacity(0.55))
-                .lineLimit(1)
+        HStack(spacing: 8) {
+            if hiddenCount > 0 && tuckedCount > 0 {
+                Text("\(hiddenCount) hidden · \(tuckedCount) tucked")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .monospacedDigit()
+                    .foregroundStyle(.white.opacity(0.60))
+                    .lineLimit(1)
+            } else if hiddenCount > 0 {
+                HStack(spacing: 5) {
+                    Text("Hidden")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.68))
+                    Text("\(hiddenCount)")
+                        .font(.system(size: 11, weight: .medium, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(.white.opacity(0.42))
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(.isHeader)
+            } else if tuckedCount > 0 {
+                HStack(spacing: 5) {
+                    Text("Tucked")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.68))
+                    Text("\(tuckedCount)")
+                        .font(.system(size: 11, weight: .medium, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(.white.opacity(0.42))
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(.isHeader)
+            } else {
+                Text(totalCount == 0 ? "Menu Bar" : "All visible")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.55))
+                    .lineLimit(1)
+            }
 
             Spacer(minLength: 8)
 
             HStack(spacing: 6) {
                 Text("Tuck")
                     .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(.white.opacity(dividerPlaced ? 0.75 : 0.38))
+                    .foregroundStyle(.white.opacity(dividerPlaced ? 0.78 : 0.40))
 
                 Toggle(
                     "Tuck",
@@ -164,6 +219,7 @@ struct MenuBarTabView: View {
                 .toggleStyle(.switch)
                 .controlSize(.mini)
                 .disabled(!dividerPlaced)
+                .opacity(dividerPlaced ? 1.0 : 0.45)
                 .accessibilityLabel("Tuck menu bar icons")
                 .accessibilityHint(
                     dividerPlaced
@@ -177,22 +233,24 @@ struct MenuBarTabView: View {
                     : "Place the │ divider first to enable tucking"
             )
         }
-        .frame(height: 24)
+        .frame(height: 22)
     }
 
-    private func sectionBlock(title: String, items: [TrayItem]) -> some View {
+    private func sectionBlock(title: String, items: [TrayItem], showHeader: Bool) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 5) {
-                Text(title)
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.60))
-                Text("\(items.count)")
-                    .font(.system(size: 11, weight: .medium, design: .rounded))
-                    .monospacedDigit()
-                    .foregroundStyle(.white.opacity(0.40))
+            if showHeader {
+                HStack(spacing: 5) {
+                    Text(title)
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.60))
+                    Text("\(items.count)")
+                        .font(.system(size: 11, weight: .medium, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(.white.opacity(0.40))
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(.isHeader)
             }
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(.isHeader)
 
             TrayTileGrid(items: items) { id in
                 actions.open(id)
@@ -243,7 +301,7 @@ private struct TrayTileGrid: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
-                HStack(spacing: 5) {
+                HStack(spacing: 4.4) {
                     ForEach(row) { item in
                         TrayTile(item: item) {
                             onOpen(item.id)
@@ -277,14 +335,14 @@ private struct TrayTile: View {
             VStack(spacing: 4) {
                 iconView
                 Text(presentation.displayName)
-                    .font(.system(size: 10.5, weight: .medium))
-                    .foregroundStyle(.white.opacity(isHovered ? 1.0 : 0.70))
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(.white.opacity(isHovered ? 1.0 : 0.72))
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .frame(maxWidth: .infinity)
             }
-            .padding(.horizontal, 3)
-            .frame(width: 68, height: 58)
+            .padding(.horizontal, 2)
+            .frame(width: 69, height: 58)
             .background(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .fill(.white.opacity(isHovered ? 0.10 : 0))
@@ -379,23 +437,20 @@ private struct DividerSetupCard: View {
     @State private var isDoneHovered = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 6) {
                 Text("Choose Icons to Tuck")
-                    .font(.system(size: 12.5, weight: .semibold))
+                    .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(.white)
-                Text("Hold ⌘ and drag │ in your menu bar to the right of icons you want to tuck.")
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(.white.opacity(0.65))
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+                    .lineLimit(1)
 
-            HStack(spacing: 8) {
+                Spacer(minLength: 8)
+
                 Button(action: onPlaceDivider) {
                     Text("Place Divider")
-                        .font(.system(size: 11.5, weight: .semibold))
+                        .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(.white)
-                        .padding(.horizontal, 11)
+                        .padding(.horizontal, 10)
                         .frame(height: 24)
                         .background(Capsule().fill(.white.opacity(isPlaceHovered ? 0.22 : 0.14)))
                         .contentShape(Capsule())
@@ -406,9 +461,9 @@ private struct DividerSetupCard: View {
 
                 Button(action: onDone) {
                     Text("Done")
-                        .font(.system(size: 11.5, weight: .medium))
+                        .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(.white.opacity(0.85))
-                        .padding(.horizontal, 11)
+                        .padding(.horizontal, 10)
                         .frame(height: 24)
                         .background(Capsule().fill(.white.opacity(isDoneHovered ? 0.16 : 0.08)))
                         .contentShape(Capsule())
@@ -416,15 +471,18 @@ private struct DividerSetupCard: View {
                 .buttonStyle(IslandPressButtonStyle())
                 .onHover { isDoneHovered = $0 }
                 .help("Mark the │ divider as placed and enable Tuck")
-
-                Spacer(minLength: 0)
             }
+
+            Text("Hold ⌘ and drag \(Text("│").fontWeight(.medium).foregroundStyle(Color.white)) in your menu bar to the right of icons you want to tuck.")
+                .font(.system(size: 11))
+                .foregroundStyle(.white.opacity(0.65))
+                .fixedSize(horizontal: false, vertical: true)
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 10)
+        .padding(.vertical, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .fill(.white.opacity(0.06))
         )
     }
@@ -535,7 +593,7 @@ private struct ScanningSkeletonView: View {
     var body: some View {
         let opacity = pulse ? 0.13 : 0.07
 
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Capsule()
                     .fill(.white.opacity(opacity))
@@ -545,9 +603,9 @@ private struct ScanningSkeletonView: View {
                     .fill(.white.opacity(opacity))
                     .frame(width: 52, height: 14)
             }
-            .frame(height: 24)
+            .frame(height: 22)
 
-            HStack(spacing: 5) {
+            HStack(spacing: 4.4) {
                 ForEach(0..<6, id: \.self) { _ in
                     VStack(spacing: 6) {
                         RoundedRectangle(cornerRadius: 7, style: .continuous)
@@ -557,7 +615,7 @@ private struct ScanningSkeletonView: View {
                             .fill(.white.opacity(opacity))
                             .frame(width: 42, height: 7)
                     }
-                    .frame(width: 68, height: 58)
+                    .frame(width: 69, height: 58)
                 }
             }
         }

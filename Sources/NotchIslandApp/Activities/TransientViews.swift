@@ -33,7 +33,7 @@ struct TransientBanner: View {
     private var bannerWidth: CGFloat {
         switch event.kind {
         case .volume, .brightness: 240
-        default: 288
+        default: 244
         }
     }
 
@@ -215,9 +215,9 @@ private struct TransientContentRow: View {
         let pct = min(max(0, percent), 100)
         return HStack(spacing: 8) {
             Image(systemName: MediaSymbols.battery100Bolt)
-                .font(.system(size: compactBanner ? 12.5 : 15, weight: .regular))
+                .font(.system(size: compactBanner ? 13 : 16, weight: .medium))
                 .foregroundStyle(.green)
-                .frame(minWidth: iconSlotWidth)
+                .frame(width: compactBanner ? 20 : 24)
 
             Text("Fully Charged")
                 .font(.system(size: titleSize, weight: .semibold))
@@ -237,7 +237,7 @@ private struct TransientContentRow: View {
         let pct = min(max(0, percent), 100)
         return HStack(spacing: 8) {
             Image(systemName: MediaSymbols.powerplug)
-                .font(.system(size: compactBanner ? 13 : 16, weight: .semibold))
+                .font(.system(size: compactBanner ? 13 : 15.5, weight: .medium))
                 .foregroundStyle(.white)
                 .frame(width: iconSlotWidth)
 

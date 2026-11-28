@@ -159,11 +159,11 @@ struct TimerRow: View {
         return HStack(spacing: 10) {
             ZStack {
                 Circle()
-                    .stroke(Color.orange.opacity(paused ? 0.16 : 0.24), lineWidth: 2)
+                    .stroke(Color.orange.opacity(paused ? 0.18 : 0.24), lineWidth: 2)
                 Circle()
                     .trim(from: 0, to: progress)
                     .stroke(
-                        Color.orange.opacity(paused ? 0.45 : 1.0),
+                        Color.orange.opacity(paused ? 0.55 : 1.0),
                         style: StrokeStyle(lineWidth: 2, lineCap: .round)
                     )
                     .rotationEffect(.degrees(-90))
@@ -187,7 +187,7 @@ struct TimerRow: View {
                 .foregroundStyle(Color.orange.opacity(paused ? 0.65 : 1.0))
                 .accessibilityLabel(paused ? "\(timeText) remaining, paused" : "\(timeText) remaining")
 
-            HStack(spacing: 0) {
+            HStack(spacing: 2) {
                 Button(action: onPauseResume) {
                     Image(systemName: paused ? MediaSymbols.play : MediaSymbols.pause)
                         .font(.system(size: 10.5, weight: .bold))
@@ -224,7 +224,7 @@ struct TimerRow: View {
             }
         }
         .padding(.leading, 10)
-        .padding(.trailing, 7)
+        .padding(.trailing, 6)
         .frame(height: 42)
         .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(.white.opacity(0.06)))
         .accessibilityElement(children: .contain)

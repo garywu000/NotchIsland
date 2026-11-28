@@ -145,9 +145,12 @@ private struct CompactConnectionContent: View {
     private func layered(connecting: Bool, fade: Animation, compact: CGRect, bluetooth: CGRect, target: CGRect) -> some View {
         let geometry = controller.geometry
         ZStack(alignment: .top) {
+            // Not connecting: fill the animating silhouette so the content rides its edges (chin stays
+            // anchored to the bottom mid-spring — Gemini visual QA M3 #5). Connecting: keep the activity at its
+            // own size underneath the AirPods layer.
             CompactActivity(controller: controller)
-                .frame(width: compact.width, height: compact.height)
-                .offset(x: compact.midX - target.midX)
+                .frame(width: connecting ? compact.width : target.width, height: connecting ? compact.height : target.height)
+                .offset(x: connecting ? compact.midX - target.midX : 0)
                 .opacity(connecting ? 0 : 1)
                 .accessibilityHidden(connecting)
                 .allowsHitTesting(!connecting)
