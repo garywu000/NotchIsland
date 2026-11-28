@@ -26,6 +26,10 @@ python3 scripts/check-motion.py --spike .build/debug/SpikeLab
 python3 scripts/check-motion.py --analyze /path/to/trace-directory
 ```
 
+The follow-up profile found Core Graphics shading and backing-store draws on the main thread during transitions. The menu-bar and artwork masks now reuse alpha textures, the rim uses a flat stroke below the bezel, and ordinary pointer samples skip SwiftUI animation transactions. A comparable 50-cycle run recorded 138 hitches and a 50 ms maximum. The zero-hitch target remains open.
+
+The Shelf keeps drag routing on a native AppKit panel in the ordinary desktop Space. The panel appears only during a press that moves into the drop area. The active drag session supplies file URLs, and the Shelf adds only unique references while Quick Look thumbnails load.
+
 The handoff below records the earlier M3 baseline and M4 plan.
 
 ## 1. Status

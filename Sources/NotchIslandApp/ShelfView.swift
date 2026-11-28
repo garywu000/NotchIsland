@@ -56,39 +56,63 @@ struct ShelfView: View {
     }
 }
 
-/// Native drop destination: reads only file URLs at the moment the user drops them.
-struct ShelfDropView: NSViewRepresentable {
-    let controller: IslandController
+/// The island's rendering panel lives on a private sticky Space. Keep drag
+/// routing on an ordinary AppKit panel that is ordered in only during a drag.
+final class ShelfDropPanel: NSPanel, NSDraggingDestination {
+    weak var controller: IslandController?
 
-    func makeNSView(context: Context) -> Destination {
-        let view = Destination()
-        view.controller = controller
-        view.registerForDraggedTypes([.fileURL])
-        return view
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+
+    init(controller: IslandController) {
+        self.controller = controller
+        super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
+                   backing: .buffered, defer: false)
+        level = NSWindow.Level(rawValue: controller.panel.level.rawValue + 1)
+        collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
+        backgroundColor = .black
+        // Keep a real drag hit surface over transparent bezel and card pixels.
+        alphaValue = 0.08
+        hasShadow = false
+        hidesOnDeactivate = false
+        animationBehavior = .none
+        registerForDraggedTypes([.fileURL])
     }
 
-    func updateNSView(_ nsView: Destination, context: Context) { nsView.controller = controller }
+    func show(covering region: CGRect) {
+        if frame != region { setFrame(region, display: true) }
+        if !isVisible { orderFrontRegardless() }
+    }
 
-    final class Destination: NSView {
-        weak var controller: IslandController?
+    func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { draggingUpdated(sender) }
 
-        override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { draggingUpdated(sender) }
-
-        override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
-            guard let controller, controller.presentation == .dropTarget,
-                  controller.isOnIsland(NSEvent.mouseLocation),
-                  sender.draggingPasteboard.types?.contains(.fileURL) == true else { return [] }
-            return .copy
+    func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        controller?.recordNativeShelfDrag()
+        guard canAccept(sender), let controller else {
+            controller?.leaveShelfDrop()
+            return []
         }
+        controller.enterShelfDrop()
+        return .copy
+    }
 
-        override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-            guard draggingUpdated(sender) == .copy, let controller else { return false }
-            let urls = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self],
-                options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
-            guard !urls.isEmpty else { return false }
-            controller.hub.shelf.add(urls)
-            controller.send(.filesDropped)
-            return true
-        }
+    func draggingExited(_ sender: NSDraggingInfo?) { controller?.leaveShelfDrop() }
+
+    func draggingEnded(_ sender: NSDraggingInfo) { controller?.leaveShelfDrop() }
+
+    func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool { canAccept(sender) }
+
+    func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        guard canAccept(sender), let controller else { return false }
+        let urls = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self],
+            options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        return controller.acceptShelfDrop(urls)
+    }
+
+    private func canAccept(_ sender: NSDraggingInfo) -> Bool {
+        guard let controller, sender.draggingSource == nil,
+              sender.draggingSourceOperationMask.contains(.copy) else { return false }
+        return controller.isShelfDropPoint(convertPoint(toScreen: sender.draggingLocation))
+            && sender.draggingPasteboard.availableType(from: [.fileURL]) != nil
     }
 }

@@ -102,21 +102,18 @@ struct NowPlayingCard: View {
         }
     }
 
+    private static let artworkGlow = MaskTexture.make(width: 96, height: 96) { x, y in
+        let radius = hypot(x - 0.5, y - 0.5) * 2
+        return radius <= 0.5 ? 0.22 - radius * 0.34 : 0.05 * (0.95 - radius) / 0.45
+    }
+
     private var artworkWithBadgeAndGlow: some View {
         let artworkView = ArtworkView(artwork: info.artwork, bundleID: info.bundleID, size: 64, cornerRadius: 14)
         return artworkView
             .background {
                 if info.artworkTint != nil {
-                    RadialGradient(
-                        stops: [
-                            .init(color: tint.opacity(0.22), location: 0),
-                            .init(color: tint.opacity(0.05), location: 0.50),
-                            .init(color: .clear, location: 0.95),
-                        ],
-                        center: .center,
-                        startRadius: 0,
-                        endRadius: 92
-                    )
+                    tint
+                        .mask { Image(decorative: Self.artworkGlow, scale: 1).resizable() }
                     .frame(width: 184, height: 184)
                     .allowsHitTesting(false)
                 }

@@ -6,11 +6,14 @@ public struct FileShelf: Sendable {
 
     public init() {}
 
-    public mutating func add(_ urls: [URL]) {
-        for url in urls where url.isFileURL {
-            let file = url.standardizedFileURL
-            if !files.contains(file) { files.append(file) }
+    @discardableResult
+    public mutating func add(_ urls: [URL]) -> [URL] {
+        var existing = Set(files)
+        let added = urls.filter(\.isFileURL).map(\.standardizedFileURL).filter {
+            existing.insert($0).inserted
         }
+        files.append(contentsOf: added)
+        return added
     }
 
     public mutating func remove(_ url: URL) {

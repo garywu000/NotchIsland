@@ -41,11 +41,12 @@ struct IslandRootView: View {
                 .shadow(color: .black.opacity(presentation.isExpanded ? 0.45 : 0), radius: 18, y: 8)
                 .overlay(alignment: .top) {
                     ZStack(alignment: .top) {
-                        // The clip leaves a one-point inner rim, which fades near the ears.
-                        shape.stroke(LinearGradient(stops: [.init(color: .clear, location: 0),
-                                                            .init(color: .white.opacity(0.10), location: 0.14),
-                                                            .init(color: .white.opacity(0.14), location: 1)],
-                                                    startPoint: .top, endPoint: .bottom), lineWidth: 2)
+                        // Keep the rim below the camera glass. A flat stroke avoids
+                        // shading the entire outline again as the shell changes size.
+                        shape.stroke(.white.opacity(0.12), lineWidth: 2)
+                            .mask {
+                                Rectangle().padding(.top, geometry.isFloating ? 1 : geometry.menuBarHeight)
+                            }
                             .opacity(lifted ? 1 : 0)
                         IslandContent(controller: controller)
                     }
@@ -107,7 +108,6 @@ private struct IslandContent: View {
             }
             .frame(width: target.width, height: target.height - controller.geometry.notchRect.height)
             .padding(.top, controller.geometry.notchRect.height)
-            .overlay { ShelfDropView(controller: controller) }
         case .idle, .anticipation:
             Color.clear.frame(width: 1, height: 1)
         }

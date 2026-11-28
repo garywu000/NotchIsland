@@ -11,18 +11,16 @@ public final class ShelfService {
     public init() {}
 
     public func add(_ urls: [URL]) {
-        let previous = Set(shelf.files)
-        shelf.add(urls)
-        for url in shelf.files where !previous.contains(url) {
+        for url in shelf.add(urls) {
             let request = QLThumbnailGenerator.Request(fileAt: url, size: CGSize(width: 96, height: 96),
                                                        scale: 2, representationTypes: .all)
             requests[url] = request
             QLThumbnailGenerator.shared.generateBestRepresentation(for: request) { [weak self] representation, _ in
-                guard let cgImage = representation?.cgImage else { return }
+                let cgImage = representation?.cgImage
                 Task { @MainActor [weak self] in
                     guard let self, self.requests[url] === request else { return }
                     self.requests[url] = nil
-                    self.thumbnails[url] = NSImage(cgImage: cgImage, size: .zero)
+                    if let cgImage { self.thumbnails[url] = NSImage(cgImage: cgImage, size: .zero) }
                 }
             }
         }
@@ -45,19 +43,25 @@ public final class ShelfService {
     }
 }
 
-/// Observes only the drag pasteboard, only during a mouse press that began outside the island.
+/// Follows an external left-button press through AppKit's drag loop. AppKit
+/// validates the actual pasteboard when its drag session reaches the destination.
 @MainActor
 public final class FileDragWatcher {
     private var timer: Timer?
-    private var initialChangeCount = 0
+    private var pendingEnd: Task<Void, Never>?
+    private var pressPoint = CGPoint.zero
+    private var lastDragPoint: CGPoint?
     private let update: @MainActor (CGPoint?) -> Void
 
     public init(update: @escaping @MainActor (CGPoint?) -> Void) { self.update = update }
 
     public func begin() {
-        guard timer == nil, NSEvent.pressedMouseButtons != 0 else { return }
-        initialChangeCount = NSPasteboard(name: .drag).changeCount
-        let timer = Timer(timeInterval: 0.05, repeats: true) { [weak self] _ in
+        guard timer == nil else { return }
+        pendingEnd?.cancel()
+        pendingEnd = nil
+        pressPoint = NSEvent.mouseLocation
+        lastDragPoint = nil
+        let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.poll() }
         }
         self.timer = timer
@@ -65,23 +69,28 @@ public final class FileDragWatcher {
     }
 
     private func poll() {
-        guard NSEvent.pressedMouseButtons != 0 else {
-            stop()
-            // Let the destination receive performDragOperation before cancelling the presentation.
-            Task { @MainActor [weak self] in
-                try? await Task.sleep(for: .milliseconds(250))
-                guard let self, self.timer == nil else { return }
-                self.update(nil)
+        guard NSEvent.pressedMouseButtons & 1 != 0 else {
+            timer?.invalidate()
+            timer = nil
+            // Finder's mouse-up can precede AppKit's performDragOperation.
+            pendingEnd = Task { @MainActor [weak self] in
+                do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
+                self?.pendingEnd = nil
+                self?.update(nil)
             }
             return
         }
-        let drag = NSPasteboard(name: .drag)
-        let isFileDrag = drag.changeCount != initialChangeCount && drag.types?.contains(.fileURL) == true
-        update(isFileDrag ? NSEvent.mouseLocation : nil)
+        let point = NSEvent.mouseLocation
+        guard point != lastDragPoint else { return }
+        guard lastDragPoint != nil || hypot(point.x - pressPoint.x, point.y - pressPoint.y) >= 4 else { return }
+        lastDragPoint = point
+        update(point)
     }
 
     public func stop() {
         timer?.invalidate()
         timer = nil
+        pendingEnd?.cancel()
+        pendingEnd = nil
     }
 }

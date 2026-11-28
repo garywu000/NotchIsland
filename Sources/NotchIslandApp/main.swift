@@ -118,7 +118,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func updateShortcut() {
         if hub.islands.contains(where: { !$0.machine.isFullScreen }) { shortcut.start() }
         else { shortcut.stop() }
-        hub.shortcutAvailable = shortcut.registered
+        if hub.shortcutAvailable != shortcut.registered { hub.shortcutAvailable = shortcut.registered }
     }
 
     /// Rebuilt each time it opens so titles and checkmarks reflect the current state.

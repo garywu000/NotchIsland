@@ -56,6 +56,9 @@ final class DebugBridge {
             }
         case "media-diagnostics":
             UserDefaults.standard.set(island.hub.mediaDiagnostics, forKey: "LastMediaDiagnostics")
+        case "shelf-diagnostics":
+            let counts = "files=\(island.hub.shelf.shelf.files.count) thumbnails=\(island.hub.shelf.thumbnails.count) armed=\(island.shelfApproaches) native=\(island.shelfDragCallbacks)"
+            UserDefaults.standard.set(counts, forKey: "LastShelfDiagnostics")
         case "shelf-drop-target": island.send(.fileDragApproached)
         case "shelf-cancel": island.send(.fileDragExited)
         case "external-pill":

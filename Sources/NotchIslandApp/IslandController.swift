@@ -52,16 +52,18 @@ final class IslandController: TrayHost {
         set {
             // Pointer samples and dwell bookkeeping must advance without invalidating every
             // SwiftUI view that reads the island. Publish only changes visible to observers.
-            let old = storedMachine
-            if old.presentation == newValue.presentation, old.stretch == newValue.stretch,
-               old.compactStyle == newValue.compactStyle, old.currentTransient == newValue.currentTransient,
-               old.lastTab == newValue.lastTab, old.expandedHeight == newValue.expandedHeight,
-               old.hasLiveActivity == newValue.hasLiveActivity, old.isFullScreen == newValue.isFullScreen {
+            if !visuallyChanged(from: storedMachine, to: newValue) {
                 storedMachine = newValue
             } else {
                 withMutation(keyPath: \.machine) { storedMachine = newValue }
             }
         }
+    }
+    private func visuallyChanged(from old: IslandStateMachine, to new: IslandStateMachine) -> Bool {
+        old.presentation != new.presentation || old.stretch != new.stretch ||
+            old.compactStyle != new.compactStyle || old.currentTransient != new.currentTransient ||
+            old.lastTab != new.lastTab || old.expandedHeight != new.expandedHeight ||
+            old.hasLiveActivity != new.hasLiveActivity || old.isFullScreen != new.isFullScreen
     }
     @ObservationIgnored var isMeasuringAnimation = false
     let geometry: NotchGeometry
@@ -76,7 +78,7 @@ final class IslandController: TrayHost {
         get { compactOverride == .chin }
         set { compactOverride = newValue ? .chin : nil }
     }
-    var reduceMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+    private(set) var reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
 
     @ObservationIgnored let panel: IslandPanel
     @ObservationIgnored private var timers: [TimerID: DispatchWorkItem] = [:]
@@ -87,6 +89,10 @@ final class IslandController: TrayHost {
     /// dev.notchisland.app StickyIsland -bool NO` turns it off).
     @ObservationIgnored private var sticky: StickySpace?
     @ObservationIgnored private var fileDragWatcher: FileDragWatcher?
+    @ObservationIgnored private lazy var shelfDropPanel = ShelfDropPanel(controller: self)
+    @ObservationIgnored private var shelfDropArmed = false
+    @ObservationIgnored private(set) var shelfApproaches = 0
+    @ObservationIgnored private(set) var shelfDragCallbacks = 0
 
     var presentation: IslandPresentation { machine.presentation }
     private(set) var motion = Motion()
@@ -149,15 +155,18 @@ final class IslandController: TrayHost {
         }
         fileDragWatcher = FileDragWatcher { [weak self] point in
             guard let self else { return }
-            let approach = IslandLayout.spec(for: .dropTarget, geometry: self.geometry,
-                                              compactStyle: self.machine.compactStyle).frame
-            let region = self.presentation == .dropTarget ? approach.insetBy(dx: -12, dy: -12)
-                : self.geometry.notchRect.insetBy(dx: -12, dy: -24)
-            if let point, region.contains(point) {
-                if self.presentation != .dropTarget { self.send(.fileDragApproached) }
-                self.updateMouseHandling()
-            } else if self.presentation == .dropTarget {
-                self.send(.fileDragExited)
+            if point == nil { self.leaveShelfDrop() }
+            let armed = point.map { self.shelfDropRegion.insetBy(dx: -18, dy: -22).contains($0) } == true
+                && !self.machine.isFullScreen && !self.isMeasuringAnimation
+            if armed {
+                if !self.shelfDropArmed {
+                    self.shelfDropArmed = true
+                    self.shelfApproaches += 1
+                    self.updateMouseHandling()
+                }
+                self.shelfDropPanel.show(covering: self.shelfDropRegion)
+            } else {
+                self.disarmShelfDrop()
             }
         }
         installMonitors()
@@ -166,6 +175,45 @@ final class IslandController: TrayHost {
         if !fullScreen { playLaunchPulse() }
         if !geometry.isFloating { tray.attach(self) }
         activitiesChanged()
+    }
+
+    // MARK: Shelf drops
+
+    private var shelfDropRegion: CGRect {
+        if case .expanded(_, .shelf) = presentation { return spec.frame }
+        return IslandLayout.spec(for: .dropTarget, geometry: geometry, compactStyle: machine.compactStyle).frame
+    }
+
+    func isShelfDropPoint(_ point: CGPoint) -> Bool {
+        !machine.isFullScreen && !isMeasuringAnimation && shelfDropRegion.contains(point)
+    }
+
+    func recordNativeShelfDrag() { shelfDragCallbacks += 1 }
+
+    func enterShelfDrop() {
+        if case .expanded(_, .shelf) = presentation { return }
+        if presentation != .dropTarget { send(.fileDragApproached) }
+    }
+
+    func leaveShelfDrop() {
+        if presentation == .dropTarget { send(.fileDragExited) }
+    }
+
+    func acceptShelfDrop(_ urls: [URL]) -> Bool {
+        let files = urls.filter(\.isFileURL)
+        guard !machine.isFullScreen, !isMeasuringAnimation, !files.isEmpty else { return false }
+        if presentation != .dropTarget { send(.fileDragApproached) }
+        hub.shelf.add(files)
+        send(.filesDropped)
+        // Keep the native panel ordered until AppKit finishes the drag callback.
+        return true
+    }
+
+    private func disarmShelfDrop() {
+        guard shelfDropArmed else { return }
+        shelfDropArmed = false
+        shelfDropPanel.orderOut(nil)
+        updateMouseHandling()
     }
 
     // MARK: Activities (M2)
@@ -235,10 +283,10 @@ final class IslandController: TrayHost {
         }
         if machine.isFullScreen, case .pointerMoved = input { return }
         let before = machine.presentation
-        let beforeSpec = spec
         var next = machine
         let effects = next.send(input)
         if next.presentation != before {
+            let beforeSpec = spec
             // While the shape animates, hit-test against the SMALLER of the old and new shapes: the visible
             // island always contains it, so a click is never caught outside what's drawn (Codex r2 #1).
             let afterSpec = IslandLayout.spec(for: next.presentation, geometry: geometry, compactStyle: next.compactStyle)
@@ -254,7 +302,13 @@ final class IslandController: TrayHost {
         if next.presentation != before || next.compactStyle != machine.compactStyle || swiping {
             motion = Self.motion(from: before, to: next.presentation, swiping: swiping, reduceMotion: reduceMotion)
         }
-        withAnimation(motion.horizontal) { machine = next }
+        // Motion is scoped to visible changes. A pointer update still records
+        // dwell and velocity state without starting a SwiftUI transaction.
+        if visuallyChanged(from: storedMachine, to: next) {
+            withAnimation(motion.horizontal) { machine = next }
+        } else {
+            storedMachine = next
+        }
         effects.forEach(apply)
         if case .selectTab = input { updateExpandedHeight() }
         if case .filesDropped = input { updateExpandedHeight() }
@@ -307,7 +361,7 @@ final class IslandController: TrayHost {
 
     /// Clicks pass through everywhere except the island itself.
     func updateMouseHandling() {
-        let ignore = isMeasuringAnimation || !pointerOverIsland
+        let ignore = isMeasuringAnimation || shelfDropArmed || !pointerOverIsland
         if panel.ignoresMouseEvents != ignore { panel.ignoresMouseEvents = ignore }
     }
 
@@ -365,21 +419,23 @@ final class IslandController: TrayHost {
 
     private func installMonitors() {
         let uptime = { ProcessInfo.processInfo.systemUptime }
-        let moved: @MainActor () -> Void = { [weak self] in
-            self?.send(.pointerMoved(NSEvent.mouseLocation, time: uptime(), buttonsDown: NSEvent.pressedMouseButtons != 0))
+        let moved: @MainActor (NSEvent) -> Void = { [weak self] event in
+            guard let self else { return }
+            if event.type == .leftMouseDragged, !self.machine.isFullScreen { self.fileDragWatcher?.begin() }
+            self.send(.pointerMoved(NSEvent.mouseLocation, time: uptime(), buttonsDown: NSEvent.pressedMouseButtons != 0))
         }
         // Pointer moves: global while the panel ignores the mouse, local while it doesn't.
         let moveTypes: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged]
-        add(NSEvent.addGlobalMonitorForEvents(matching: moveTypes) { _ in MainActor.assumeIsolated { moved() } })
-        add(NSEvent.addLocalMonitorForEvents(matching: moveTypes) { e in MainActor.assumeIsolated { moved() }; return e })
+        add(NSEvent.addGlobalMonitorForEvents(matching: moveTypes) { event in MainActor.assumeIsolated { moved(event) } })
+        add(NSEvent.addLocalMonitorForEvents(matching: moveTypes) { e in MainActor.assumeIsolated { moved(e) }; return e })
 
         // Any button going down cancels a pending hover dwell (R5), even if the pointer doesn't move
         // (Codex review M1 #5). Clicks in other apps are never consumed but close an open island.
         let downTypes: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
-        add(NSEvent.addGlobalMonitorForEvents(matching: downTypes) { [weak self] _ in
+        add(NSEvent.addGlobalMonitorForEvents(matching: downTypes) { [weak self] event in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                if !self.machine.isFullScreen { self.fileDragWatcher?.begin() }
+                if event.type == .leftMouseDown, !self.machine.isFullScreen { self.fileDragWatcher?.begin() }
                 self.send(.pointerMoved(NSEvent.mouseLocation, time: uptime(), buttonsDown: true))
                 // Clicks that went *through* a passive pop-up belong to the app underneath (Codex review M2 #7).
                 if case let .transient(kind) = self.presentation, !kind.acceptsClicks { return }
@@ -461,6 +517,12 @@ final class IslandController: TrayHost {
 
     private func installObservers() {
         let ws = NSWorkspace.shared.notificationCenter
+        observers.append(ws.addObserver(forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
+                                        object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            }
+        })
         // Space switches (three-finger swipe) and app switches: wait until the transition has settled,
         // coalesce bursts, then re-check once, so the island never re-lays itself out mid-swipe.
         for name in [NSWorkspace.activeSpaceDidChangeNotification, NSWorkspace.didActivateApplicationNotification,
@@ -496,6 +558,7 @@ final class IslandController: TrayHost {
     /// The app delegate calls this when the notched display goes away (Codex review M1 #9, #10).
     func shutdown() {
         fileDragWatcher?.stop()
+        disarmShelfDrop()
         monitors.forEach(NSEvent.removeMonitor)
         monitors.removeAll()
         observers.forEach { NSWorkspace.shared.notificationCenter.removeObserver($0); NotificationCenter.default.removeObserver($0) }
@@ -520,6 +583,7 @@ final class IslandController: TrayHost {
             panel.ignoresMouseEvents = true
             panel.orderOut(nil)
             fileDragWatcher?.stop()
+            disarmShelfDrop()
             pressed = false
             scrollOwned = false
         }
