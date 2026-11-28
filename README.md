@@ -4,7 +4,7 @@ Turns the MacBook Pro camera notch into a fluid, iPhone-style Dynamic Island: Li
 
 Native Swift 6 / SwiftUI + AppKit. macOS 27, notched MacBook Pro.
 
-> Status: **Milestone 0 — foundations and spikes.** The app is a placeholder; see `docs/spikes/` for what was proven on macOS 27.
+> Status: **Milestones 0–3 done** (island, motion, live activities, pop-ups, menu bar tray). **Start with [`docs/HANDOFF.md`](docs/HANDOFF.md)** for the current state, architecture and the Milestone 4 plan.
 
 ## Build
 
