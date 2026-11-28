@@ -154,9 +154,10 @@ final class ActivityHub {
     /// M3: pause freezes the remaining time; resume sets a new end date from it.
     func pauseResumeTimer() {
         guard case var .timer(info)? = center.activities[.timer] else { return }
-        if !info.isPaused, info.remaining(at: .now) <= 0 { timerFinished(info); return }   // expired: finish, don't pause
+        let now = Date()   // one timestamp for the whole operation (Codex review M3 r2 #6)
+        if !info.isPaused, info.remaining(at: now) <= 0 { timerFinished(info); return }   // expired: finish, don't pause
         if let left = info.pausedRemaining {
-            info.endDate = Date().addingTimeInterval(left)
+            info.endDate = now.addingTimeInterval(left)
             info.pausedRemaining = nil
             info.pausedAt = nil
             center.update(.timer(info), now: .now)
@@ -165,8 +166,8 @@ final class ActivityHub {
             timerFinish = item
             DispatchQueue.main.asyncAfter(deadline: .now() + left, execute: item)
         } else {
-            info.pausedRemaining = info.remaining(at: .now)
-            info.pausedAt = .now
+            info.pausedRemaining = info.remaining(at: now)
+            info.pausedAt = now
             timerFinish?.cancel()
             center.update(.timer(info), now: .now)
         }
@@ -191,12 +192,12 @@ final class ActivityHub {
         // Exactly once, and only when the *current* state says so: same timer, running, and its wall-clock
         // deadline has really passed (a dispatch deadline can drift from the clock — Codex review M3 #6).
         guard case let .timer(current)? = center.activities[.timer], current.id == info.id, !current.isPaused else { return }
-        let left = current.remaining(at: .now)
-        if left > 0.25 {   // fired early (clock moved, resumed timer): re-arm for the real remainder
+        let left = current.remaining(at: Date())
+        if left > 0 {   // not actually due yet (early dispatch, clock change): re-arm for the real remainder   // fired early (clock moved, resumed timer): re-arm for the real remainder
             timerFinish?.cancel()
             let item = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.timerFinished(current) } }
             timerFinish = item
-            DispatchQueue.main.asyncAfter(deadline: .now() + left, execute: item)
+            DispatchQueue.main.asyncAfter(deadline: .now() + max(0.05, left), execute: item)
             return
         }
         timerFinish?.cancel()

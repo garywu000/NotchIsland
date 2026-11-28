@@ -332,6 +332,19 @@ extension ExpandedView {
                     interacted: { controller.send(.backgroundTapped) }))
                 .padding(.horizontal, 22)
                 .onAppear { tray.refresh() }
+                .overlay(alignment: .bottomTrailing) {
+                    // Whatever the tab is showing (scanning, no access…), tucked icons are one click away.
+                    if tray.tucking {
+                        Button { tray.showTuckedIcons() } label: {
+                            Text("Show Tucked Icons").font(.system(size: 11, weight: .semibold))
+                                .padding(.horizontal, 10).padding(.vertical, 5)
+                                .background(Capsule().fill(.white.opacity(0.14)))
+                                .foregroundStyle(.white)
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.trailing, 26).padding(.bottom, 4)
+                    }
+                }
             } else {
                 EmptyStateView(tab: tab)
             }
