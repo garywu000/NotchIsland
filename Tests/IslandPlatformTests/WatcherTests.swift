@@ -147,3 +147,20 @@ import Testing
     #expect(holding.changes(from: battery) == [.charging(isCharging: true, percent: 80), .notCharging(percent: 80)])
     #expect(PowerReading(onAC: true, percent: 80).changes(from: charging).isEmpty)
 }
+
+// Regression (user report): in Pinyin, switching apps re-announces the same input source — no pop-up.
+@Test func inputSourceSameIDIsNotAnnounced() {
+    #expect(!InputSourceWatcher.shouldAnnounce(newID: "com.apple.inputmethod.SCIM.ITABC",
+                                               previousID: "com.apple.inputmethod.SCIM.ITABC", sinceAppActivation: 5))
+}
+
+@Test func inputSourceChangeRightAfterAppSwitchIsAutomatic() {
+    #expect(!InputSourceWatcher.shouldAnnounce(newID: "com.apple.keylayout.US",
+                                               previousID: "com.apple.inputmethod.SCIM.ITABC", sinceAppActivation: 0.06))
+}
+
+@Test func inputSourceUserSwitchIsAnnounced() {
+    #expect(InputSourceWatcher.shouldAnnounce(newID: "com.apple.keylayout.US",
+                                              previousID: "com.apple.inputmethod.SCIM.ITABC", sinceAppActivation: 8))
+    #expect(!InputSourceWatcher.shouldAnnounce(newID: "com.apple.keylayout.US", previousID: nil, sinceAppActivation: 8))
+}
