@@ -18,3 +18,7 @@ docs/spikes/out/
 .multimodel/**/screenshots/raw/
 .multimodel/**/screenshots/*reference*
 .multimodel/bin/
+
+# Codex run logs are large; keep receipts, not logs
+.multimodel/tasks/*/05-codex-log*.txt
+.multimodel/tasks/*/*.log
