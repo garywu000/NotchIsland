@@ -196,7 +196,10 @@ final class IslandController {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.52, execute: item)
         }
         let swiping = next.stretch != machine.stretch
-        motion = Self.motion(from: before, to: next.presentation, swiping: swiping, reduceMotion: reduceMotion)
+        // Pointer and battery updates must not replace the timing of a morph already in flight.
+        if next.presentation != before || next.compactStyle != machine.compactStyle || swiping {
+            motion = Self.motion(from: before, to: next.presentation, swiping: swiping, reduceMotion: reduceMotion)
+        }
         withAnimation(motion.horizontal) { machine = next }
         effects.forEach(apply)
         if case .selectTab = input { updateExpandedHeight() }
@@ -259,6 +262,18 @@ final class IslandController {
         if swiping {
             let s = Animation.interactiveSpring(response: 0.15, dampingFraction: 0.86)
             return Motion(horizontal: s, vertical: s, veil: .easeOut(duration: 0.2))
+        }
+        // A connection alert and a live activity are two sizes of the same island.
+        // Move both edges, height, corner radii and menu bar veil on the same curve.
+        // Springs, not ease-in-out: momentum carries the edges out and settles them like Apple's island.
+        // Out to the AirPods bloom with a hint of overshoot; back to the wings a little softer.
+        if from == .compact && to == .transient(.bluetooth) {
+            let out = Animation.spring(response: 0.46, dampingFraction: 0.80)
+            return Motion(horizontal: out, vertical: out, veil: out)
+        }
+        if from == .transient(.bluetooth) && to == .compact {
+            let back = Animation.spring(response: 0.50, dampingFraction: 0.86)
+            return Motion(horizontal: back, vertical: back, veil: .easeOut(duration: 0.3))
         }
         switch (from.isExpanded, to.isExpanded) {
         case (false, true):   // springs out of the notch, overshooting a little; height lags width slightly
@@ -475,10 +490,15 @@ final class IslandController {
         if full != machine.isFullScreen { send(.fullScreenChanged(full)) }
     }
 
-    /// Right-side occupancy from the last COMPLETE scan; nil until one exists.
+    /// Right-side occupancy from a complete scan or the measured system overflow boundary.
     @ObservationIgnored private var measuredRightMinX: CGFloat??
     /// Right edge of the frontmost app's menus (nil = unreadable → treated as touching the notch).
     @ObservationIgnored private var measuredLeftMaxX: CGFloat?
+    @ObservationIgnored private var scanDiagnostics = "not yet scanned"
+
+    var diagnosticSummary: String {
+        "presentation=\(presentation), transient=\(String(describing: machine.currentTransient?.kind)), layout=\(machine.compactStyle), override=\(String(describing: compactOverride)), activity=\(String(describing: hub.primary?.kind)), \(scanDiagnostics)"
+    }
 
     /// Compact layout for what's actually showing. Now Playing gets the iPhone layout — cover on the
     /// left, waveform on the right — in two equal wings that may be as narrow as 28 pt (the waveform is
@@ -531,16 +551,24 @@ final class IslandController {
         scanTask?.cancel()
         scanTask = Task { [scanner, weak self] in
             let snapshot = await scanner.scan(geometry: g)
-            // Only trust measured space. No Accessibility, or a partial scan → chin, which never covers icons
-            // (Codex review M1 #2). Unreadable app menus → no left wing.
+            // A visible system overflow control bounds the status items even when hidden apps
+            // cannot be queried. Otherwise a partial scan cannot establish free space.
             guard !Task.isCancelled else { return }
-            let complete = snapshot.flatMap { $0.isComplete ? $0 : nil }
-            let right = complete.map { MenuBarLayout.rightOccupancy($0.items, geometry: g) }
-            let left = complete?.appMenusMaxX
+            let right: CGFloat?? = snapshot.flatMap { snapshot -> CGFloat?? in
+                if snapshot.isComplete { return .some(MenuBarLayout.rightOccupancy(snapshot.items, geometry: g)) }
+                guard snapshot.unreadableFrameCount == 0 else { return nil }
+                return MenuBarLayout.overflowBoundary(snapshot.items, geometry: g).map { .some($0) }
+            }
+            let left = snapshot?.appMenusMaxX
             await MainActor.run {
                 // Drop results from an older scan or a different display (Codex review M1 #3).
                 guard let self, generation == self.scanGeneration, g == self.geometry else { return }
-                self.measuredRightMinX = right          // nil (no complete scan) → chin
+                if let snapshot {
+                    self.scanDiagnostics = "scanComplete=\(snapshot.isComplete), items=\(snapshot.items.count), unreadableApps=\(snapshot.incompleteAppCount), unavailableBackground=\(snapshot.unavailableBackgroundCount), reasons=\(snapshot.incompleteReasons), unreadableFrames=\(snapshot.unreadableFrameCount), leftRoom=\(String(describing: snapshot.appMenusMaxX.map { g.notchRect.minX - $0 })), overflowBoundary=\(String(describing: MenuBarLayout.overflowBoundary(snapshot.items, geometry: g))), rightRoom=\(String(describing: MenuBarLayout.rightOccupancy(snapshot.items, geometry: g).map { $0 - g.notchRect.maxX }))"
+                } else {
+                    self.scanDiagnostics = "scan unavailable (Accessibility)"
+                }
+                self.measuredRightMinX = right          // nil (no reliable boundary) → chin
                 self.measuredLeftMaxX = left
                 self.applyMeasuredStyle()
             }

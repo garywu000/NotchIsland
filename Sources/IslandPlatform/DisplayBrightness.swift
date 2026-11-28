@@ -8,6 +8,7 @@ final class DisplayBrightness {
     private let library: UnsafeMutableRawPointer
     private let get: Get
     private let set: Set
+    private let setSmooth: Set?
 
     init?() {
         let path = "/System/Library/PrivateFrameworks/DisplayServices.framework/DisplayServices"
@@ -20,6 +21,10 @@ final class DisplayBrightness {
         self.library = library
         self.get = unsafeBitCast(get, to: Get.self)
         self.set = unsafeBitCast(set, to: Set.self)
+        // Unlike the absolute setter, this native transition takes a relative change.
+        self.setSmooth = dlsym(library, "DisplayServicesSetBrightnessSmooth").map {
+            unsafeBitCast($0, to: Set.self)
+        }
     }
 
     deinit { dlclose(library) }
@@ -32,7 +37,12 @@ final class DisplayBrightness {
               let id = ids.prefix(Int(count)).first(where: { CGDisplayIsBuiltin($0) != 0 && CGDisplayIsAsleep($0) == 0 }) else { return nil }
         var level: Float = 0
         guard get(id, &level) == 0, level.isFinite else { return nil }
-        level = min(1, max(0, level + delta))
-        return set(id, level) == 0 ? Double(level) : nil
+        let target = min(1, max(0, level + delta))
+        if target == level { return Double(target) }
+        // DisplayServices reports the requested level immediately, even while the panel
+        // is transitioning. Repeated key presses therefore accumulate without a timer.
+        if let setSmooth, setSmooth(id, target - level) == 0 { return Double(target) }
+        // Older or unsupported systems retain the original behavior.
+        return set(id, target) == 0 ? Double(target) : nil
     }
 }

@@ -45,6 +45,7 @@ public enum IslandInput: Sendable, Equatable {
     case timerFired(TimerID)
     case activityChanged(isLive: Bool)
     case transient(TransientEvent)
+    case bluetoothBatteryUpdated(name: String, symbol: String, percent: Int)
     case fullScreenChanged(Bool)
     case compactStyleChanged(CompactStyle)
 }
@@ -69,6 +70,7 @@ public struct IslandStateMachine: Sendable {
     private let geometry: NotchGeometry
     private let config: InteractionConfig
     private var runningTimers: Set<TimerID> = []
+    private var pendingBluetooth: TransientEvent?
     private var pointer: PointerSample?
     private var gesture: Gesture?
 
@@ -136,7 +138,14 @@ public struct IslandStateMachine: Sendable {
         case let .transient(event):
             // Priority tiers (design review #4): a lower tier never cuts short a higher one still showing.
             if let showing = currentTransient, showing.kind != event.kind, event.kind.tier < showing.kind.tier {
+                // Output switches can coincide with a volume HUD. Show the connection as soon
+                // as the higher-priority HUD expires instead of silently losing it.
+                if event.kind == .bluetooth { pendingBluetooth = event }
                 return []
+            }
+            if event.kind == .bluetooth { pendingBluetooth = nil }
+            else if let showing = currentTransient, showing.kind == .bluetooth, event.kind.tier > showing.kind.tier {
+                pendingBluetooth = showing
             }
             var effects: [IslandEffect] = []
             if !isExpanded {
@@ -149,6 +158,13 @@ public struct IslandStateMachine: Sendable {
             }
             currentTransient = event
             return effects + schedule(.transientExpire, after: TransientKind.duration(for: event.kind))
+        case let .bluetoothBatteryUpdated(name, symbol, percent):
+            guard (0...100).contains(percent) else { return [] }
+            let updated = TransientEvent.bluetoothConnected(name: name, symbol: symbol, batteryPercent: percent)
+            if case let .bluetoothConnected(currentName, currentSymbol, _) = currentTransient,
+               currentName == name, currentSymbol == symbol { currentTransient = updated }
+            if case let .bluetoothConnected(pendingName, pendingSymbol, _) = pendingBluetooth,
+               pendingName == name, pendingSymbol == symbol { pendingBluetooth = updated }
         case let .activityChanged(isLive):
             hasLiveActivity = isLive
             if presentation == .idle || presentation == .compact {
@@ -189,6 +205,7 @@ public struct IslandStateMachine: Sendable {
 
     private mutating func close() -> [IslandEffect] {
         currentTransient = nil
+        pendingBluetooth = nil
         presentation = rest
         stretch = 0
         return cancelAll()
@@ -196,6 +213,7 @@ public struct IslandStateMachine: Sendable {
 
     private mutating func open(_ mode: OpenMode) -> [IslandEffect] {
         currentTransient = nil
+        pendingBluetooth = nil
         presentation = .expanded(mode, lastTab)
         stretch = 0
         return cancelAll()
@@ -262,6 +280,10 @@ public struct IslandStateMachine: Sendable {
             if case .expanded(.hover, _) = presentation { return close() }
         case .transientExpire:
             currentTransient = nil
+            if let pending = pendingBluetooth {
+                pendingBluetooth = nil
+                return send(.transient(pending))
+            }
             if case .transient = presentation { presentation = rest }
         }
         return []

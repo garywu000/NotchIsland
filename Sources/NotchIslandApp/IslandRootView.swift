@@ -90,20 +90,12 @@ private struct IslandContent: View {
                             .animation(.easeOut(duration: 0.24).delay(0.06)),
                         removal: AnyTransition.opacity.combined(with: .scale(scale: 0.90, anchor: .top))
                             .animation(.easeOut(duration: 0.08))))
-        case .compact:
-            CompactActivity(controller: controller)
-                .frame(width: target.width, height: target.height)
+        case .compact, .transient(.bluetooth):
+            CompactConnectionContent(controller: controller)
                 .transition(AnyTransition.opacity.animation(.easeOut(duration: 0.15).delay(0.08)))
         case .transient:
             if let event = controller.machine.currentTransient {
-                Group {
-                    if case let .bluetoothConnected(name, symbol, battery) = event {
-                        DeviceConnectedView(name: name, symbol: symbol, batteryPercent: battery,
-                                            notchWidth: controller.geometry.notchRect.width)
-                    } else {
-                        TransientView(event: event)
-                    }
-                }
+                TransientView(event: event)
                     .frame(width: target.width, height: target.height)
                     .id(event.kind)   // same kind updates in place; a new kind cross-fades
                     .transition(controller.reduceMotion ? AnyTransition.opacity
@@ -116,12 +108,75 @@ private struct IslandContent: View {
     }
 }
 
+/// Keep the activity mounted under the connection alert, at its own natural size.
+/// The silhouette morphs around the two layers while their contents cross-fade.
+private struct CompactConnectionContent: View {
+    let controller: IslandController
+
+    var body: some View {
+        let geometry = controller.geometry
+        let target = controller.spec.frame
+        let compact = IslandLayout.spec(for: .compact, geometry: geometry,
+                                        compactStyle: controller.machine.compactStyle).frame
+        let bluetooth = IslandLayout.spec(for: .transient(.bluetooth), geometry: geometry,
+                                          compactStyle: controller.machine.compactStyle).frame
+        let connecting = controller.presentation == .transient(.bluetooth)
+        let fade = Animation.easeInOut(duration: controller.reduceMotion ? 0.18 : 0.30)
+
+        // Now Playing in two wings: a true morph (cover → AirPods, waveform → ring) whose slots ride the
+        // island's own spring. Other activities keep the layered cross-fade below.
+        if case let .nowPlaying(info)? = controller.hub.primary,
+           case let .wings(l, t) = controller.machine.compactStyle, l > 0, t > 0 {
+            let device: ConnectionMorphView.Device? = {
+                guard connecting, case let .bluetoothConnected(name, symbol, battery) = controller.machine.currentTransient
+                else { return nil }
+                return .init(name: name, symbol: symbol, battery: battery)
+            }()
+            ConnectionMorphView(info: info, device: device, compactWing: min(l, t),
+                                notchWidth: geometry.notchRect.width)
+                .frame(width: target.width, height: target.height)
+                .allowsHitTesting(!connecting)
+        } else {
+            layered(connecting: connecting, fade: fade, compact: compact, bluetooth: bluetooth, target: target)
+        }
+    }
+
+    @ViewBuilder
+    private func layered(connecting: Bool, fade: Animation, compact: CGRect, bluetooth: CGRect, target: CGRect) -> some View {
+        let geometry = controller.geometry
+        ZStack(alignment: .top) {
+            CompactActivity(controller: controller)
+                .frame(width: compact.width, height: compact.height)
+                .offset(x: compact.midX - target.midX)
+                .opacity(connecting ? 0 : 1)
+                .accessibilityHidden(connecting)
+                .allowsHitTesting(!connecting)
+                .animation(fade, value: connecting)
+
+            if connecting,
+               case let .bluetoothConnected(name, symbol, battery) = controller.machine.currentTransient {
+                DeviceConnectedView(name: name, symbol: symbol, batteryPercent: battery,
+                                    notchWidth: geometry.notchRect.width)
+                    .frame(width: bluetooth.width, height: bluetooth.height)
+                    .offset(x: bluetooth.midX - target.midX)
+                    .transition(.opacity.animation(fade))
+            }
+        }
+        .frame(width: target.width, height: target.height, alignment: .top)
+        .allowsHitTesting(!connecting)
+    }
+}
+
 // MARK: Expanded
 
 private struct ExpandedView: View {
     let controller: IslandController
     let mode: OpenMode
     let tab: ExpandedTab
+    @State private var showTimerPresets = false
+
+    private var hasTimer: Bool { controller.hub.center.activities[.timer] != nil }
+    private var bluetoothShowing: Bool { controller.machine.currentTransient?.kind == .bluetooth }
 
     var body: some View {
         let notchWidth = controller.geometry.notchRect.width
@@ -148,6 +203,15 @@ private struct ExpandedView: View {
             .foregroundStyle(.white.opacity(0.85))
             .padding(.horizontal, 22)
             .frame(height: controller.geometry.menuBarHeight)
+            .opacity(bluetoothShowing ? 0 : 1)
+            .overlay {
+                if case let .bluetoothConnected(name, symbol, battery) = controller.machine.currentTransient {
+                    DeviceConnectedView(name: name, symbol: symbol, batteryPercent: battery, notchWidth: notchWidth)
+                        .allowsHitTesting(false)
+                        .transition(.opacity)
+                }
+            }
+            .animation(.easeOut(duration: 0.18), value: bluetoothShowing)
 
             HStack(spacing: 6) {
                 ForEach(ExpandedTab.allCases, id: \.self) { t in
@@ -166,10 +230,29 @@ private struct ExpandedView: View {
             .accessibilityElement(children: .contain)
             .accessibilityLabel("Sections")
             .frame(maxWidth: .infinity)   // so the banner overlay spans the card, not just the pills (QA #1)
+            .overlay(alignment: .trailing) {
+                if tab == .now && !hasTimer {
+                    Button {
+                        controller.send(.backgroundTapped)
+                        showTimerPresets.toggle()
+                    } label: {
+                        Image(systemName: MediaSymbols.timer)
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundStyle(showTimerPresets ? Color.orange : Color.white.opacity(0.65))
+                            .frame(width: 30, height: 26)
+                            .background(Capsule().fill(.white.opacity(showTimerPresets ? 0.12 : 0.06)))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(IslandPressButtonStyle())
+                    .help(showTimerPresets ? "Hide timer presets" : "Start a timer")
+                    .accessibilityLabel(showTimerPresets ? "Hide timer presets" : "Show timer presets")
+                    .padding(.trailing, 22)
+                }
+            }
             // Pop-ups while expanded: a banner over the tab row, so nothing below moves (design review #7).
-            .opacity(controller.machine.currentTransient == nil ? 1 : 0)
+            .opacity(controller.machine.currentTransient == nil || bluetoothShowing ? 1 : 0)
             .overlay {
-                if let event = controller.machine.currentTransient {
+                if let event = controller.machine.currentTransient, event.kind != .bluetooth {
                     TransientBanner(event: event).transition(.opacity)
                 }
             }
@@ -207,6 +290,10 @@ private struct ExpandedView: View {
         }
         .animation(controller.reduceMotion ? .easeOut(duration: 0.18) : .spring(response: 0.28, dampingFraction: 0.86), value: tab)
         .animation(.easeOut(duration: 0.2), value: mode)
+        .onChange(of: tab) { _, _ in showTimerPresets = false }
+        .onChange(of: hasTimer) { _, running in
+            if running { showTimerPresets = false }
+        }
     }
 }
 
@@ -214,10 +301,14 @@ extension ExpandedView {
     @ViewBuilder var tabContent: some View {
         if tab == .now {
             let hub = controller.hub
-            NowTabView(activities: hub.ordered, showCalendarConnect: hub.showCalendarConnect, actions: NowTabActions(
+            NowTabView(activities: hub.ordered, showCalendarConnect: hub.showCalendarConnect,
+                       showTimerPresets: showTimerPresets, actions: NowTabActions(
                 send: { hub.send($0) },
                 openApp: { hub.openApp($0) },
-                startTimer: { hub.startTimer($0) },
+                startTimer: { duration in
+                    showTimerPresets = false
+                    hub.startTimer(duration)
+                },
                 cancelTimer: { hub.cancelTimer() },
                 join: { hub.join($0) },
                 openCalendar: { hub.openCalendar() },

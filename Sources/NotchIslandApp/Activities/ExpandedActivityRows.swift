@@ -16,6 +16,7 @@ struct NowTabActions {
 struct NowTabView: View {
     let activities: [LiveActivity]
     let showCalendarConnect: Bool
+    let showTimerPresets: Bool
     let actions: NowTabActions
 
     var body: some View {
@@ -75,7 +76,7 @@ struct NowTabView: View {
                 )
             }
 
-            if !hasTimer {
+            if !hasTimer && showTimerPresets {
                 TimerPresetsRow { duration in
                     actions.interacted()
                     actions.startTimer(duration)

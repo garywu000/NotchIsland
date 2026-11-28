@@ -1,6 +1,7 @@
 import AudioToolbox
 import CoreAudio
 import IslandCore
+import Foundation
 
 private func address(_ selector: AudioObjectPropertySelector, scope: AudioObjectPropertyScope) -> AudioObjectPropertyAddress {
     AudioObjectPropertyAddress(mSelector: selector, mScope: scope, mElement: kAudioObjectPropertyElementMain)
@@ -42,6 +43,23 @@ struct OutputDevice: Equatable {
         guard let id = read(AudioObjectID(0), from: system, at: defaultOutput), id != kAudioObjectUnknown else { return nil }
         return Self(id: id)
     }
+
+    var isBluetooth: Bool {
+        let transport = read(UInt32(0), from: id,
+                             at: address(kAudioDevicePropertyTransportType, scope: kAudioObjectPropertyScopeGlobal))
+        return transport == kAudioDeviceTransportTypeBluetooth || transport == kAudioDeviceTransportTypeBluetoothLE
+    }
+
+    private func stringProperty(_ selector: AudioObjectPropertySelector) -> String? {
+        var property = address(selector, scope: kAudioObjectPropertyScopeGlobal)
+        var value: Unmanaged<CFString>?
+        var size = UInt32(MemoryLayout.size(ofValue: value))
+        guard AudioObjectGetPropertyData(id, &property, 0, nil, &size, &value) == noErr else { return nil }
+        return value?.takeRetainedValue() as String?
+    }
+
+    var name: String? { stringProperty(kAudioObjectPropertyName) }
+    var uid: String? { stringProperty(kAudioDevicePropertyDeviceUID) }
 
     private var level: Float? {
         guard let value = read(Float(0), from: id, at: Self.volume), value.isFinite else { return nil }

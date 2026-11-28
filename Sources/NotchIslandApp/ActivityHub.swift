@@ -34,6 +34,7 @@ final class ActivityHub {
     @ObservationIgnored private var tick: Timer?
     /// True while our event tap owns the volume/brightness keys (system HUD suppressed).
     var keysActive: Bool { keys.isActive }
+    var keyDiagnostics: String { keys.diagnosticSummary }
 
     init() {
         let d = UserDefaults.standard
@@ -64,6 +65,11 @@ final class ActivityHub {
         }
         for watcher in [power.events, bluetooth.events, inputSource.events] {
             listen(watcher) { hub, e in hub.island?.showTransient(e) }
+        }
+        listen(bluetooth.batteryUpdates) { hub, event in
+            if case let .bluetoothConnected(name, symbol, percent?) = event {
+                hub.island?.send(.bluetoothBatteryUpdated(name: name, symbol: symbol, percent: percent))
+            }
         }
         power.start(); bluetooth.start(); inputSource.start()
         if calendarAccess == .granted { startCalendar() }
