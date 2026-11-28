@@ -65,6 +65,7 @@ final class IslandController {
     /// Keeps the island fixed during three-finger Space swipes (private API; `defaults write
     /// dev.notchisland.app StickyIsland -bool NO` turns it off).
     @ObservationIgnored private var sticky: StickySpace?
+    @ObservationIgnored private var fileDragWatcher: FileDragWatcher?
 
     var presentation: IslandPresentation { machine.presentation }
     private(set) var motion = Motion()
@@ -118,6 +119,19 @@ final class IslandController {
             sticky = StickySpace()   // nil → keep the public all-Spaces behaviour
             if sticky?.attach(panel) == false { sticky?.invalidate(); sticky = nil }
             UserDefaults.standard.set(sticky == nil ? "fallback" : "attached", forKey: "LastStickyStatus")   // diagnostics
+        }
+        fileDragWatcher = FileDragWatcher { [weak self] point in
+            guard let self else { return }
+            let approach = IslandLayout.spec(for: .dropTarget, geometry: self.geometry,
+                                              compactStyle: self.machine.compactStyle).frame
+            let region = self.presentation == .dropTarget ? approach.insetBy(dx: -12, dy: -12)
+                : self.geometry.notchRect.insetBy(dx: -12, dy: -24)
+            if let point, region.contains(point) {
+                if self.presentation != .dropTarget { self.send(.fileDragApproached) }
+                self.updateMouseHandling()
+            } else if self.presentation == .dropTarget {
+                self.send(.fileDragExited)
+            }
         }
         installMonitors()
         installObservers()
@@ -206,6 +220,7 @@ final class IslandController {
         withAnimation(motion.horizontal) { machine = next }
         effects.forEach(apply)
         if case .selectTab = input { updateExpandedHeight() }
+        if case .filesDropped = input { updateExpandedHeight() }
         updateMouseHandling()
     }
 
@@ -325,6 +340,7 @@ final class IslandController {
         add(NSEvent.addGlobalMonitorForEvents(matching: downTypes) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
+                self.fileDragWatcher?.begin()
                 self.send(.pointerMoved(NSEvent.mouseLocation, time: uptime(), buttonsDown: true))
                 // Clicks that went *through* a passive pop-up belong to the app underneath (Codex review M2 #7).
                 if case let .transient(kind) = self.presentation, !kind.acceptsClicks { return }
@@ -389,7 +405,7 @@ final class IslandController {
         add(NSEvent.addGlobalMonitorForEvents(matching: [.keyDown]) { [weak self] e in
             guard e.keyCode == 53 else { return }
             MainActor.assumeIsolated {
-                guard let self, self.presentation.isExpanded, self.pointerOverIsland else { return }
+                guard let self, self.presentation == .dropTarget || (self.presentation.isExpanded && self.pointerOverIsland) else { return }
                 self.send(.escape)
             }
         })
@@ -443,6 +459,7 @@ final class IslandController {
     /// Removes every monitor, observer, timer and the private space, and breaks the panel ↔ controller cycle.
     /// The app delegate calls this when the notched display goes away (Codex review M1 #9, #10).
     func shutdown() {
+        fileDragWatcher?.stop()
         monitors.forEach(NSEvent.removeMonitor)
         monitors.removeAll()
         observers.forEach { NSWorkspace.shared.notificationCenter.removeObserver($0); NotificationCenter.default.removeObserver($0) }

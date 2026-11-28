@@ -10,6 +10,7 @@ import IslandPlatform
 final class ActivityHub {
     enum CalendarAccess { case notAsked, granted, denied }
 
+    let shelf = ShelfService()
     private(set) var center = ActivityCenter()
     private(set) var calendarAccess: CalendarAccess
     private(set) var calendarPromptDismissed: Bool

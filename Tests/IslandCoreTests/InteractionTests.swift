@@ -299,3 +299,40 @@ private func hoverOpen(_ m: inout IslandStateMachine) {
     _ = m.send(.timerFired(.exitGrace))
     #expect(m.presentation == .idle)
 }
+
+@Test func fileDragCancelsDwellAndResistsOtherInput() throws {
+    var m = try machine()
+    _ = m.send(.pointerMoved(inside, time: 0, buttonsDown: false))
+    #expect(m.send(.fileDragApproached) == [.cancel(.anticipation), .cancel(.dwellOpen)])
+    #expect(m.presentation == .dropTarget)
+    _ = m.send(.transient(.volume(level: 0.5, muted: false)))
+    _ = m.send(.timerFired(.dwellOpen))
+    _ = m.send(.click(inside))
+    _ = m.send(.pointerMoved(outside, time: 1, buttonsDown: true))
+    _ = m.send(.activityChanged(isLive: true))
+    #expect(m.presentation == .dropTarget)
+    _ = m.send(.fileDragExited)
+    #expect(m.presentation == .compact)
+}
+
+@Test func fileDropPinsShelfAndCancelledDragRestoresTab() throws {
+    var m = try machine()
+    _ = m.send(.click(inside))
+    _ = m.send(.fileDragApproached)
+    _ = m.send(.fileDragExited)
+    #expect(m.presentation == .expanded(.pinned, .now))
+    _ = m.send(.fileDragApproached)
+    _ = m.send(.filesDropped)
+    #expect(m.presentation == .expanded(.pinned, .shelf))
+    #expect(m.lastTab == .shelf)
+}
+
+@Test func fileDragLayoutStaysInsideNotchWidth() throws {
+    var m = try machine()
+    let idle = m.currentSpec
+    _ = m.send(.fileDragApproached)
+    #expect(m.currentSpec.frame.width == idle.frame.width)
+    #expect(m.currentSpec.frame.maxY == idle.frame.maxY)
+    #expect(m.currentSpec.frame.height > idle.frame.height)
+    #expect(m.currentSpec.earRadius == 0)
+}

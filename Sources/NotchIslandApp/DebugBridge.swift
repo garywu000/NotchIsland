@@ -34,6 +34,8 @@ final class DebugBridge {
         guard UserDefaults.standard.bool(forKey: "DebugCommands") else { return }
         let parts = command.split(separator: ":").map(String.init)
         switch parts.first {
+        case "shelf-drop-target": island.send(.fileDragApproached)
+        case "shelf-cancel": island.send(.fileDragExited)
         case "diagnostics":
             let text = "\(island.hub.keyDiagnostics); \(island.diagnosticSummary)"
             NSLog("NotchIsland diagnostics: \(text)")

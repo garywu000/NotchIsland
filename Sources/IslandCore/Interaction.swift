@@ -48,6 +48,9 @@ public enum IslandInput: Sendable, Equatable {
     case bluetoothBatteryUpdated(name: String, symbol: String, percent: Int)
     case fullScreenChanged(Bool)
     case compactStyleChanged(CompactStyle)
+    case fileDragApproached
+    case fileDragExited
+    case filesDropped
 }
 
 public enum IslandEffect: Sendable, Equatable {
@@ -70,6 +73,7 @@ public struct IslandStateMachine: Sendable {
     private let geometry: NotchGeometry
     private let config: InteractionConfig
     private var runningTimers: Set<TimerID> = []
+    private var dragPrevious: IslandPresentation?
     private var pendingBluetooth: TransientEvent?
     private var pointer: PointerSample?
     private var gesture: Gesture?
@@ -109,7 +113,38 @@ public struct IslandStateMachine: Sendable {
     }
 
     public mutating func send(_ input: IslandInput) -> [IslandEffect] {
+        if presentation == .dropTarget {
+            switch input {
+            case .fileDragExited, .escape:
+                presentation = dragPrevious ?? rest
+                if !isExpanded { presentation = rest }
+                dragPrevious = nil
+                return []
+            case .filesDropped:
+                dragPrevious = nil
+                lastTab = .shelf
+                return open(.pinned)
+            case .activityChanged(let live):
+                hasLiveActivity = live
+            case .fullScreenChanged(let full):
+                isFullScreen = full
+            case .compactStyleChanged(let style):
+                compactStyle = style
+            default: break
+            }
+            return []
+        }
         switch input {
+        case .fileDragApproached:
+            dragPrevious = isExpanded ? presentation : nil
+            presentation = .dropTarget
+            currentTransient = nil
+            pendingBluetooth = nil
+            gesture = nil
+            stretch = 0
+            return cancelAll()
+        case .fileDragExited, .filesDropped:
+            return []
         case let .pointerMoved(point, time, buttonsDown):
             return movePointer(to: point, time: time, buttonsDown: buttonsDown)
         case let .click(point):
