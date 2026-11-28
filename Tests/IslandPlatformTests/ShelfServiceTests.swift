@@ -145,7 +145,7 @@ private struct FakeShelfPromiseReceiver: ShelfPromiseReceiver {
     }
 }
 
-@Test @MainActor func shelfServiceDragOutRetainsExportUntilNextLaunch() async throws {
+@Test @MainActor func shelfServiceDragOutRetainsExportAcrossLaunch() async throws {
     try await withService { root, service in
         let text = NSPasteboardItem()
         #expect(text.setString("attachment", forType: .string))
@@ -161,7 +161,8 @@ private struct FakeShelfPromiseReceiver: ShelfPromiseReceiver {
         #expect(pending.first?["id"] as? String == item.id.uuidString)
         let reopened = ShelfStore(directory: root)
         #expect(reopened.load().isEmpty)
-        #expect(!FileManager.default.fileExists(atPath: item.url.path))
+        #expect(try Data(contentsOf: item.url) == Data("attachment".utf8))
+        #expect(try Data(contentsOf: root.appendingPathComponent("Shelf.json")) == data)
     }
 }
 
@@ -170,5 +171,72 @@ private struct FakeShelfPromiseReceiver: ShelfPromiseReceiver {
         let receiver = FakeShelfPromiseReceiver(expectedCount: 2, deliveredNames: ["first.txt", "second.txt"])
         #expect(await service.accept(promises: [receiver]) == 2)
         #expect(service.shelf.items.map(\.displayName) == ["first.txt", "second.txt"])
+    }
+}
+
+@Test @MainActor func shelfServiceUnchangedRefreshDoesNotWriteInventory() async throws {
+    try await withService { root, service in
+        service.refreshMissing()
+        service.flush()
+        #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("Shelf.json").path))
+    }
+}
+
+@Test @MainActor func shelfServiceRestoresPendingDeletionTimer() async throws {
+    let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = ShelfStore(directory: root, deletionDelay: 1.5)
+    let id = UUID()
+    let url = try store.makeCacheFolder(for: id).appendingPathComponent("Text.txt")
+    try Data("export".utf8).write(to: url)
+    let item = ShelfItem(id: id, kind: .text, displayName: "Text", url: url)
+    store.save([item])
+    store.deferDeletion(of: [item], remaining: [])
+    // Copy the inventory and cache to simulate a new process without the original timer.
+    let relaunched = root.appendingPathComponent("Relaunched")
+    try FileManager.default.createDirectory(at: relaunched, withIntermediateDirectories: false)
+    try FileManager.default.copyItem(at: root.appendingPathComponent("Shelf.json"), to: relaunched.appendingPathComponent("Shelf.json"))
+    try FileManager.default.copyItem(at: store.cacheDirectory, to: relaunched.appendingPathComponent("Cache"))
+    let reopened = ShelfStore(directory: relaunched)
+    let restoredFolder = reopened.cacheDirectory.appendingPathComponent(id.uuidString)
+    let restoredURL = restoredFolder.appendingPathComponent("Text.txt")
+    try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-8 * 24 * 60 * 60)],
+                                          ofItemAtPath: restoredFolder.appendingPathComponent(".notchisland-shelf-item").path)
+    #expect(reopened.load().isEmpty)
+    #expect(FileManager.default.fileExists(atPath: restoredURL.path))
+    let deadline = ContinuousClock.now.advanced(by: .seconds(4))
+    while FileManager.default.fileExists(atPath: restoredURL.path), ContinuousClock.now < deadline {
+        try await Task.sleep(for: .milliseconds(20))
+    }
+    #expect(!FileManager.default.fileExists(atPath: restoredURL.path))
+    reopened.flush()
+    store.flush()
+}
+
+
+@Test @MainActor func shelfServiceRemovalSurvivesFailedInventoryWriteAndRelaunch() async throws {
+    try await withService { root, service in
+        let fm = FileManager.default
+        let text = NSPasteboardItem()
+        #expect(text.setString("attachment", forType: .string))
+        #expect(await service.accept(fileURLs: [], items: [text]) == 1)
+        let item = try #require(service.shelf.items.first)
+        service.flush()
+        let inventory = root.appendingPathComponent("Shelf.json")
+        let backup = root.appendingPathComponent("Backup.json")
+        try fm.moveItem(at: inventory, to: backup)
+        try fm.createDirectory(at: inventory, withIntermediateDirectories: false)
+        service.remove([item.id])
+        #expect(service.shelf.items.isEmpty)
+        #expect(try Data(contentsOf: item.url) == Data("attachment".utf8))
+        try fm.removeItem(at: inventory)
+        try fm.moveItem(at: backup, to: inventory)
+        let reopened = ShelfStore(directory: root)
+        #expect(reopened.load() == [item])
+        #expect(try Data(contentsOf: item.url) == Data("attachment".utf8))
+        // A successful retry may now delete the attachment.
+        service.flush()
+        #expect(!fm.fileExists(atPath: item.url.path))
+        #expect(ShelfStore(directory: root).load().isEmpty)
     }
 }

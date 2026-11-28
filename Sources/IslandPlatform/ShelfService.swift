@@ -272,9 +272,8 @@ public final class ShelfService {
         let removed = shelf.remove(ids)
         for item in removed {
             invalidateThumbnail(item.id)
-            store.deleteOwnedFiles(for: item)
         }
-        if !removed.isEmpty { store.save(shelf.items) }
+        if !removed.isEmpty { store.deferDeletion(of: removed, remaining: shelf.items, immediately: true) }
     }
 
     public func clear() { remove(Set(shelf.items.map(\.id))) }
@@ -357,16 +356,19 @@ public final class ShelfService {
     }
 
     public func refreshMissing() {
+        var changed = false
         for item in shelf.items {
-            let resolved = store.resolve(item)
+            let (resolved, bookmarkChanged) = store.resolveForRefresh(item)
+            changed = changed || bookmarkChanged
             if item != resolved {
+                changed = true
                 invalidateThumbnail(item.id)
                 shelf.updateURL(item.id, resolved.url)
                 shelf.markMissing(item.id, resolved.isMissing)
             }
         }
         // Persist renewed bookmarks even when the resolved path did not change.
-        store.save(shelf.items)
+        if changed { store.save(shelf.items) }
     }
 }
 
