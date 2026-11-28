@@ -26,6 +26,39 @@ enum CaptureMapping {
         }
     }
 
+    static func inputTransports(device: AudioObjectID, transport: (AudioObjectID) -> UInt32?,
+                                hasInput: (AudioObjectID) -> Bool?,
+                                constituents: (AudioObjectID) -> [AudioObjectID]?,
+                                visited: Set<AudioObjectID> = []) -> [UInt32] {
+        guard !visited.contains(device), let kind = transport(device) else {
+            return [kAudioDeviceTransportTypeUnknown]
+        }
+        if kind != kAudioDeviceTransportTypeAggregate { return [kind] }
+        guard let members = constituents(device), !members.isEmpty else {
+            return [kAudioDeviceTransportTypeUnknown]
+        }
+        let nextVisited = visited.union([device])
+        let result = members.flatMap { member -> [UInt32] in
+            switch hasInput(member) {
+            case true?: return inputTransports(device: member, transport: transport, hasInput: hasInput,
+                                              constituents: constituents, visited: nextVisited)
+            case false?: return []
+            case nil: return [kAudioDeviceTransportTypeUnknown]
+            }
+        }
+        return result.isEmpty ? [kAudioDeviceTransportTypeUnknown] : result
+    }
+
+    static func hasUnattributedInput(_ processes: [CaptureProcess], ownPID: Int32) -> Bool {
+        processes.contains { process in
+            guard process.runningInput, process.pid != ownPID else { return false }
+            if process.inputTransports.contains(where: isPhysicalInput) { return process.pid <= 0 }
+            return process.inputTransports.isEmpty || process.inputTransports.contains {
+                $0 != kAudioDeviceTransportTypeVirtual
+            }
+        }
+    }
+
     static func microphoneApps(_ processes: [CaptureProcess], ownPID: Int32,
                                resolve: (Int32) -> CaptureApp?) -> [CaptureApp] {
         var apps: [Int32: CaptureApp] = [:]
@@ -66,31 +99,41 @@ struct MicrophoneVolumeRecovery {
     }
 
     func mute(uid: String, volume: Float, write: (Float) -> Bool) -> Bool {
-        guard volume > 0 else { return true }
+        guard volume > 0 else { return volume == 0 }
+        guard write(0) else { return false }
         var records = saved
-        if records[uid] == nil {
-            records[uid] = volume
+        records[uid] = volume
+        if persist(records) { return true }
+        // Avoid leaving a device muted without a durable recovery record.
+        if write(volume) {
+            records.removeValue(forKey: uid)
+            _ = persist(records)
         }
-        guard persist(records) else { return false }
-        return write(0)
+        return false
     }
 
-    func restore(uid: String, write: (Float) -> Bool) -> Bool {
+    func restore(uid: String, currentVolume: Float?, write: (Float) -> Bool) -> Bool {
         var records = saved
         guard let original = records[uid] else { return true }
-        guard write(original) else { return false }
+        guard let currentVolume else { return false }
+        if currentVolume == 0, !write(original) { return false }
         records.removeValue(forKey: uid)
         return persist(records)
     }
 }
 
-enum InputMuteState: Equatable {
-    case muted, unmuted, unknown
-
-    static func read(mute: UInt32?, volume: Float?) -> Self {
+extension InputMuteState {
+    static func read(mute: UInt32?, volume: Float?, muteRequired: Bool = false,
+                     volumeRequired: Bool = false) -> Self {
         if mute == 1 || volume == 0 { return .muted }
-        if mute == 0 || volume != nil { return .unmuted }
+        if muteRequired && mute != 0 { return .unknown }
+        if volumeRequired && volume == nil { return .unknown }
+        if mute == 0 || (volume.map { $0 > 0 } == true) { return .unmuted }
         return .unknown
+    }
+
+    func confirms(_ muted: Bool) -> Bool {
+        self == (muted ? .muted : .unmuted)
     }
 }
 
@@ -98,6 +141,17 @@ struct MirrorCameraSnapshot {
     var deviceUID: String
     var wasRunning: Bool
     var likelyApp: CaptureApp?
+    var deviceID: CMIOObjectID?
+
+    func remainsConnected(to deviceIDs: Set<CMIOObjectID>, deviceUIDs: Set<String>, completeUIDs: Bool) -> Bool {
+        if let deviceID, !deviceIDs.contains(deviceID) { return false }
+        return !completeUIDs || deviceUIDs.contains(deviceUID)
+    }
+
+    func matches(id: CMIOObjectID, uid: String?) -> Bool {
+        if let deviceID { return id == deviceID }
+        return uid == deviceUID
+    }
 }
 
 private func audioAddress(_ selector: UInt32, input: Bool = false) -> AudioObjectPropertyAddress {
@@ -127,6 +181,29 @@ private func audioString(_ id: AudioObjectID, _ selector: UInt32) -> String? {
     guard AudioObjectGetPropertyData(id, &address, 0, nil, &size, &value) == noErr else { return nil }
     return value?.takeRetainedValue() as String?
 }
+private func aggregateConstituents(_ id: AudioObjectID) -> [AudioObjectID]? {
+    if let active = audioList(id, kAudioAggregateDevicePropertyActiveSubDeviceList), !active.isEmpty {
+        return active
+    }
+    var address = audioAddress(kAudioAggregateDevicePropertyFullSubDeviceList)
+    var value: Unmanaged<CFArray>?
+    var size = UInt32(MemoryLayout.size(ofValue: value))
+    guard AudioObjectGetPropertyData(id, &address, 0, nil, &size, &value) == noErr,
+          let uids = value?.takeRetainedValue() as? [String],
+          let devices = audioList(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDevices) else { return nil }
+    let members = uids.compactMap { uid in devices.first { audioString($0, kAudioDevicePropertyDeviceUID) == uid } }
+    // Preserve uncertainty if an inactive member cannot be resolved.
+    return members + Array(repeating: AudioObjectID(kAudioObjectUnknown), count: uids.count - members.count)
+}
+
+private func captureInputTransports(_ id: AudioObjectID) -> [UInt32] {
+    CaptureMapping.inputTransports(device: id, transport: {
+        audioRead($0, audioAddress(kAudioDevicePropertyTransportType), UInt32(0))
+    }, hasInput: {
+        audioList($0, kAudioDevicePropertyStreams, input: true).map { !$0.isEmpty }
+    }, constituents: aggregateConstituents)
+}
+
 private func cmioAddress(_ selector: Int, scope: Int = kCMIOObjectPropertyScopeGlobal) -> CMIOObjectPropertyAddress {
     .init(mSelector: UInt32(selector), mScope: UInt32(scope), mElement: UInt32(kCMIOObjectPropertyElementMain))
 }
@@ -148,12 +225,18 @@ private func cmioUID(_ id: CMIOObjectID) -> String? {
     return value?.takeRetainedValue() as String?
 }
 
-private func isVideoStream(_ id: CMIOObjectID) -> Bool {
+struct CameraDiscovery {
+    let formats: [Bool?]?
+    var isVideo: Bool { formats?.contains(true) == true }
+    var incomplete: Bool { formats == nil || formats?.contains(nil) == true }
+}
+
+private func isVideoStream(_ id: CMIOObjectID) -> Bool? {
     var property = cmioAddress(kCMIOStreamPropertyFormatDescription)
     var value: Unmanaged<CMFormatDescription>?
     var used: UInt32 = 0
     guard CMIOObjectGetPropertyData(id, &property, 0, nil, UInt32(MemoryLayout.size(ofValue: value)), &used, &value) == noErr,
-          let format = value?.takeRetainedValue() else { return false }
+          let format = value?.takeRetainedValue() else { return nil }
     let type = CMFormatDescriptionGetMediaType(format)
     return type == kCMMediaType_Video || type == kCMMediaType_Muxed
 }
@@ -177,7 +260,8 @@ public final class PrivacyMonitor {
     public private(set) var usage = PrivacyUsage.none
     public private(set) var canMuteMicrophone = false
     public private(set) var monitoringDegraded = false
-    public private(set) var microphoneMuted = false
+    public private(set) var microphoneMuteState: InputMuteState = .unknown
+    public var microphoneMuted: Bool { microphoneMuteState == .muted }
     @ObservationIgnored public var onChange: (() -> Void)?
     @ObservationIgnored private let starts = AsyncStream<TransientEvent>.makeStream()
     public var events: AsyncStream<TransientEvent> { starts.stream }
@@ -238,11 +322,11 @@ public final class PrivacyMonitor {
     public func setMirrorRunning(_ running: Bool, deviceUID: String? = nil) {
         if running, let deviceUID {
             guard mirrorSnapshot?.deviceUID != deviceUID else { return }
-            // CoreMediaIO reports device-wide activity, not individual clients. Preserve
-            // pre-existing activity on the shared device until the mirror stops.
-            let wasRunning = cameraIDs.contains { cmioUID($0) == deviceUID && cameraRunning($0) }
+            // Device-wide activity cannot identify individual clients on a shared camera.
+            let deviceID = cameraIDs.first { cmioUID($0) == deviceUID }
+            let wasRunning = deviceID.map(cameraRunning) ?? false
             mirrorSnapshot = MirrorCameraSnapshot(deviceUID: deviceUID, wasRunning: wasRunning,
-                likelyApp: wasRunning ? liveUsage.cameraLikelyApp : nil)
+                likelyApp: wasRunning ? liveUsage.cameraLikelyApp : nil, deviceID: deviceID)
         } else {
             guard mirrorSnapshot != nil else { return }
             mirrorSnapshot = nil
@@ -321,13 +405,22 @@ public final class PrivacyMonitor {
         cameraEnumerationFailed = false
         if let ids = cmioList(system, cmioAddress(kCMIOHardwarePropertyDevices)) {
             var enumerated: Set<CMIOObjectID> = []
+            var deviceUIDs: Set<String> = []
+            var completeUIDs = true
             for id in ids {
-                if let streams = cmioList(id, cmioAddress(kCMIODevicePropertyStreams, scope: kCMIODevicePropertyScopeInput)) {
-                    if streams.contains(where: isVideoStream) { enumerated.insert(id) }
-                } else {
-                    cameraEnumerationFailed = true
-                    if cameraIDs.contains(id) { enumerated.insert(id) }
+                if let uid = cmioUID(id) { deviceUIDs.insert(uid) }
+                else { completeUIDs = false }
+                let formats = cmioList(id, cmioAddress(kCMIODevicePropertyStreams, scope: kCMIODevicePropertyScopeInput))?
+                    .map(isVideoStream)
+                let discovery = CameraDiscovery(formats: formats)
+                if discovery.incomplete { cameraEnumerationFailed = true }
+                if discovery.isVideo || (discovery.incomplete && cameraIDs.contains(id)) {
+                    enumerated.insert(id)
                 }
+            }
+            if let snapshot = mirrorSnapshot,
+               !snapshot.remainsConnected(to: Set(ids), deviceUIDs: deviceUIDs, completeUIDs: completeUIDs) {
+                mirrorSnapshot = nil
             }
             cameraIDs = enumerated
         } else { cameraEnumerationFailed = true }
@@ -344,8 +437,7 @@ public final class PrivacyMonitor {
     }
 
     private func fallbackInputRunning() -> Bool {
-        guard let transport = audioRead(input, audioAddress(kAudioDevicePropertyTransportType), UInt32(0)),
-              CaptureMapping.isPhysicalInput(transport) else { return false }
+        guard input != 0, captureInputTransports(input).contains(where: { $0 != kAudioDeviceTransportTypeVirtual }) else { return false }
         if let running = audioRead(input, audioAddress(kAudioDevicePropertyDeviceIsRunningSomewhere, input: true), UInt32(0)) {
             return running == 1
         }
@@ -361,10 +453,12 @@ public final class PrivacyMonitor {
     private func refresh() {
         guard started, !initializing else { return }
         var processReadFailed = false
+        var processDiscoveryFailed = false
         let processes = processIDs.compactMap { id -> CaptureProcess? in
             guard let pid = audioRead(id, audioAddress(kAudioProcessPropertyPID), Int32(0)),
                   let runningInput = audioRead(id, audioAddress(kAudioProcessPropertyIsRunningInput), UInt32(0)) else {
                 processReadFailed = true
+                processDiscoveryFailed = true
                 return nil
             }
             let running = runningInput == 1
@@ -372,11 +466,10 @@ public final class PrivacyMonitor {
             if running {
                 if let devices = audioList(id, kAudioProcessPropertyDevices, input: true) {
                     for device in devices {
-                        if let transport = audioRead(device, audioAddress(kAudioDevicePropertyTransportType), UInt32(0)) {
-                            transports.append(transport)
-                        } else { processReadFailed = true }
+                        transports.append(contentsOf: captureInputTransports(device))
                     }
                 } else { processReadFailed = true }
+                if transports.isEmpty || transports.contains(kAudioDeviceTransportTypeUnknown) { processReadFailed = true }
             }
             return CaptureProcess(pid: pid, bundleID: audioString(id, kAudioProcessPropertyBundleID),
                 runningInput: running, inputTransports: transports)
@@ -384,26 +477,29 @@ public final class PrivacyMonitor {
         let apps = CaptureMapping.microphoneApps(processes, ownPID: ProcessInfo.processInfo.processIdentifier) {
             NSRunningApplication(processIdentifier: $0).map(Self.captureApp)
         }
-        let shared = mirrorSnapshot?.wasRunning == true
-        let cameraOn = shared || cameraIDs.contains { id in
-            if let mirrorSnapshot, cmioUID(id) == mirrorSnapshot.deviceUID { return false }
+        let shared = mirrorSnapshot.map { snapshot in
+            snapshot.wasRunning && cameraIDs.contains { snapshot.matches(id: $0, uid: cmioUID($0)) && cameraRunning($0) }
+        } ?? false
+        let confirmedCamera = cameraIDs.contains { id in
+            if let mirrorSnapshot, mirrorSnapshot.matches(id: id, uid: cmioUID(id)) { return false }
             return cameraRunning(id)
         }
-        let mic = !processesAvailable && fallbackInputRunning()
-        let muteState = InputMuteState.read(mute: audioRead(input, Self.mute, UInt32(0)),
-            volume: audioRead(input, Self.volume, Float(0)))
-        let available = isSettable(input, Self.mute) || isSettable(input, Self.volume)
+        let cameraOn = shared || confirmedCamera
+        let mic = CaptureMapping.hasUnattributedInput(processes, ownPID: ProcessInfo.processInfo.processIdentifier) ||
+            ((!processesAvailable || processDiscoveryFailed) && fallbackInputRunning())
+        let muteState = readMuteState(input)
+        let available = muteState != .unknown && (isSettable(input, Self.mute) || isSettable(input, Self.volume))
         let degraded = audioSystem.count != 3 || !processesAvailable || processReadFailed ||
             processIDs.contains { processListeners[$0]?.count != Self.processSelectors.count } ||
             cameraSystem == nil || cameraEnumerationFailed || cameras.count != cameraIDs.count || inputListenerFailed
-        let changedAvailability = canMuteMicrophone != available || monitoringDegraded != degraded
+        let changedAvailability = canMuteMicrophone != available || monitoringDegraded != degraded || microphoneMuteState != muteState
         canMuteMicrophone = available
-        microphoneMuted = muteState == .muted
+        microphoneMuteState = muteState
         monitoringDegraded = degraded
         liveUsage = PrivacyUsage(microphoneApps: apps, microphoneInUseUnattributed: mic, cameraOn: cameraOn,
-            cameraLikelyApp: shared ? mirrorSnapshot?.likelyApp : CaptureMapping.likelyCameraApp(cameraOn: cameraOn, microphoneApps: apps,
+            cameraLikelyApp: shared && !confirmedCamera ? mirrorSnapshot?.likelyApp : CaptureMapping.likelyCameraApp(cameraOn: cameraOn, microphoneApps: apps,
                 frontmost: NSWorkspace.shared.frontmostApplication.map(Self.captureApp)),
-            screenRecording: liveUsage.screenRecording, microphoneMuted: muteState == .muted, cameraSharedWithMirror: shared)
+            screenRecording: liveUsage.screenRecording, cameraSharedWithMirror: shared && !confirmedCamera, microphoneMuteState: muteState)
         if sample == nil { publish(liveUsage) }
         if changedAvailability { onChange?() }
     }
@@ -413,6 +509,13 @@ public final class PrivacyMonitor {
         usage = value
         if let event = throttle.update(value, at: ProcessInfo.processInfo.systemUptime) { starts.continuation.yield(.captureStarted(event)) }
         onChange?()
+    }
+
+    private func readMuteState(_ id: AudioObjectID) -> InputMuteState {
+        guard id != 0 else { return .unknown }
+        var mute = Self.mute, volume = Self.volume
+        return InputMuteState.read(mute: audioRead(id, mute, UInt32(0)), volume: audioRead(id, volume, Float(0)),
+            muteRequired: AudioObjectHasProperty(id, &mute), volumeRequired: AudioObjectHasProperty(id, &volume))
     }
 
     private func isSettable(_ id: AudioObjectID, _ property: AudioObjectPropertyAddress) -> Bool {
@@ -426,14 +529,14 @@ public final class PrivacyMonitor {
     }
     private func writeVolume(_ id: AudioObjectID, _ volume: Float) -> Bool {
         guard let current = audioRead(id, Self.volume, Float(0)) else { return false }
-        if abs(current - volume) < 0.0001 { return true }
+        if current == volume { return true }
         return write(id, Self.volume, volume) &&
-            audioRead(id, Self.volume, Float(0)).map { abs($0 - volume) < 0.0001 } == true
+            audioRead(id, Self.volume, Float(0)).map { volume == 0 ? $0 == 0 : abs($0 - volume) < 0.0001 } == true
     }
 
     private func restoreVolume(_ id: AudioObjectID) {
         guard let uid = audioString(id, kAudioDevicePropertyDeviceUID) else { return }
-        _ = recovery.restore(uid: uid) { writeVolume(id, $0) }
+        _ = recovery.restore(uid: uid, currentVolume: audioRead(id, Self.volume, Float(0))) { writeVolume(id, $0) }
     }
 
     private func restoreConnectedVolumes() {
@@ -446,12 +549,16 @@ public final class PrivacyMonitor {
     }
 
     @discardableResult public func setMicrophoneMuted(_ muted: Bool) -> Bool {
-        guard sample == nil, input != 0, canMuteMicrophone else { return false }
+        guard sample == nil, input != 0 else { return false }
+        guard canMuteMicrophone, readMuteState(input) != .unknown else {
+            refresh()
+            return false
+        }
         let id = input
         let uid = audioString(id, kAudioDevicePropertyDeviceUID)
         var success = false
         if !muted, let uid, recovery.saved[uid] != nil {
-            success = recovery.restore(uid: uid) { writeVolume(id, $0) }
+            success = recovery.restore(uid: uid, currentVolume: audioRead(id, Self.volume, Float(0))) { writeVolume(id, $0) }
             if success { activeVolumeMuteUID = nil }
             if success, isSettable(id, Self.mute) {
                 success = write(id, Self.mute, UInt32(0))
@@ -461,11 +568,11 @@ public final class PrivacyMonitor {
         } else if let uid, isSettable(id, Self.volume), let volume = audioRead(id, Self.volume, Float(0)) {
             if muted {
                 success = recovery.mute(uid: uid, volume: volume) { writeVolume(id, $0) }
-                if success, recovery.saved[uid] != nil { activeVolumeMuteUID = uid }
+                if recovery.saved[uid] != nil { activeVolumeMuteUID = uid }
             } else { success = volume > 0 }
         }
         refresh()
-        return success && microphoneMuted == muted
+        return success && microphoneMuteState.confirms(muted)
     }
 
     private func checkScreenRecording() {
