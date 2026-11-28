@@ -48,6 +48,8 @@ final class ActivityHub {
     @ObservationIgnored private let bluetooth = BluetoothWatcher()
     @ObservationIgnored private let inputSource = InputSourceWatcher()
     @ObservationIgnored let calendar = CalendarService()
+    /// Calendars the user can choose to watch (Settings).
+    func availableCalendars() -> [(id: String, title: String, sourceTitle: String, color: RGB)] { calendar.availableCalendars() }
     @ObservationIgnored private var tasks: [Task<Void, Never>] = []
     @ObservationIgnored private var timerFinish: DispatchWorkItem?
     @ObservationIgnored private var tick: Timer?
