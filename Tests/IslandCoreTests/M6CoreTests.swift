@@ -76,3 +76,20 @@ import Testing
     #expect(!event.presentationUsage.microphoneOn)
     #expect(event.presentationUsage.cameraOn)
 }
+
+@Test func privacyPopupNeverAttributesBothDevicesToACameraGuess() {
+    let zoom = CaptureApp(pid: 1, bundleID: "us.zoom.xos", name: "Zoom")
+    let booth = CaptureApp(pid: 2, bundleID: "com.apple.PhotoBooth", name: "Photo Booth")
+    // Unattributed microphone + guessed camera app: the guess stays on the camera line.
+    let a = PrivacyPresentation.popupCopy(PrivacyUsage(microphoneInUseUnattributed: true, cameraOn: true, cameraLikelyApp: booth))
+    #expect(a == .init(title: "Microphone and Camera", microphone: "Microphone", camera: "Camera (likely Photo Booth)"))
+    // Zoom on the microphone, Photo Booth likely on the camera: separate attributions.
+    let b = PrivacyPresentation.popupCopy(PrivacyUsage(microphoneApps: [zoom], cameraOn: true, cameraLikelyApp: booth))
+    #expect(b == .init(title: "Zoom", microphone: "Microphone", camera: "Camera (likely Photo Booth)"))
+    // Same app likely on both.
+    let c = PrivacyPresentation.popupCopy(PrivacyUsage(microphoneApps: [zoom], cameraOn: true, cameraLikelyApp: zoom))
+    #expect(c == .init(title: "Zoom", microphone: "Microphone", camera: "Camera (likely)"))
+    // Camera only, no guess.
+    let d = PrivacyPresentation.popupCopy(PrivacyUsage(cameraOn: true))
+    #expect(d == .init(title: "Camera", microphone: nil, camera: "Camera"))
+}

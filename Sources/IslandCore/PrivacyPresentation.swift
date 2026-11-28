@@ -27,6 +27,33 @@ public struct PrivacyPresentation: Equatable, Sendable {
         return devices
     }
 
+    /// Capture pop-up copy (M6 review r2 #1). The title names an app only when the microphone attribution
+    /// is confirmed; a camera app is only ever a "likely" guess on the camera's own line, never the title.
+    public struct PopupCopy: Equatable, Sendable {
+        public let title: String
+        public let microphone: String?   // orange
+        public let camera: String?       // green
+    }
+
+    public static func popupCopy(_ usage: PrivacyUsage) -> PopupCopy {
+        let mic = usage.microphoneApps.map { $0.name.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        let micName = mic.first.map { mic.count == 1 ? $0 : "\($0) +\(mic.count - 1)" }
+        let guess = usage.cameraLikelyApp?.name.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+        let title: String
+        if let micName { title = micName }
+        else if usage.microphoneOn && usage.cameraOn { title = "Microphone and Camera" }
+        else if usage.cameraOn { title = "Camera" }
+        else { title = "Microphone" }
+        let micLine = usage.microphoneOn ? "Microphone" : nil
+        var camLine: String?
+        if usage.cameraOn {
+            if let guess, guess == mic.first, mic.count == 1 { camLine = "Camera (likely)" }
+            else if let guess { camLine = "Camera (likely \(guess))" }
+            else { camLine = "Camera" }
+        }
+        return PopupCopy(title: title, microphone: micLine, camera: camLine)
+    }
+
     public init(usage: PrivacyUsage) {
         dots = (usage.cameraOn ? [.green] : []) + (usage.microphoneOn ? [.orange] : [])
     }
@@ -76,4 +103,8 @@ public struct PrivacyStartThrottle: Sendable {
         if camera { newlyStarted.insert(.camera) }
         return newlyStarted.isEmpty ? nil : PrivacyStart(usage: usage, newlyStarted: newlyStarted)
     }
+}
+
+private extension String {
+    var nilIfEmpty: String? { isEmpty ? nil : self }
 }

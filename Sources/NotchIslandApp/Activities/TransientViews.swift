@@ -789,18 +789,12 @@ private struct TransientContentRow: View {
             // Two short lines that fit 272 pt: who (confirmed mic app, else the camera guess marked "likely"),
             // then which devices, each in its iOS colour. The camera is never attributed with certainty.
             VStack(alignment: .leading, spacing: 0.5) {
-                let micName = usage.microphoneApps.first?.name
-                let camGuess = usage.cameraLikelyApp?.name
-                Text(micName ?? camGuess.map { "\($0) (likely)" } ?? (usage.cameraOn ? "Camera" : "Microphone"))
-                    .foregroundStyle(.white)
+                let copy = PrivacyPresentation.popupCopy(usage)
+                Text(copy.title).foregroundStyle(.white)
                 HStack(spacing: 0) {
-                    if usage.microphoneOn { Text("Microphone").foregroundStyle(.orange) }
-                    if usage.microphoneOn && usage.cameraOn { Text(" · ").foregroundStyle(.white.opacity(0.5)) }
-                    if usage.cameraOn {
-                        let suffix = (micName != nil && camGuess != nil && camGuess != micName) ? " (likely \(camGuess!))"
-                            : (micName != nil && camGuess == micName ? " (likely)" : "")
-                        Text("Camera" + suffix).foregroundStyle(.green)
-                    }
+                    if let mic = copy.microphone { Text(mic).foregroundStyle(.orange) }
+                    if copy.microphone != nil && copy.camera != nil { Text(" · ").foregroundStyle(.white.opacity(0.5)) }
+                    if let cam = copy.camera { Text(cam).foregroundStyle(.green) }
                 }
                 .font(.system(size: compactBanner ? 10.5 : 11, weight: .medium))
             }
