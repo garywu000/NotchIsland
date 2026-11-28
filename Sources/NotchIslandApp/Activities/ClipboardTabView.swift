@@ -18,8 +18,14 @@ struct ClipboardTabView: View {
     @State private var hasMeasuredScrollGeometry = false
 
     private static let rowHeight: CGFloat = 36
-    private static let maxScrollHeight: CGFloat = 196
+    private static let maxScrollHeight: CGFloat = 156
     private static let clearConfirmationThreshold = 5
+
+    /// Rows are 36 pt with 2 pt spacing; with pinned entries both sections get a ~20 pt header.
+    static func estimatedListHeight(pinned: Int, recent: Int) -> CGFloat {
+        let rows = CGFloat(pinned + recent) * (rowHeight + 2) - 2
+        return max(0, rows + (pinned > 0 ? 2 * 22 : 0))
+    }
 
     init(controller: IslandController) {
         self.controller = controller
@@ -248,8 +254,8 @@ struct ClipboardTabView: View {
                 }
             }
             .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: scrollEdges)
-            .frame(height: scrollContentHeight > 0 ? min(scrollContentHeight, Self.maxScrollHeight) : nil)
-            .frame(maxHeight: Self.maxScrollHeight)
+            // A height known up front (no second measuring pass), so the card sizes correctly on first appearance.
+            .frame(height: min(Self.estimatedListHeight(pinned: pinned.count, recent: recent.count), Self.maxScrollHeight))
         }
     }
 

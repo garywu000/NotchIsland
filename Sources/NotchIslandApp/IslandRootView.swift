@@ -237,6 +237,26 @@ private struct ExpandedView: View {
             .accessibilityElement(children: .contain)
             .accessibilityLabel("Sections")
             .frame(maxWidth: .infinity)   // so the banner overlay spans the card, not just the pills (QA #1)
+            .overlay(alignment: .leading) {
+                // Mirror sits opposite the timer button, in the tab row (no extra row in the Now tab).
+                if tab == .now {
+                    Button {
+                        controller.send(.backgroundTapped)
+                        controller.openTab(.mirror)
+                    } label: {
+                        Image(systemName: "camera.fill")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(Color.white.opacity(0.65))
+                            .frame(width: 30, height: 26)
+                            .background(Capsule().fill(.white.opacity(0.06)))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(IslandPressButtonStyle())
+                    .help("Mirror (⌥⌘M)")
+                    .accessibilityLabel("Open camera mirror")
+                    .padding(.leading, 22)
+                }
+            }
             .overlay(alignment: .trailing) {
                 if tab == .now && !hasTimer {
                     Button {
@@ -324,8 +344,6 @@ extension ExpandedView {
                 dismissCalendarConnect: { hub.dismissCalendarPrompt() },
                 interacted: { controller.send(.backgroundTapped) }))   // using a control pins a hover-opened island
             .padding(.horizontal, 22)   // one grid with the header (QA #2)
-            // PLACEHOLDER (Codex): replaced by Gemini view
-            Button("Mirror") { controller.openTab(.mirror) }.buttonStyle(.plain)
         } else {
             if tab == .menuBar {
                 let tray = controller.tray
@@ -351,9 +369,10 @@ extension ExpandedView {
                         .padding(.trailing, 26).padding(.bottom, 4)
                     }
                 }
-            } else if tab == .clipboard || tab == .mirror {
-                // PLACEHOLDER (Codex): replaced by Gemini view
-                Text(tab.title).foregroundStyle(.white)
+            } else if tab == .clipboard {
+                ClipboardTabView(controller: controller)
+            } else if tab == .mirror {
+                CameraMirrorView(controller: controller)
             } else {
                 ShelfView(controller: controller)
             }
@@ -372,8 +391,7 @@ private struct CompactActivity: View {
         case let .nowPlaying(info)?: NowPlayingCompactView(info: info, style: style, notchWidth: notchWidth)
         case let .timer(info)?: TimerCompactView(info: info, style: style, notchWidth: notchWidth)
         case let .upcomingEvent(info)?: EventCompactView(info: info, style: style, notchWidth: notchWidth)
-        case let .external(info)?: // PLACEHOLDER (Codex): replaced by Gemini view
-            Image(systemName: info.symbol)
+        case let .external(info)?: ExternalActivityCompactView(info: info, style: style, notchWidth: notchWidth)
         case nil: Color.clear
         }
     }

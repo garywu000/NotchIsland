@@ -702,7 +702,7 @@ final class IslandController: TrayHost {
     @ObservationIgnored private var scanDiagnostics = "not yet scanned"
 
     var diagnosticSummary: String {
-        "presentation=\(presentation), transient=\(String(describing: machine.currentTransient?.kind)), layout=\(machine.compactStyle), override=\(String(describing: compactOverride)), activity=\(String(describing: hub.primary?.kind)), \(scanDiagnostics)"
+        "presentation=\(presentation), expandedHeight=\(machine.expandedHeight), lastTab=\(machine.lastTab), contentHeights=\(contentHeights.map { "\($0.key.rawValue):\(Int($0.value))" }.sorted()), transient=\(String(describing: machine.currentTransient?.kind)), layout=\(machine.compactStyle), override=\(String(describing: compactOverride)), activity=\(String(describing: hub.primary?.kind)), \(scanDiagnostics)"
     }
 
     /// Compact layout for what's actually showing. Now Playing gets the iPhone layout — cover on the
