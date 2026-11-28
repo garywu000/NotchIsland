@@ -3,59 +3,6 @@ import IslandCore
 import IslandPlatform
 import SwiftUI
 
-struct ShelfView: View {
-    let controller: IslandController
-    var service: ShelfService { controller.hub.shelf }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("File Shelf").font(.system(size: 13, weight: .semibold))
-                Spacer()
-                if !service.shelf.items.isEmpty {
-                    Button("Clear") { service.clear() }.buttonStyle(.plain)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            if service.shelf.items.isEmpty {
-                Label("Drag files onto the notch", systemImage: "tray.and.arrow.down")
-                    .font(.system(size: 13)).foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, minHeight: 58)
-            } else {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 10) {
-                        ForEach(service.shelf.items) { item in
-                            VStack(spacing: 5) {
-                                ZStack(alignment: .topTrailing) {
-                                    Image(nsImage: service.thumbnail(for: item))
-                                        .resizable().aspectRatio(contentMode: .fit)
-                                        .frame(width: 52, height: 48)
-                                    Button { service.remove([item.id]) } label: {
-                                        Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
-                                    }.buttonStyle(.plain).accessibilityLabel("Remove file")
-                                }
-                                Text(item.displayName).font(.system(size: 10))
-                                    .lineLimit(1).frame(width: 76)
-                            }
-                            .padding(6)
-                            .background(RoundedRectangle(cornerRadius: 10).fill(.white.opacity(0.08)))
-                            .onDrag {
-                                controller.send(.backgroundTapped)
-                                return NSItemProvider(object: item.url as NSURL)
-                            }
-                            .contextMenu {
-                                Button("AirDrop…") { service.airDrop([item.id]) }
-                                Button("Remove from Shelf") { service.remove([item.id]) }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        .padding(.horizontal, 22)
-    }
-}
-
 /// The island's rendering panel lives on a private sticky Space. Keep drag
 /// routing on an ordinary AppKit panel that is ordered in only during a drag.
 final class ShelfDropPanel: NSPanel, NSDraggingDestination {

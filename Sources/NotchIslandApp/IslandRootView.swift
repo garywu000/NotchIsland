@@ -102,12 +102,10 @@ private struct IslandContent: View {
                             .animation(.easeOut(duration: 0.2).delay(0.06)))
             }
         case .dropTarget:
-            VStack(spacing: 5) {
-                Image(systemName: "tray.and.arrow.down.fill").font(.system(size: 23))
-                Text("Drop files here").font(.system(size: 12, weight: .semibold))
-            }
-            .frame(width: target.width, height: target.height - controller.geometry.notchRect.height)
-            .padding(.top, controller.geometry.notchRect.height)
+            ShelfDropTargetView(preview: controller.dropPreview, accepting: controller.dropPreview != nil,
+                                reduceMotion: controller.reduceMotion)
+                .frame(width: target.width, height: target.height - controller.geometry.notchRect.height)
+                .padding(.top, controller.geometry.notchRect.height)
         case .idle, .anticipation:
             Color.clear.frame(width: 1, height: 1)
         }

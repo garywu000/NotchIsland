@@ -60,7 +60,20 @@ final class DebugBridge {
             let counts = "files=\(island.hub.shelf.shelf.files.count) thumbnails=\(island.hub.shelf.thumbnails.count) armed=\(island.shelfApproaches) native=\(island.shelfDragCallbacks)"
             UserDefaults.standard.set(counts, forKey: "LastShelfDiagnostics")
         case "shelf-drop-target": island.send(.fileDragApproached)
-        case "shelf-cancel": island.send(.fileDragExited)
+        case "shelf-cancel": island.dropPreview = nil; island.send(.fileDragExited)
+        case "shelf-preview":   // shelf-preview:<count>:<kind>  drop bloom with a preview, no real drag
+            let count = parts.dropFirst().first.flatMap { Int($0) } ?? 3
+            let kind = parts.dropFirst(2).first.flatMap(ShelfItem.Kind.init(rawValue:)) ?? .file
+            island.dropPreview = ShelfDropPreview(count: count, kind: kind)
+            island.send(.fileDragApproached)
+        case "shelf-sample":    // adds generated sample files (never the user's files) for screenshots
+            let dir = FileManager.default.temporaryDirectory.appendingPathComponent("NotchIslandShelfSample", isDirectory: true)
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let names = ["Quarterly Report.txt", "Notes.md", "Itinerary.txt", "Readme.md", "Ideas.txt", "Todo.txt", "Draft.txt"]
+            let urls = names.map { dir.appendingPathComponent($0) }
+            for url in urls where !FileManager.default.fileExists(atPath: url.path) { try? "Sample".write(to: url, atomically: true, encoding: .utf8) }
+            island.hub.shelf.add(fileURLs: urls)
+        case "shelf-clear": island.hub.shelf.clear()
         case "external-pill":
             if parts.last == "on" { settings.value.externalPillEnabled = true }
             if parts.last == "off" { settings.value.externalPillEnabled = false }
