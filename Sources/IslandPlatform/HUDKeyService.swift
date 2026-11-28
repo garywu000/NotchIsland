@@ -44,21 +44,71 @@ struct HUDKeyEventStreams {
 }
 
 @MainActor
+public protocol TrustProvider {
+    func isTrusted() -> Bool
+}
+
+@MainActor
+public protocol EventTap {
+    var isValid: Bool { get }
+    var isEnabled: Bool { get }
+    func enable()
+    func invalidate()
+}
+
+@MainActor
+public protocol EventTapFactory {
+    func create(callback: CGEventTapCallBack, context: UnsafeMutableRawPointer) -> (any EventTap)?
+}
+
+private struct SystemTrustProvider: TrustProvider {
+    func isTrusted() -> Bool { AXIsProcessTrusted() }
+}
+
+@MainActor
+private final class SystemEventTap: EventTap {
+    private let port: CFMachPort
+    private let source: CFRunLoopSource
+
+    init(port: CFMachPort, source: CFRunLoopSource) {
+        self.port = port
+        self.source = source
+        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+    }
+
+    var isValid: Bool { CFMachPortIsValid(port) }
+    var isEnabled: Bool { CGEvent.tapIsEnabled(tap: port) }
+    func enable() { CGEvent.tapEnable(tap: port, enable: true) }
+    func invalidate() {
+        CFMachPortInvalidate(port)
+        CFRunLoopSourceInvalidate(source)
+    }
+}
+
+private struct SystemEventTapFactory: EventTapFactory {
+    func create(callback: CGEventTapCallBack, context: UnsafeMutableRawPointer) -> (any EventTap)? {
+        guard let port = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
+                                           eventsOfInterest: 1 << 14, callback: callback, userInfo: context) else { return nil }
+        guard let source = CFMachPortCreateRunLoopSource(nil, port, 0) else {
+            CFMachPortInvalidate(port)
+            return nil
+        }
+        return SystemEventTap(port: port, source: source)
+    }
+}
+
+@MainActor
 public final class HUDKeyService {
     private let streams = HUDKeyEventStreams()
     public var events: AsyncStream<TransientEvent> { streams.all.stream }
     public var interceptedEvents: AsyncStream<TransientEvent> { streams.intercepted.stream }
-    private var tapActive = false
-    public private(set) var isActive: Bool {
-        get {
-            guard tapActive, let tap, CFMachPortIsValid(tap), AXIsProcessTrusted() else { return false }
-            return CGEvent.tapIsEnabled(tap: tap)
-        }
-        set { tapActive = newValue }
+    private let trustProvider: any TrustProvider
+    private let tapFactory: any EventTapFactory
+    public var isActive: Bool {
+        trustProvider.isTrusted() && tap?.isValid == true && tap?.isEnabled == true
     }
     private let brightness = DisplayBrightness()
-    private var tap: CFMachPort?
-    private var source: CFRunLoopSource?
+    private var tap: (any EventTap)?
     private var statusTimer: Timer?
     private var handledKeys: Set<Key> = []
     private var routeListener: AudioPropertyListener?
@@ -74,12 +124,19 @@ public final class HUDKeyService {
 
     /// No key contents or media metadata are included; useful when macOS retains its native HUD.
     public var diagnosticSummary: String {
-        "accessibility=\(AXIsProcessTrusted()), inputMonitoring=\(CGPreflightListenEventAccess()), tapActive=\(isActive), tapAttempt=\(lastTapAttempt), received=\(receivedKeyPresses), intercepted=\(interceptedKeyPresses), lastKeyResult=\(lastKeyResult)"
+        "accessibility=\(trustProvider.isTrusted()), inputMonitoring=\(CGPreflightListenEventAccess()), tapActive=\(isActive), tapAttempt=\(lastTapAttempt), received=\(receivedKeyPresses), intercepted=\(interceptedKeyPresses), lastKeyResult=\(lastKeyResult)"
     }
 
     private enum Key: Int { case volumeUp = 0, volumeDown, brightnessUp, brightnessDown, mute = 7 }
 
-    public init() {}
+    public convenience init() {
+        self.init(trustProvider: SystemTrustProvider(), tapFactory: SystemEventTapFactory())
+    }
+
+    public init(trustProvider: any TrustProvider, tapFactory: any EventTapFactory) {
+        self.trustProvider = trustProvider
+        self.tapFactory = tapFactory
+    }
 
     @discardableResult
     public func start() -> Bool {
@@ -96,47 +153,38 @@ public final class HUDKeyService {
             RunLoop.main.add(timer, forMode: .common)
         }
         refreshTapStatus()
-        guard AXIsProcessTrusted() else { lastTapAttempt = "Accessibility unavailable"; return false }
-        if let tap {
-            if !isActive { CGEvent.tapEnable(tap: tap, enable: true) }
-            refreshTapStatus()
-            lastTapAttempt = isActive ? "enabled" : "disabled"
-            return isActive
-        }
-        let callback: CGEventTapCallBack = { _, type, event, context in
-            guard let context else { return Unmanaged.passUnretained(event) }
-            let service = Unmanaged<HUDKeyService>.fromOpaque(context).takeUnretainedValue()
-            let swallow = MainActor.assumeIsolated { service.handle(type, event: event) }
-            return swallow ? nil : Unmanaged.passUnretained(event)
-        }
-        guard let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
-                                          eventsOfInterest: 1 << 14, callback: callback, userInfo: Unmanaged.passUnretained(self).toOpaque()),
-              let source = CFMachPortCreateRunLoopSource(nil, tap, 0) else { lastTapAttempt = "event tap creation failed"; return false }
-        self.tap = tap
-        self.source = source
-        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
-        CGEvent.tapEnable(tap: tap, enable: true)
-        refreshTapStatus()
-        lastTapAttempt = isActive ? "enabled" : "disabled"
         return isActive
     }
 
     private func removeTap() {
-        isActive = false
-        if let tap { CFMachPortInvalidate(tap) }
-        if let source { CFRunLoopSourceInvalidate(source) }
+        tap?.invalidate()
         tap = nil
-        source = nil
         handledKeys.removeAll()
     }
 
-    private func refreshTapStatus() {
-        guard let tap, CFMachPortIsValid(tap), AXIsProcessTrusted() else {
+    // Also called by the periodic timer so re-granting permission recreates the tap.
+    func refreshTapStatus() {
+        guard started, trustProvider.isTrusted() else {
             removeTap()
+            lastTapAttempt = started ? "Accessibility unavailable" : "not started"
             return
         }
-        isActive = CGEvent.tapIsEnabled(tap: tap)
-        if !isActive { handledKeys.removeAll() }
+        if tap?.isValid != true {
+            removeTap()
+            let callback: CGEventTapCallBack = { _, type, event, context in
+                guard let context else { return Unmanaged.passUnretained(event) }
+                let service = Unmanaged<HUDKeyService>.fromOpaque(context).takeUnretainedValue()
+                let swallow = MainActor.assumeIsolated { service.handle(type, event: event) }
+                return swallow ? nil : Unmanaged.passUnretained(event)
+            }
+            tap = tapFactory.create(callback: callback, context: Unmanaged.passUnretained(self).toOpaque())
+            guard tap != nil else { lastTapAttempt = "event tap creation failed"; return }
+        }
+        if tap?.isEnabled != true {
+            handledKeys.removeAll()
+            tap?.enable()
+        }
+        lastTapAttempt = isActive ? "enabled" : "disabled"
     }
 
     public func stop() {
@@ -194,8 +242,6 @@ public final class HUDKeyService {
     private func handle(_ type: CGEventType, event: CGEvent) -> Bool {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             handledKeys.removeAll()
-            refreshTapStatus()
-            if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
             refreshTapStatus()
             return false
         }

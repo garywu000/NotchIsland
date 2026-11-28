@@ -5,12 +5,30 @@ import IslandCore
 struct PowerReading {
     let onAC: Bool
     let percent: Int
+    var isCharging: Bool? = nil
+    var isCharged = false
+
+    private var chargerState: ChargerState? {
+        guard onAC else { return nil }
+        if percent == 100 || isCharged { return .full }
+        if isCharging == false { return .holding }
+        return nil
+    }
+
+    private enum ChargerState { case full, holding }
 
     func changes(from previous: Self?) -> [TransientEvent] {
         guard let previous else { return [] }
         var changes: [TransientEvent] = []
         if onAC != previous.onAC {
             changes.append(.charging(isCharging: onAC, percent: percent))
+        }
+        if chargerState != previous.chargerState {
+            switch chargerState {
+            case .full: changes.append(.fullyCharged(percent: percent))
+            case .holding: changes.append(.notCharging(percent: percent))
+            case nil: break
+            }
         }
         if !onAC && [20, 10, 5].contains(where: { previous.percent > $0 && percent <= $0 }) {
             changes.append(.lowBattery(percent: percent))
@@ -59,7 +77,9 @@ public final class PowerWatcher {
                   let state = data[kIOPSPowerSourceStateKey] as? String, [kIOPSACPowerValue, kIOPSBatteryPowerValue].contains(state),
                   let current = data[kIOPSCurrentCapacityKey] as? Int, let max = data[kIOPSMaxCapacityKey] as? Int,
                   max > 0, (0...max).contains(current) else { continue }
-            let reading = PowerReading(onAC: state == kIOPSACPowerValue, percent: current * 100 / max)
+            let reading = PowerReading(onAC: state == kIOPSACPowerValue, percent: current * 100 / max,
+                                       isCharging: data[kIOPSIsChargingKey] as? Bool,
+                                       isCharged: data[kIOPSIsChargedKey] as? Bool ?? false)
             for change in reading.changes(from: previous) { stream.continuation.yield(change) }
             previous = reading
             return

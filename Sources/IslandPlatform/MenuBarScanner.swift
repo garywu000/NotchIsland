@@ -18,17 +18,38 @@ public actor MenuBarScanner {
         public let incompleteReasons: [String: Int]
     }
 
-    public init() {}
+    // AX references stay with the actor performing the scan. Only value snapshots cross actors.
+    struct StatusItem {
+        let item: MenuBarItemFrame
+        let element: AXUIElement
+        let title: String
+        let bundleID: String?
+        let isOwn: Bool
+    }
 
-    public func scan(geometry: NotchGeometry) -> Snapshot? {
-        guard AXIsProcessTrusted() else { return nil }
-        let primaryHeight = CGFloat(CGDisplayBounds(CGMainDisplayID()).height)
-        var items: [MenuBarItemFrame] = []
-        var complete = true
+    struct StatusScan {
+        var items: [StatusItem] = []
         var incompleteAppCount = 0
         var unreadableFrameCount = 0
         var unavailableBackgroundCount = 0
         var incompleteReasons: [String: Int] = [:]
+    }
+
+    public init() {}
+
+    public func scan(geometry: NotchGeometry) -> Snapshot? {
+        guard let scan = Self.scanStatusItems() else { return nil }
+        return Snapshot(items: scan.items.map(\.item), appMenusMaxX: frontmostMenusMaxX(geometry: geometry),
+                        isComplete: scan.incompleteAppCount == 0 && scan.unreadableFrameCount == 0,
+                        incompleteAppCount: scan.incompleteAppCount, unreadableFrameCount: scan.unreadableFrameCount,
+                        unavailableBackgroundCount: scan.unavailableBackgroundCount, incompleteReasons: scan.incompleteReasons)
+    }
+
+    static func scanStatusItems() -> StatusScan? {
+        guard AXIsProcessTrusted() else { return nil }
+        let primaryHeight = CGFloat(CGDisplayBounds(CGMainDisplayID()).height)
+        var scan = StatusScan()
+        var occurrences: [String: Int] = [:]
         for app in NSWorkspace.shared.runningApplications {
             let ax = AXUIElementCreateApplication(app.processIdentifier)
             AXUIElementSetMessagingTimeout(ax, 0.2)
@@ -38,24 +59,40 @@ public actor MenuBarScanner {
                 // Record background AX failures separately, but keep the scan incomplete:
                 // system agents can expose status items even with a prohibited activation policy.
                 if Self.isUnavailableBackgroundProcess(policy: app.activationPolicy, error: error) {
-                    unavailableBackgroundCount += 1
+                    scan.unavailableBackgroundCount += 1
                 }
-                complete = false
-                incompleteAppCount += 1
-                incompleteReasons["policy=\(app.activationPolicy.rawValue), AX=\(error.rawValue)", default: 0] += 1
+                scan.incompleteAppCount += 1
+                scan.incompleteReasons["policy=\(app.activationPolicy.rawValue), AX=\(error.rawValue)", default: 0] += 1
                 continue
             }
+            let owner = app.localizedName ?? app.bundleIdentifier ?? "?"
+            let isOwn = app.processIdentifier == ProcessInfo.processInfo.processIdentifier
             for (i, el) in kids.enumerated() {
-                guard let frame = Self.frame(of: el, primaryHeight: primaryHeight) else { complete = false; unreadableFrameCount += 1; continue }
-                let title = Self.string(el, kAXTitleAttribute) ?? Self.string(el, kAXDescriptionAttribute) ?? ""
-                let owner = app.localizedName ?? app.bundleIdentifier ?? "?"
-                items.append(MenuBarItemFrame(id: "\(app.bundleIdentifier ?? owner)#\(i)", owner: owner, frame: frame,
-                                              isOverflowButton: owner == "MenuBarAgent" && title.localizedCaseInsensitiveContains("Show Hidden Menu Bar Items")))
+                let axTitle = Self.string(el, kAXTitleAttribute)
+                let title = axTitle ?? Self.string(el, kAXDescriptionAttribute) ?? ""
+                let identifier = Self.string(el, kAXIdentifierAttribute)
+                let baseID = Self.statusItemID(owner: app.bundleIdentifier ?? owner, identifier: identifier,
+                                               title: axTitle, index: i)
+                let occurrence = occurrences[baseID, default: 0]
+                occurrences[baseID] = occurrence + 1
+                let id = occurrence == 0 ? baseID : "\(baseID)#\(occurrence)"
+                guard let frame = Self.frame(of: el, primaryHeight: primaryHeight) else {
+                    scan.unreadableFrameCount += 1
+                    continue
+                }
+                let item = MenuBarItemFrame(id: id, owner: owner, frame: frame,
+                                            isOverflowButton: owner == "MenuBarAgent" && title.localizedCaseInsensitiveContains("Show Hidden Menu Bar Items"))
+                scan.items.append(StatusItem(item: item, element: el, title: title, bundleID: app.bundleIdentifier, isOwn: isOwn))
             }
         }
-        return Snapshot(items: items, appMenusMaxX: frontmostMenusMaxX(geometry: geometry), isComplete: complete,
-                        incompleteAppCount: incompleteAppCount, unreadableFrameCount: unreadableFrameCount,
-                        unavailableBackgroundCount: unavailableBackgroundCount, incompleteReasons: incompleteReasons)
+        return AXIsProcessTrusted() ? scan : nil
+    }
+
+    static func statusItemID(owner: String, identifier: String?, title: String?, index: Int) -> String {
+        // Length-prefix the value so duplicate suffixes cannot collide with literal AX titles.
+        if let identifier, !identifier.isEmpty { return "\(owner)#ax:\(identifier.utf8.count):\(identifier)" }
+        if let title, !title.isEmpty { return "\(owner)#title:\(title.utf8.count):\(title)" }
+        return "\(owner)#index:\(index)"
     }
 
     nonisolated static func isUnavailableBackgroundProcess(policy: NSApplication.ActivationPolicy, error: AXError) -> Bool {

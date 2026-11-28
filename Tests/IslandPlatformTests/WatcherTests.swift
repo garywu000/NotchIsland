@@ -128,3 +128,22 @@ import Testing
     #expect(BluetoothWatcher.sameDevice(name: "AirPods", address: "01-23-45-67-89-AB", otherName: "Other", otherAddress: "01:23:45:67:89:ab"))
     #expect(!BluetoothWatcher.sameDevice(name: "AirPods", address: "01-23-45-67-89-AB", otherName: "AirPods", otherAddress: "01:23:45:67:89:ac"))
 }
+
+@Test func powerAnnouncesFullAndHoldingOnlyOnTransitions() {
+    let charging = PowerReading(onAC: true, percent: 80, isCharging: true)
+    let holding = PowerReading(onAC: true, percent: 80, isCharging: false)
+    let full = PowerReading(onAC: true, percent: 100, isCharging: false)
+    let reportedFull = PowerReading(onAC: true, percent: 97, isCharging: false, isCharged: true)
+    let battery = PowerReading(onAC: false, percent: 80, isCharging: false)
+    #expect(holding.changes(from: nil).isEmpty)
+    #expect(full.changes(from: nil).isEmpty)
+    #expect(holding.changes(from: charging) == [.notCharging(percent: 80)])
+    #expect(PowerReading(onAC: true, percent: 79, isCharging: false).changes(from: holding).isEmpty)
+    #expect(charging.changes(from: holding).isEmpty)
+    #expect(full.changes(from: charging) == [.fullyCharged(percent: 100)])
+    #expect(reportedFull.changes(from: charging) == [.fullyCharged(percent: 97)])
+    #expect(full.changes(from: reportedFull).isEmpty)
+    #expect(battery.changes(from: holding) == [.charging(isCharging: false, percent: 80)])
+    #expect(holding.changes(from: battery) == [.charging(isCharging: true, percent: 80), .notCharging(percent: 80)])
+    #expect(PowerReading(onAC: true, percent: 80).changes(from: charging).isEmpty)
+}
