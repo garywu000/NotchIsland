@@ -9,11 +9,11 @@ import IslandCore
 final class KeepAwakeAssertion {
     private let now: () -> Date
     private let acquire: () -> IOPMAssertionID?
-    private let release: (IOPMAssertionID) -> Void
+    private let release: (IOPMAssertionID) -> IOReturn
     private(set) var id: IOPMAssertionID?
     private(set) var deadline: Date?
 
-    init(now: @escaping () -> Date, acquire: @escaping () -> IOPMAssertionID?, release: @escaping (IOPMAssertionID) -> Void) {
+    init(now: @escaping () -> Date, acquire: @escaping () -> IOPMAssertionID?, release: @escaping (IOPMAssertionID) -> IOReturn) {
         self.now = now
         self.acquire = acquire
         self.release = release
@@ -26,15 +26,40 @@ final class KeepAwakeAssertion {
         deadline = minutes > 0 ? now().addingTimeInterval(Double(minutes) * 60) : nil
         return true
     }
-    func stop() {
-        if let id { release(id) }
+    @discardableResult func stop() -> Bool {
+        if let id, release(id) != kIOReturnSuccess { return false }
         id = nil
         deadline = nil
+        return true
     }
     @discardableResult func expire() -> Bool {
         guard let deadline, now() >= deadline else { return false }
-        stop()
-        return true
+        return stop()
+    }
+}
+
+/// Preserves the distinction between an absent Finder preference and an explicit Boolean.
+struct FinderDesktopRecovery {
+    let defaults: UserDefaults
+    private let key = "M6FinderCreateDesktopRecovery"
+
+    func toggle(current: Bool?, write: (Bool?) -> Bool) -> Bool {
+        if current == false {
+            let original = defaults.string(forKey: key)
+            let restored: Bool? = original == "absent" ? nil : original != "false"
+            guard write(restored) else { return false }
+            defaults.removeObject(forKey: key)
+            if !defaults.synchronize() {
+                if let original { defaults.set(original, forKey: key) }
+                return false
+            }
+            return true
+        }
+        if defaults.string(forKey: key) == nil {
+            defaults.set(current.map { $0 ? "true" : "false" } ?? "absent", forKey: key)
+        }
+        guard defaults.synchronize() else { return false }
+        return write(false)
     }
 }
 
@@ -52,10 +77,12 @@ public final class QuickControlsService {
     @ObservationIgnored private let now: () -> Date
     @ObservationIgnored private let awake: KeepAwakeAssertion
     @ObservationIgnored private var expiryTimer: Timer?
+    @ObservationIgnored private var expiryReleaseFailed = false
     @ObservationIgnored private var failures: [QuickControl: QuickControlState.Availability] = [:]
     @ObservationIgnored private var inFlight: Set<QuickControl> = []
-    @ObservationIgnored private var originalDesktop: Bool?
-    @ObservationIgnored private var ownsDesktopPreference = false
+    @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private var errorTimers: [QuickControl: Task<Void, Never>] = [:]
+    public private(set) var lastError: [QuickControl: String] = [:]
     @ObservationIgnored private var sample = false
 
     public convenience init(privacy: PrivacyMonitor, activityAPI: ActivityAPIService) {
@@ -68,7 +95,8 @@ public final class QuickControlsService {
     }
 
     init(privacy: PrivacyMonitor, activityAPI: ActivityAPIService, now: @escaping () -> Date,
-         acquire: @escaping () -> IOPMAssertionID?, release: @escaping (IOPMAssertionID) -> Void) {
+         acquire: @escaping () -> IOPMAssertionID?, release: @escaping (IOPMAssertionID) -> IOReturn, defaults: UserDefaults = .standard) {
+        self.defaults = defaults
         self.privacy = privacy
         self.activityAPI = activityAPI
         self.now = now
@@ -87,7 +115,7 @@ public final class QuickControlsService {
     private static let desktopKey = "CreateDesktop" as CFString
 
     private static func desktopPreference() -> Bool? {
-        CFPreferencesCopyAppValue(desktopKey, finderDomain) as? Bool
+        CFPreferencesCopyValue(desktopKey, finderDomain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost) as? Bool
     }
 
     static func focusAvailability(shortcut: String?, authorization: INFocusStatusAuthorizationStatus) -> QuickControlState.Availability {
@@ -106,7 +134,8 @@ public final class QuickControlsService {
 
     private var microphoneState: QuickControlState {
         .init(control: .muteMicrophone, isOn: privacy.usage.microphoneMuted,
-              availability: privacy.canMuteMicrophone ? failures[.muteMicrophone] ?? .available : .unavailable("Input mute unavailable"))
+              availability: privacy.canMuteMicrophone ? .available : .unavailable("Input mute unavailable"),
+              lastError: lastError[.muteMicrophone])
     }
 
     public func refreshMicrophone() {
@@ -118,7 +147,10 @@ public final class QuickControlsService {
     }
 
     public func refresh() {
-        if awake.expire() { clearAwakeActivity() }
+        if !expiryReleaseFailed, let deadline = awake.deadline, now() >= deadline {
+            if awake.expire() { clearAwakeActivity() }
+            else { expiryReleaseFailed = true; recordError(.keepAwake, "Could not release Keep Awake") }
+        }
         let focus = INFocusStatusCenter.default
         let focusAvailability = Self.focusAvailability(shortcut: settings.focusShortcutName, authorization: focus.authorizationStatus)
         let interface = CWWiFiClient.shared().interface()
@@ -137,7 +169,13 @@ public final class QuickControlsService {
                   availability: failures[.hideDesktopIcons] ?? .available),
             .init(control: .lockScreen, isOn: false, availability: failures[.lockScreen] ?? .available)
         ]
-        let ordered = settings.quickControls.compactMap { control in actual.first { $0.control == control } }
+        let ordered = settings.quickControls.compactMap { control in
+            actual.first { $0.control == control }.map { state in
+                var state = state
+                state.lastError = lastError[control]
+                return state
+            }
+        }
         let displayed = sample ? sampleStates : ordered
         if states != displayed { states = displayed }
     }
@@ -164,6 +202,7 @@ public final class QuickControlsService {
         guard !sample, inFlight.insert(control).inserted else { return }
         defer { inFlight.remove(control); refresh() }
         failures[control] = nil
+        clearError(control)
         switch control {
         case .focus:
             guard let name = settings.focusShortcutName, !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
@@ -179,12 +218,12 @@ public final class QuickControlsService {
             }
             guard center.authorizationStatus == .authorized else { return }
             let result = await Self.run("/usr/bin/shortcuts", Self.shortcutArguments(name))
-            if !result.succeeded { failures[control] = .unavailable("Could not run the Focus shortcut") }
+            if !result.succeeded { recordError(control, "Could not run the Focus shortcut") }
         case .keepAwake:
             if awake.isOn { stopKeepAwake() } else { startKeepAwake(minutes: settings.keepAwakeDefaultMinutes) }
         case .muteMicrophone:
             if !privacy.setMicrophoneMuted(!privacy.usage.microphoneMuted) {
-                failures[control] = .unavailable("Could not change input mute")
+                recordError(control, "Could not change input mute")
             }
         case .darkMode:
             var error: NSDictionary?
@@ -193,33 +232,28 @@ public final class QuickControlsService {
             if let error {
                 if error[NSAppleScript.errorNumber] as? Int == -1743 {
                     failures[control] = .needsPermission("Allow NotchIsland to control System Events")
-                } else { failures[control] = .unavailable("Could not change appearance") }
-            } else if script == nil { failures[control] = .unavailable("Could not change appearance") }
+                } else { recordError(control, "Could not change appearance") }
+            } else if script == nil { recordError(control, "Could not change appearance") }
         case .wifi:
             guard let interface = CWWiFiClient.shared().interface() else { return }
             do { try interface.setPower(!interface.powerOn()) }
-            catch { failures[control] = .unavailable("Could not change Wi-Fi power") }
+            catch { recordError(control, "Could not change Wi-Fi power") }
         case .hideDesktopIcons:
-            let current = Self.desktopPreference()
-            if current == false {
-                let restore = ownsDesktopPreference ? originalDesktop : true
-                CFPreferencesSetAppValue(Self.desktopKey, restore.map { $0 ? kCFBooleanTrue : kCFBooleanFalse } ?? nil, Self.finderDomain)
-            } else {
-                originalDesktop = current
-                ownsDesktopPreference = true
-                CFPreferencesSetAppValue(Self.desktopKey, kCFBooleanFalse, Self.finderDomain)
+            let recovery = FinderDesktopRecovery(defaults: defaults)
+            let saved = recovery.toggle(current: Self.desktopPreference()) { value in
+                CFPreferencesSetAppValue(Self.desktopKey, value.map { $0 ? kCFBooleanTrue : kCFBooleanFalse } ?? nil, Self.finderDomain)
+                return CFPreferencesAppSynchronize(Self.finderDomain) && Self.desktopPreference() == value
             }
-            guard CFPreferencesAppSynchronize(Self.finderDomain) else {
-                failures[control] = .unavailable("Could not save Finder preferences")
+            guard saved else {
+                recordError(control, "Could not save Finder preferences")
                 return
             }
-            if current == false { ownsDesktopPreference = false; originalDesktop = nil }
             let result = await Self.run("/usr/bin/killall", ["Finder"])
-            if !result.succeeded { failures[control] = .unavailable("Could not relaunch Finder") }
+            if !result.succeeded { recordError(control, "Could not relaunch Finder") }
         case .lockScreen:
             if !Self.lockImmediately() {
                 let result = await Self.run("/usr/bin/pmset", ["displaysleepnow"])
-                if !result.succeeded { failures[control] = .unavailable("Could not lock screen") }
+                if !result.succeeded { recordError(control, "Could not lock screen") }
             }
         }
     }
@@ -227,10 +261,12 @@ public final class QuickControlsService {
     public func startKeepAwake(minutes: Int) {
         guard !sample else { return }
         failures[.keepAwake] = nil
+        clearError(.keepAwake)
+        expiryReleaseFailed = false
         if awake.start(minutes: max(0, minutes)) {
             activityAPI.postInternal(.init(id: "keep-awake", title: "Keep Awake", subtitle: awakeDetail, symbol: "cup.and.saucer.fill"))
             scheduleExpiry()
-        } else { failures[.keepAwake] = .unavailable("Could not prevent display sleep") }
+        } else { recordError(.keepAwake, "Could not prevent display sleep") }
         refresh()
     }
 
@@ -240,9 +276,24 @@ public final class QuickControlsService {
     }
 
     private func releaseKeepAwake() {
-        awake.stop()
-        clearAwakeActivity()
-        refresh()
+        expiryTimer?.invalidate()
+        expiryTimer = nil
+        if awake.stop() {
+            expiryReleaseFailed = false
+            clearError(.keepAwake)
+            clearAwakeActivity()
+        }
+        else { expiryReleaseFailed = true; recordError(.keepAwake, "Could not release Keep Awake") }
+        refreshStatesAfterRelease()
+    }
+
+    private func refreshStatesAfterRelease() {
+        // Refresh without immediately retrying an expired assertion after a failed release.
+        if let index = states.firstIndex(where: { $0.control == .keepAwake }) {
+            states[index].isOn = awake.isOn
+            states[index].detail = awake.isOn ? awakeDetail : nil
+            states[index].lastError = lastError[.keepAwake]
+        }
     }
 
     private func clearAwakeActivity() {
@@ -259,7 +310,7 @@ public final class QuickControlsService {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.refresh()
-                if self.awake.isOn { self.scheduleExpiry() }
+                if self.awake.isOn, let deadline = self.awake.deadline, deadline > self.now() { self.scheduleExpiry() }
             }
         }
         timer.tolerance = 0.1
@@ -268,6 +319,25 @@ public final class QuickControlsService {
     }
 
     public func stop() { releaseKeepAwake() }
+
+    private func clearError(_ control: QuickControl) {
+        errorTimers.removeValue(forKey: control)?.cancel()
+        lastError[control] = nil
+    }
+
+    private func recordError(_ control: QuickControl, _ message: String) {
+        clearError(control)
+        lastError[control] = message
+        errorTimers[control] = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(4)) } catch { return }
+            guard let self else { return }
+            self.lastError[control] = nil
+            self.errorTimers[control] = nil
+            if let index = self.states.firstIndex(where: { $0.control == control }) {
+                self.states[index].lastError = nil
+            }
+        }
+    }
 
     public func availableShortcuts() async -> [String] {
         let result = await Self.run("/usr/bin/shortcuts", ["list"])

@@ -74,6 +74,17 @@ struct QuickControlsRow: View {
             }
             .frame(maxWidth: .infinity)
             .frame(height: 50)
+            .overlay(alignment: .top) {
+                if let error = states.compactMap(\.lastError).first {
+                    Text(error)
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(.orange)
+                        .padding(4)
+                        .background(.black, in: RoundedRectangle(cornerRadius: 5))
+                        .offset(y: -18)
+                        .allowsHitTesting(false)
+                }
+            }
             .accessibilityElement(children: .contain)
             .accessibilityLabel("Quick controls")
         }
@@ -249,6 +260,7 @@ private struct QuickControlButton: View {
     }
 
     private var helpText: String {
+        if let error = state.lastError { return error }
         if let statusMessage, !statusMessage.isEmpty {
             return statusMessage
         }
@@ -269,6 +281,7 @@ private struct QuickControlButton: View {
     }
 
     private var accessibilityValue: String {
+        if let error = state.lastError { return error }
         switch state.availability {
         case .available:
             if state.control == .lockScreen { return "" }

@@ -17,12 +17,13 @@ public struct PrivacyUsage: Hashable, Sendable {
     public var microphoneInUseUnattributed: Bool
     public var cameraOn: Bool
     public var cameraLikelyApp: CaptureApp?
+    public var cameraSharedWithMirror: Bool
     public var screenRecording: Bool
     public var microphoneMuted: Bool
     public init(microphoneApps: [CaptureApp] = [], microphoneInUseUnattributed: Bool = false, cameraOn: Bool = false, cameraLikelyApp: CaptureApp? = nil,
-                screenRecording: Bool = false, microphoneMuted: Bool = false) {
+                screenRecording: Bool = false, microphoneMuted: Bool = false, cameraSharedWithMirror: Bool = false) {
         self.microphoneApps = microphoneApps; self.microphoneInUseUnattributed = microphoneInUseUnattributed; self.cameraOn = cameraOn; self.cameraLikelyApp = cameraLikelyApp
-        self.screenRecording = screenRecording; self.microphoneMuted = microphoneMuted
+        self.cameraSharedWithMirror = cameraSharedWithMirror; self.screenRecording = screenRecording; self.microphoneMuted = microphoneMuted
     }
     public var microphoneOn: Bool { !microphoneApps.isEmpty || microphoneInUseUnattributed }
     public var isEmpty: Bool { !microphoneOn && !cameraOn && !screenRecording }
@@ -47,7 +48,8 @@ public struct QuickControlState: Hashable, Sendable {
     public var availability: Availability
     /// e.g. "Until 3:40 PM" for Keep Awake, the Focus name.
     public var detail: String?
-    public init(control: QuickControl, isOn: Bool, availability: Availability = .available, detail: String? = nil) {
-        self.control = control; self.isOn = isOn; self.availability = availability; self.detail = detail
+    public var lastError: String?
+    public init(control: QuickControl, isOn: Bool, availability: Availability = .available, detail: String? = nil, lastError: String? = nil) {
+        self.control = control; self.isOn = isOn; self.availability = availability; self.detail = detail; self.lastError = lastError
     }
 }

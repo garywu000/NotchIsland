@@ -17,7 +17,7 @@ struct NowTabActions {
     var interacted: () -> Void
     var openExternalURL: (URL) -> Void = { SafeURLOpener.openActivity($0) }
     var openMirror: (() -> Void)? = nil
-    var togglePrivacyMute: (() -> Void)? = nil
+    var togglePrivacyMute: (() -> Bool)? = nil
     var toggleQuickControl: ((QuickControl) -> Void)? = nil
     var setKeepAwakeDuration: ((Int) -> Void)? = nil
     var openSettings: ((SettingsSection?) -> Void)? = nil
@@ -49,6 +49,7 @@ struct NowTabView: View {
     let actions: NowTabActions
     let controller: IslandController?
     let privacyUsage: PrivacyUsage?
+    let canMutePrivacy: Bool?
     let quickControlStates: [QuickControlState]?
 
     init(
@@ -58,6 +59,7 @@ struct NowTabView: View {
         actions: NowTabActions,
         controller: IslandController? = nil,
         privacyUsage: PrivacyUsage? = nil,
+        canMutePrivacy: Bool? = nil,
         quickControlStates: [QuickControlState]? = nil
     ) {
         self.activities = activities
@@ -66,6 +68,7 @@ struct NowTabView: View {
         self.actions = actions
         self.controller = controller
         self.privacyUsage = privacyUsage
+        self.canMutePrivacy = canMutePrivacy
         self.quickControlStates = quickControlStates
     }
 
@@ -101,12 +104,12 @@ struct NowTabView: View {
             }
 
             if !privacy.isEmpty {
-                PrivacyInUseRow(usage: privacy) {
+                PrivacyInUseRow(usage: privacy, canMute: canMutePrivacy ?? (controller?.hub.privacy.canMuteMicrophone == true)) {
                     actions.interacted()
                     if let toggle = actions.togglePrivacyMute {
-                        toggle()
+                        return toggle()
                     } else {
-                        controller?.hub.privacy.setMicrophoneMuted(!privacy.microphoneMuted)
+                        return controller?.hub.privacy.setMicrophoneMuted(!privacy.microphoneMuted) == true
                     }
                 }
             }

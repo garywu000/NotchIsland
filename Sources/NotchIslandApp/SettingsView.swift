@@ -124,6 +124,9 @@ struct SettingsView: View {
                         get: { store.value.shows(.privacy) },
                         set: { store.value.setPopup(.privacy, enabled: $0) }))
                         .disabled(!store.value.privacyIndicatorEnabled)
+                    if hub.privacy.monitoringDegraded {
+                        Text("Some devices can't be monitored").font(.caption).foregroundStyle(.orange)
+                    }
                     Text("Shows a compact orange (microphone) or green (camera) dot in the island and lists active apps in the Now tab. Camera app names are marked as likely because macOS does not report them.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
@@ -191,17 +194,22 @@ struct SettingsView: View {
                     Text("Right-click or press and hold Keep Awake in the island to pick a different duration.")
                         .font(.caption).foregroundStyle(.secondary)
 
-                    if let permissionNote = quickControlPermissionNote {
+                    ForEach(hub.quickControls.states.filter { if case .needsPermission = $0.availability { return true }; return false }, id: \.control) { state in
+                        if case let .needsPermission(permissionNote) = state.availability {
                         HStack {
                             Text(permissionNote)
                                 .font(.caption).foregroundStyle(.secondary)
                             Spacer()
                             Button("Open System Settings") {
-                                if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation") {
+                                let destination = state.control == .focus
+                                    ? "x-apple.systempreferences:com.apple.Focus-Settings.extension"
+                                    : "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation"
+                                if let url = URL(string: destination) {
                                     NSWorkspace.shared.open(url)
                                 }
                             }
                             .controlSize(.small)
+                        }
                         }
                     }
                 }
@@ -488,15 +496,6 @@ struct SettingsView: View {
         let enabled = store.value.quickControls
         let remaining = QuickControl.allCases.filter { !enabled.contains($0) }
         return enabled + remaining
-    }
-
-    private var quickControlPermissionNote: String? {
-        for state in hub.quickControls.states {
-            if case let .needsPermission(message) = state.availability, !message.isEmpty {
-                return message
-            }
-        }
-        return nil
     }
 
     @ViewBuilder

@@ -27,17 +27,19 @@ import Testing
     let mic = PrivacyUsage(microphoneInUseUnattributed: true)
     let both = PrivacyUsage(microphoneInUseUnattributed: true, cameraOn: true)
     #expect(throttle.update(.none, at: 0) == nil)
-    #expect(throttle.update(mic, at: 1) == mic)
+    #expect(throttle.update(mic, at: 1) == PrivacyStart(usage: mic, newlyStarted: [.microphone]))
     #expect(throttle.update(mic, at: 2) == nil)
-    #expect(throttle.update(both, at: 3) == both)
+    #expect(throttle.update(both, at: 3) == PrivacyStart(usage: both, newlyStarted: [.camera]))
     #expect(throttle.update(.none, at: 4) == nil)
     #expect(throttle.update(both, at: 5) == nil)
     #expect(throttle.update(.none, at: 10) == nil)
-    #expect(throttle.update(mic, at: 11) == mic)
+    #expect(throttle.update(mic, at: 11) == PrivacyStart(usage: mic, newlyStarted: [.microphone]))
     #expect(throttle.update(both, at: 12) == nil)
     #expect(throttle.update(mic, at: 13) == nil)
-    #expect(throttle.update(both, at: 13) == both)
+    #expect(throttle.update(both, at: 13) == PrivacyStart(usage: both, newlyStarted: [.camera]))
     #expect(throttle.update(both, at: 100) == nil)
+    var simultaneous = PrivacyStartThrottle()
+    #expect(simultaneous.update(both, at: 1) == PrivacyStart(usage: both, newlyStarted: [.microphone, .camera]))
 }
 
 @Test func m6PrivacyTransient() throws {
@@ -58,4 +60,19 @@ import Testing
     let later = now.addingTimeInterval(86_400)
     #expect(center.primary(now: later) == .external(awake))
     #expect(center.ordered(now: later) == [.external(awake)])
+}
+
+@Test func m6SeparateCaptureAttribution() {
+    let zoom = CaptureApp(pid: 1, bundleID: "us.zoom.xos", name: "Zoom")
+    let booth = CaptureApp(pid: 2, bundleID: "com.apple.photobooth", name: "Photo Booth")
+    let both = PrivacyUsage(microphoneApps: [zoom], cameraOn: true, cameraLikelyApp: booth)
+    #expect(PrivacyPresentation.microphoneText(both) == "Zoom · Microphone")
+    #expect(PrivacyPresentation.cameraText(both) == "Camera on (likely Photo Booth)")
+    let unattributed = PrivacyUsage(microphoneInUseUnattributed: true, cameraOn: true, cameraLikelyApp: booth)
+    #expect(PrivacyPresentation.microphoneText(unattributed) == "Microphone on")
+    #expect(PrivacyPresentation.cameraText(unattributed) == "Camera on (likely Photo Booth)")
+    let event = PrivacyStart(usage: both, newlyStarted: [.camera])
+    #expect(event.usage == both)
+    #expect(!event.presentationUsage.microphoneOn)
+    #expect(event.presentationUsage.cameraOn)
 }

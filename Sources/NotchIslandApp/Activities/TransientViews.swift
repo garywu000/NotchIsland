@@ -152,8 +152,8 @@ enum TransientAnnouncement {
             }
             return "\(activity.title) \(status)"
 
-        case let .captureStarted(usage):
-            return PrivacyCopy.announcement(for: usage)
+        case let .captureStarted(start):
+            return PrivacyCopy.announcement(for: start.presentationUsage)
         }
     }
 }
@@ -280,7 +280,7 @@ private struct TransientContentRow: View {
     @State private var isKeepHovered = false
     @State private var isMuteHovered = false
     @State private var localScreenshotKept: Bool?
-    @State private var localMicMuted: Bool?
+    @State private var muteError: String?
 
     private var iconSize: CGFloat { compactBanner ? 14 : 17 }
     private var iconSlotWidth: CGFloat { compactBanner ? 18 : 22 }
@@ -319,14 +319,14 @@ private struct TransientContentRow: View {
                 meetingStartingRow(info: info)
             case let .activityFinished(activity):
                 activityFinishedRow(activity: activity)
-            case let .captureStarted(usage):
-                captureStartedRow(usage: usage)
+            case let .captureStarted(start):
+                captureStartedRow(usage: start.presentationUsage)
             }
         }
         .onAppear { updateTimerPulse() }
         .onChange(of: event) { _, _ in
             localScreenshotKept = nil
-            localMicMuted = nil
+            muteError = nil
             updateTimerPulse()
         }
     }
@@ -779,60 +779,36 @@ private struct TransientContentRow: View {
 
     private func captureStartedRow(usage: PrivacyUsage) -> some View {
         let primaryApp = PrivacyCopy.primaryApp(for: usage)
-        let rawAppName = primaryApp?.name.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let isCameraGuessOnly = !usage.microphoneOn && usage.cameraOn && primaryApp != nil
-        let appDisplayName: String? = rawAppName.isEmpty
-            ? nil
-            : (isCameraGuessOnly ? "Likely \(rawAppName)" : rawAppName)
-        let deviceText = PrivacyCopy.deviceAttributedText(for: usage)
-        let isMuted = localMicMuted ?? controller?.hub.privacy.usage.microphoneMuted ?? usage.microphoneMuted
+        let monitor = controller?.hub.privacy
+        let isMuted = monitor?.microphoneMuted == true
         let badgeSize: CGFloat = compactBanner ? 18 : 22
 
         return HStack(spacing: 8) {
             captureAppIcon(app: primaryApp, usage: usage, size: badgeSize)
 
-            if compactBanner {
-                HStack(spacing: 5) {
-                    if let appDisplayName {
-                        Text(appDisplayName)
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                    }
-                    Text(deviceText)
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .lineLimit(1)
-                        .truncationMode(.tail)
+            VStack(alignment: .leading, spacing: 0.5) {
+                if usage.microphoneOn {
+                    Text(PrivacyPresentation.microphoneText(usage))
+                        .foregroundStyle(.orange)
                 }
-            } else if let appDisplayName {
-                VStack(alignment: .leading, spacing: 0.5) {
-                    Text(appDisplayName)
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                    Text(deviceText)
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .lineLimit(1)
-                        .truncationMode(.tail)
+                if usage.cameraOn {
+                    Text(PrivacyPresentation.cameraText(usage))
+                        .foregroundStyle(.green)
                 }
-            } else {
-                Text(deviceText)
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
             }
+            .font(.system(size: compactBanner ? 11 : 12, weight: .semibold))
+            .lineLimit(1)
+            .truncationMode(.tail)
 
             Spacer(minLength: 6)
 
             if usage.microphoneOn {
                 Button {
-                    let next = !isMuted
-                    localMicMuted = next
-                    controller?.hub.privacy.setMicrophoneMuted(next)
+                    if monitor?.setMicrophoneMuted(!isMuted) != true {
+                        muteError = isMuted ? "Couldn't unmute" : "Couldn't mute"
+                    } else { muteError = nil }
                 } label: {
-                    Text(isMuted ? "Muted" : "Mute")
+                    Text(muteError ?? (isMuted ? "Muted" : "Mute"))
                         .font(.system(size: compactBanner ? 10.5 : 11, weight: .semibold))
                         .foregroundStyle(isMuted ? Color.black : Color.orange)
                         .padding(.horizontal, compactBanner ? 8 : 9)
@@ -847,6 +823,12 @@ private struct TransientContentRow: View {
                         .contentShape(Capsule())
                 }
                 .buttonStyle(IslandPressButtonStyle())
+                .disabled(monitor?.canMuteMicrophone != true)
+                .task(id: muteError) {
+                    guard muteError != nil else { return }
+                    do { try await Task.sleep(for: .seconds(4)) } catch { return }
+                    muteError = nil
+                }
                 .onHover { isMuteHovered = $0 }
                 .accessibilityLabel(isMuted ? "Unmute microphone" : "Mute microphone")
             }

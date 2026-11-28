@@ -99,7 +99,11 @@ public enum TransientEvent: Sendable, Equatable {
     case screenshotTaken(url: URL)
     case meetingStarting(CalendarEventInfo)
     case activityFinished(ExternalActivity)
-    case captureStarted(PrivacyUsage)
+    case captureStarted(PrivacyStart)
+
+    public static func captureStarted(_ usage: PrivacyUsage) -> Self {
+        .captureStarted(PrivacyStart(usage: usage, newlyStarted: PrivacyPresentation.activeDevices(usage)))
+    }
 
     public var kind: TransientKind {
         switch self {

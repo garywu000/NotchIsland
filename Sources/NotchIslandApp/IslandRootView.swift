@@ -94,7 +94,7 @@ private struct IslandContent: View {
                 .transition(AnyTransition.opacity.animation(.easeOut(duration: 0.15).delay(0.08)))
         case .transient:
             if let event = controller.machine.currentTransient {
-                TransientView(event: event)
+                TransientView(event: event, controller: event.kind == .privacy ? controller : nil)
                     .frame(width: target.width, height: target.height)
                     .id(event.kind)   // same kind updates in place; a new kind cross-fades
                     .transition(controller.reduceMotion ? AnyTransition.opacity
@@ -280,7 +280,7 @@ private struct ExpandedView: View {
             .opacity(controller.machine.currentTransient == nil || bluetoothShowing ? 1 : 0)
             .overlay {
                 if let event = controller.machine.currentTransient, event.kind != .bluetooth {
-                    TransientBanner(event: event).transition(.opacity)
+                    TransientBanner(event: event, controller: event.kind == .privacy ? controller : nil).transition(.opacity)
                 }
             }
             .animation(.easeOut(duration: 0.18), value: controller.machine.currentTransient)
@@ -349,6 +349,7 @@ extension ExpandedView {
                     if minutes < 0 { hub.quickControls.stopKeepAwake() } else { hub.quickControls.startKeepAwake(minutes: minutes) }
                 }),
                 privacyUsage: hub.privacyUsage,
+                canMutePrivacy: hub.privacy.canMuteMicrophone,
                 quickControlStates: hub.quickControls.states)
             .padding(.horizontal, 22)   // one grid with the header (QA #2)
         } else {
