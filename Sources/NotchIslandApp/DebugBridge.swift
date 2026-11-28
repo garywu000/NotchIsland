@@ -148,7 +148,7 @@ final class DebugBridge {
         case "meeting-sample":
             island.showTransient(.meetingStarting(CalendarEventInfo(id: "sample", title: "Sample meeting",
                 start: .now.addingTimeInterval(120), end: .now.addingTimeInterval(1800),
-                calendarColor: RGB(r: 0.3, g: 0.8, b: 0.4))))
+                calendarColor: RGB(r: 0.3, g: 0.8, b: 0.4), joinURL: URL(string: "https://zoom.us/j/1234567890"))))
         case "tab": if let t = parts.dropFirst().first.flatMap(ExpandedTab.init(rawValue:)) { island.openTab(t) }
         case "backdrop-on": showBackdrop(true, white: 0.55)
         case "backdrop-off": showBackdrop(false)

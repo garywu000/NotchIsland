@@ -230,6 +230,16 @@ public final class ClipboardHistoryService {
     public func dragItem(for id: UUID) -> NSDraggingItem {
         dragItems(for: id).first ?? NSDraggingItem(pasteboardWriter: NSPasteboardItem())
     }
-    public func addSample() { add(kind: .text, preview: "Sample clipboard text", payload: [[NSPasteboard.PasteboardType.string.rawValue: Data("Sample clipboard text".utf8)]], source: nil, debug: true) }
+    public func addSample() {
+        let samples: [(ClipboardEntry.Kind, String)] = [
+            (.text, "Meeting notes: ship M5 on Friday, review screenshots flow"),
+            (.link, "https://developer.apple.com/documentation/appkit"),
+            (.text, "let island = NotchIsland(mode: .dynamic)"),
+            (.text, "Sample clipboard text"),
+        ]
+        for (kind, text) in samples {
+            add(kind: kind, preview: text, payload: [[NSPasteboard.PasteboardType.string.rawValue: Data(text.utf8)]], source: nil, debug: true)
+        }
+    }
     public func clearSamples() { for id in Array(debugIDs) { remove(id) } }
 }
