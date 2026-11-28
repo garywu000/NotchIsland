@@ -16,6 +16,7 @@ final class CameraSessionWorker: @unchecked Sendable {
     private let lock = NSLock()
     private var desiredRunning = false
     private var generation = 0
+    private var configuredDeviceUID: String?
 
     init(queue: DispatchQueue = DispatchQueue(label: "dev.notchisland.camera"), operations: Operations? = nil) {
         self.queue = queue
@@ -26,16 +27,23 @@ final class CameraSessionWorker: @unchecked Sendable {
         lock.withLock { self.generation == generation && desiredRunning == running }
     }
 
-    private func configure() -> Bool {
+    func preferredDeviceUID() -> String? {
+        if let configured = lock.withLock({ configuredDeviceUID }) { return configured }
+        guard operations == nil else { return nil }
+        return (AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .front)
+                ?? AVCaptureDevice.DiscoverySession(deviceTypes: [.builtInWideAngleCamera], mediaType: .video, position: .unspecified).devices.first)?.uniqueID
+    }
+
+    private func configure(deviceUID: String?) -> Bool {
         if let operations { return operations.configure() }
         guard session.inputs.isEmpty else { return true }
-        guard let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .front)
-                ?? AVCaptureDevice.DiscoverySession(deviceTypes: [.builtInWideAngleCamera], mediaType: .video, position: .unspecified).devices.first,
+        guard let deviceUID, let device = AVCaptureDevice(uniqueID: deviceUID),
               let input = try? AVCaptureDeviceInput(device: device), session.canAddInput(input) else { return false }
         session.beginConfiguration()
         if session.canSetSessionPreset(.high) { session.sessionPreset = .high }
         session.addInput(input)
         session.commitConfiguration()
+        lock.withLock { configuredDeviceUID = deviceUID }
         return true
     }
 
@@ -47,7 +55,7 @@ final class CameraSessionWorker: @unchecked Sendable {
         if let operations { operations.stop() } else { session.stopRunning() }
     }
 
-    func setRunning(_ running: Bool, generation: Int, completion: @escaping @Sendable (Bool) -> Void) {
+    func setRunning(_ running: Bool, generation: Int, deviceUID: String?, completion: @escaping @Sendable (Bool) -> Void) {
         lock.withLock {
             desiredRunning = running
             self.generation = generation
@@ -55,7 +63,7 @@ final class CameraSessionWorker: @unchecked Sendable {
         queue.async { [self] in
             guard isCurrent(generation, running: running) else { return }
             if running {
-                guard configure() else { completion(false); return }
+                guard configure(deviceUID: deviceUID) else { completion(false); return }
                 if !isRunning {
                     // Configuration can block while a collapse supersedes this request.
                     guard isCurrent(generation, running: true) else { return }
@@ -82,6 +90,7 @@ public final class CameraMirrorService {
         return layer
     }()
     @ObservationIgnored public private(set) var mirrorVisible = false
+    @ObservationIgnored public var onCaptureStateChanged: ((Bool, String?) -> Void)?
     @ObservationIgnored private var requestedRunning = false
     @ObservationIgnored private var generation = 0
 
@@ -125,15 +134,18 @@ public final class CameraMirrorService {
     private func setRunning(_ running: Bool) {
         guard requestedRunning != running else { return }
         requestedRunning = running
+        let deviceUID = running ? worker.preferredDeviceUID() : nil
+        if running { onCaptureStateChanged?(true, deviceUID) }
         generation += 1
         let current = generation
         // Create the layer on the main actor before the session is configured.
         _ = previewLayer
-        worker.setRunning(running, generation: current) { [weak self] actual in
+        worker.setRunning(running, generation: current, deviceUID: deviceUID) { [weak self] actual in
             Task { @MainActor in
                 guard let self, self.generation == current else { return }
                 self.isRunning = actual
                 self.requestedRunning = actual
+                self.onCaptureStateChanged?(actual, actual ? self.worker.preferredDeviceUID() : nil)
                 if actual, let connection = self.previewLayer.connection, connection.isVideoMirroringSupported {
                     connection.automaticallyAdjustsVideoMirroring = false
                     connection.isVideoMirrored = true

@@ -36,7 +36,7 @@ public struct ActivityCenter: Sendable, Equatable {
 
         if let external = externalActivities.first(where: {
             let age = now.timeIntervalSince($0.updated)
-            return age >= 0 && age < ($0.state == .running ? 600 : 8)
+            return $0.isInternal == true || age >= 0 && age < ($0.state == .running ? 600 : 8)
         }) { return .external(external) }
 
         if case let .upcomingEvent(event) = activities[.upcomingEvent] {
@@ -62,6 +62,6 @@ public struct ActivityCenter: Sendable, Equatable {
 
     public func ordered(now: Date) -> [LiveActivity] {
         LiveActivityKind.allCases.filter { $0 != .external }.compactMap { activities[$0] }
-            + externalActivities.filter { now.timeIntervalSince($0.updated) < 1800 }.map(LiveActivity.external)
+            + externalActivities.filter { $0.isInternal == true || now.timeIntervalSince($0.updated) < 1800 }.map(LiveActivity.external)
     }
 }

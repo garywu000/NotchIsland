@@ -1,0 +1,61 @@
+import Foundation
+import Testing
+@testable import IslandCore
+
+@Test func m6PrivacyDotsAndDefaults() throws {
+    let app = CaptureApp(pid: 42, bundleID: "com.example.call", name: "Sample Call")
+    #expect(PrivacyPresentation(usage: .none).dots.isEmpty)
+    #expect(PrivacyPresentation(usage: .init(microphoneApps: [app])).dots == [.orange])
+    #expect(PrivacyPresentation(usage: .init(cameraOn: true)).dots == [.green])
+    #expect(PrivacyPresentation(usage: .init(microphoneInUseUnattributed: true, cameraOn: true)).dots == [.green, .orange])
+    #expect(PrivacyPresentation(usage: .init(screenRecording: true)).dots.isEmpty)
+    var settings = try AppSettings.decode(Data("{\"version\":1}".utf8))
+    #expect(settings.privacyIndicatorEnabled)
+    #expect(settings.quickControls == [.focus, .keepAwake, .muteMicrophone, .darkMode])
+    #expect(settings.focusShortcutName == nil)
+    #expect(settings.keepAwakeDefaultMinutes == 60)
+    settings.setPopup(.privacy, enabled: false)
+    settings.focusShortcutName = "Focus Toggle"
+    settings.keepAwakeDefaultMinutes = 0
+    settings.quickControls = [.wifi, .darkMode]
+    #expect(try AppSettings.decode(JSONEncoder().encode(settings)) == settings)
+    #expect(!settings.shows(.privacy))
+}
+
+@Test func m6PrivacyStartThrottle() {
+    var throttle = PrivacyStartThrottle()
+    let mic = PrivacyUsage(microphoneInUseUnattributed: true)
+    let both = PrivacyUsage(microphoneInUseUnattributed: true, cameraOn: true)
+    #expect(throttle.update(.none, at: 0) == nil)
+    #expect(throttle.update(mic, at: 1) == mic)
+    #expect(throttle.update(mic, at: 2) == nil)
+    #expect(throttle.update(both, at: 3) == both)
+    #expect(throttle.update(.none, at: 4) == nil)
+    #expect(throttle.update(both, at: 5) == nil)
+    #expect(throttle.update(.none, at: 10) == nil)
+    #expect(throttle.update(mic, at: 11) == mic)
+    #expect(throttle.update(both, at: 12) == nil)
+    #expect(throttle.update(mic, at: 13) == nil)
+    #expect(throttle.update(both, at: 13) == both)
+    #expect(throttle.update(both, at: 100) == nil)
+}
+
+@Test func m6PrivacyTransient() throws {
+    let event = TransientEvent.captureStarted(.init(cameraOn: true))
+    #expect(event.kind == .privacy)
+    #expect(event.kind.islandWidth == 272)
+    #expect(event.kind.acceptsClicks)
+    #expect(TransientKind.duration(for: .privacy) == 3)
+    var machine = IslandStateMachine(geometry: try milestoneGeometry())
+    #expect(machine.send(.transient(event)).contains(.schedule(.transientExpire, after: 3)))
+}
+
+@Test func m6InternalActivityDoesNotAgeOut() {
+    let now = Date(timeIntervalSince1970: 10_000)
+    let awake = ExternalActivity(id: "keep-awake", title: "Keep Awake", updated: now, isInternal: true)
+    var center = ActivityCenter()
+    center.setExternalActivities([awake])
+    let later = now.addingTimeInterval(86_400)
+    #expect(center.primary(now: later) == .external(awake))
+    #expect(center.ordered(now: later) == [.external(awake)])
+}

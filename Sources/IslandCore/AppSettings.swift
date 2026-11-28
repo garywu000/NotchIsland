@@ -31,9 +31,15 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public var meetingAlertMinutes: Int = 2
     public var watchedCalendarIDs: Set<String>? = nil
 
+    public var privacyIndicatorEnabled = true
+    public var quickControls: [QuickControl] = [.focus, .keepAwake, .muteMicrophone, .darkMode]
+    public var focusShortcutName: String? = nil
+    public var keepAwakeDefaultMinutes = 60
+
     public init() {}
 
     private enum CodingKeys: String, CodingKey {
+        case privacyIndicatorEnabled, quickControls, focusShortcutName, keepAwakeDefaultMinutes
         case version, hoverDelay, disabledPopups, nowPlayingEnabled, onboardingCompleted, externalPillEnabled
         case clipboardEnabled, clipboardLimit, clipboardPersistHistory, clipboardPasteDirectly, clipboardExcludedBundleIDs, activityAPIEnabled, screenshotsEnabled, screenshotTidyDays, screenshotsManaged, screenshotPreviousDefaults, meetingAlertMinutes, watchedCalendarIDs
     }
@@ -58,6 +64,10 @@ public struct AppSettings: Codable, Sendable, Equatable {
         screenshotPreviousDefaults = try c.decodeIfPresent(ScreenshotDefaults.self, forKey: .screenshotPreviousDefaults)
         meetingAlertMinutes = try c.decodeIfPresent(Int.self, forKey: .meetingAlertMinutes) ?? meetingAlertMinutes
         watchedCalendarIDs = try c.decodeIfPresent(Set<String>.self, forKey: .watchedCalendarIDs) ?? watchedCalendarIDs
+        privacyIndicatorEnabled = try c.decodeIfPresent(Bool.self, forKey: .privacyIndicatorEnabled) ?? privacyIndicatorEnabled
+        quickControls = try c.decodeIfPresent([QuickControl].self, forKey: .quickControls) ?? quickControls
+        focusShortcutName = try c.decodeIfPresent(String.self, forKey: .focusShortcutName)
+        keepAwakeDefaultMinutes = max(0, try c.decodeIfPresent(Int.self, forKey: .keepAwakeDefaultMinutes) ?? keepAwakeDefaultMinutes)
         clipboardLimit = min(100, max(10, clipboardLimit))
     }
 
