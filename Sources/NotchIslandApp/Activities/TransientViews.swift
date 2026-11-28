@@ -786,15 +786,23 @@ private struct TransientContentRow: View {
         return HStack(spacing: 8) {
             captureAppIcon(app: primaryApp, usage: usage, size: badgeSize)
 
+            // Two short lines that fit 272 pt: who (confirmed mic app, else the camera guess marked "likely"),
+            // then which devices, each in its iOS colour. The camera is never attributed with certainty.
             VStack(alignment: .leading, spacing: 0.5) {
-                if usage.microphoneOn {
-                    Text(PrivacyPresentation.microphoneText(usage))
-                        .foregroundStyle(.orange)
+                let micName = usage.microphoneApps.first?.name
+                let camGuess = usage.cameraLikelyApp?.name
+                Text(micName ?? camGuess.map { "\($0) (likely)" } ?? (usage.cameraOn ? "Camera" : "Microphone"))
+                    .foregroundStyle(.white)
+                HStack(spacing: 0) {
+                    if usage.microphoneOn { Text("Microphone").foregroundStyle(.orange) }
+                    if usage.microphoneOn && usage.cameraOn { Text(" · ").foregroundStyle(.white.opacity(0.5)) }
+                    if usage.cameraOn {
+                        let suffix = (micName != nil && camGuess != nil && camGuess != micName) ? " (likely \(camGuess!))"
+                            : (micName != nil && camGuess == micName ? " (likely)" : "")
+                        Text("Camera" + suffix).foregroundStyle(.green)
+                    }
                 }
-                if usage.cameraOn {
-                    Text(PrivacyPresentation.cameraText(usage))
-                        .foregroundStyle(.green)
-                }
+                .font(.system(size: compactBanner ? 10.5 : 11, weight: .medium))
             }
             .font(.system(size: compactBanner ? 11 : 12, weight: .semibold))
             .lineLimit(1)

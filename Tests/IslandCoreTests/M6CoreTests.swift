@@ -45,7 +45,7 @@ import Testing
 @Test func m6PrivacyTransient() throws {
     let event = TransientEvent.captureStarted(.init(cameraOn: true))
     #expect(event.kind == .privacy)
-    #expect(event.kind.islandWidth == 272)
+    #expect(event.kind.islandWidth == 340)
     #expect(event.kind.acceptsClicks)
     #expect(TransientKind.duration(for: .privacy) == 3)
     var machine = IslandStateMachine(geometry: try milestoneGeometry())

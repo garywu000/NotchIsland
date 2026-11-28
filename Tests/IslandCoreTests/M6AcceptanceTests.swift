@@ -369,7 +369,7 @@ struct M6AcceptanceTests {
     @Test func transientKindPrivacyPropertiesAndLayoutSpec() throws {
         #expect(TransientKind.allCases.contains(.privacy))
         #expect(TransientKind.privacy.rawValue == "privacy")
-        #expect(TransientKind.privacy.islandWidth == 272)
+        #expect(TransientKind.privacy.islandWidth == 340)   // widened in M6 QA (Claude)
         #expect(TransientKind.privacy.acceptsClicks == true)
         expectApprox(TransientKind.duration(for: .privacy), 3.0)
 

@@ -127,6 +127,7 @@ public extension TransientKind {
         switch self {
         case .volume, .brightness, .inputSource: 224
         case .bluetooth, .meeting: 305                     // notch + 60 pt each side: iPhone-style AirPods bloom
+        case .privacy: 340                                 // app + "Microphone · Camera (likely …)" without truncation (M6 QA)
         default: 272
         }
     }
