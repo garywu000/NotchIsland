@@ -66,6 +66,11 @@ final class ActivityHub {
         for watcher in [power.events, bluetooth.events, inputSource.events] {
             listen(watcher) { hub, e in hub.island?.showTransient(e) }
         }
+        listen(bluetooth.batteryUpdates) { hub, event in
+            if case let .bluetoothConnected(name, symbol, percent?) = event {
+                hub.island?.send(.bluetoothBatteryUpdated(name: name, symbol: symbol, percent: percent))
+            }
+        }
         power.start(); bluetooth.start(); inputSource.start()
         if calendarAccess == .granted { startCalendar() }
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in

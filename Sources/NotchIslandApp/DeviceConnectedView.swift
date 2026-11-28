@@ -15,9 +15,9 @@ struct DeviceConnectedView: View {
     @State private var fill: CGFloat = 0
 
     private var wing: CGFloat { 60 }
-    private var level: CGFloat { CGFloat(batteryPercent ?? 100) / 100 }
+    private var level: CGFloat { CGFloat(min(100, max(0, batteryPercent ?? 0))) / 100 }
     private var ringColor: Color {
-        guard let p = batteryPercent else { return .green }
+        guard let p = batteryPercent else { return .gray }
         return p <= 10 ? .red : p <= 20 ? .orange : .green
     }
     private var validSymbol: String {
@@ -42,11 +42,17 @@ struct DeviceConnectedView: View {
                     .trim(from: 0, to: fill)
                     .stroke(ringColor, style: StrokeStyle(lineWidth: 3, lineCap: .round))
                     .rotationEffect(.degrees(-90))
-                if batteryPercent == nil {   // unknown level: a check instead of a fake reading
+                if let batteryPercent {
+                    Text("\(min(100, max(0, batteryPercent)))")
+                        .font(.system(size: 8, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(.white.opacity(0.9))
+                        .opacity(arrived ? 1 : 0)
+                } else {
                     Image(systemName: "checkmark")
                         .font(.system(size: 9, weight: .bold))
-                        .foregroundStyle(ringColor)
-                        .opacity(fill > 0.5 ? 1 : 0)
+                        .foregroundStyle(.white.opacity(0.65))
+                        .opacity(arrived ? 1 : 0)
                 }
             }
             .frame(width: 21, height: 21)
@@ -55,9 +61,13 @@ struct DeviceConnectedView: View {
         .frame(maxHeight: .infinity)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(batteryPercent.map { "\(name) connected, battery \($0) percent" } ?? "\(name) connected")
+        .onChange(of: batteryPercent) { _, _ in
+            if reduceMotion { fill = level }
+            else { withAnimation(.easeOut(duration: 0.4)) { fill = level } }
+        }
         .onAppear {
             if reduceMotion { arrived = true; fill = level; return }
-            withAnimation(.spring(response: 0.55, dampingFraction: 0.62).delay(0.08)) { arrived = true }
+            withAnimation(.spring(response: 0.42, dampingFraction: 0.88).delay(0.04)) { arrived = true }
             withAnimation(.easeOut(duration: 0.85).delay(0.22)) { fill = level }
         }
     }

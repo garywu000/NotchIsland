@@ -154,3 +154,48 @@ private let done = TransientEvent.timerFinished(label: "Focus")
     _ = m.send(.transient(.timerFinished(label: "")))           // same tier replaces
     #expect(m.presentation == .transient(.timerFinished))
 }
+
+@Test func bluetoothConnectionDuringPlaybackReturnsToCompact() throws {
+    var m = IslandStateMachine(geometry: try milestoneGeometry())
+    _ = m.send(.activityChanged(isLive: true))
+    let event = TransientEvent.bluetoothConnected(name: "AirPods", symbol: "airpods", batteryPercent: nil)
+    #expect(m.send(.transient(event)) == [.schedule(.transientExpire, after: 3)])
+    #expect(m.presentation == .transient(.bluetooth))
+    #expect(m.send(.bluetoothBatteryUpdated(name: "AirPods", symbol: "airpods", percent: 67)).isEmpty)
+    #expect(m.currentTransient == .bluetoothConnected(name: "AirPods", symbol: "airpods", batteryPercent: 67))
+    _ = m.send(.activityChanged(isLive: true))
+    #expect(m.presentation == .transient(.bluetooth))
+    #expect(m.send(.timerFired(.transientExpire)).isEmpty)
+    #expect(m.presentation == .compact)
+    #expect(m.send(.bluetoothBatteryUpdated(name: "AirPods", symbol: "airpods", percent: 68)).isEmpty)
+    #expect(m.currentTransient == nil)
+}
+
+@Test func bluetoothConnectionWaitsForVolumeHUDAndKeepsUpdatedBattery() throws {
+    var m = IslandStateMachine(geometry: try milestoneGeometry())
+    _ = m.send(.activityChanged(isLive: true))
+    _ = m.send(.transient(volume))
+    let event = TransientEvent.bluetoothConnected(name: "AirPods", symbol: "airpods", batteryPercent: nil)
+    #expect(m.send(.transient(event)).isEmpty)
+    #expect(m.presentation == .transient(.volume))
+    _ = m.send(.bluetoothBatteryUpdated(name: "Other", symbol: "headphones", percent: 95))
+    _ = m.send(.bluetoothBatteryUpdated(name: "AirPods", symbol: "airpods", percent: 42))
+    #expect(m.send(.timerFired(.transientExpire)) == [.schedule(.transientExpire, after: 3)])
+    #expect(m.presentation == .transient(.bluetooth))
+    #expect(m.currentTransient == .bluetoothConnected(name: "AirPods", symbol: "airpods", batteryPercent: 42))
+    _ = m.send(.timerFired(.transientExpire))
+    #expect(m.presentation == .compact)
+}
+
+@Test func bluetoothConnectionInterruptedByVolumeResumesDuringPlayback() throws {
+    var m = IslandStateMachine(geometry: try milestoneGeometry())
+    _ = m.send(.activityChanged(isLive: true))
+    let event = TransientEvent.bluetoothConnected(name: "AirPods", symbol: "airpods", batteryPercent: 57)
+    _ = m.send(.transient(event))
+    _ = m.send(.transient(volume))
+    #expect(m.presentation == .transient(.volume))
+    #expect(m.send(.timerFired(.transientExpire)) == [.schedule(.transientExpire, after: 3)])
+    #expect(m.currentTransient == event)
+    _ = m.send(.timerFired(.transientExpire))
+    #expect(m.presentation == .compact)
+}

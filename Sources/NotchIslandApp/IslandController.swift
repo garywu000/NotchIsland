@@ -196,7 +196,10 @@ final class IslandController {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.52, execute: item)
         }
         let swiping = next.stretch != machine.stretch
-        motion = Self.motion(from: before, to: next.presentation, swiping: swiping, reduceMotion: reduceMotion)
+        // Pointer and battery updates must not replace the timing of a morph already in flight.
+        if next.presentation != before || next.compactStyle != machine.compactStyle || swiping {
+            motion = Self.motion(from: before, to: next.presentation, swiping: swiping, reduceMotion: reduceMotion)
+        }
         withAnimation(motion.horizontal) { machine = next }
         effects.forEach(apply)
         if case .selectTab = input { updateExpandedHeight() }
@@ -259,6 +262,13 @@ final class IslandController {
         if swiping {
             let s = Animation.interactiveSpring(response: 0.15, dampingFraction: 0.86)
             return Motion(horizontal: s, vertical: s, veil: .easeOut(duration: 0.2))
+        }
+        // A connection alert and a live activity are two sizes of the same island.
+        // Move both edges, height, corner radii and menu bar veil on the same curve.
+        if (from == .compact && to == .transient(.bluetooth)) ||
+            (from == .transient(.bluetooth) && to == .compact) {
+            let morph = Animation.easeInOut(duration: 0.42)
+            return Motion(horizontal: morph, vertical: morph, veil: morph)
         }
         switch (from.isExpanded, to.isExpanded) {
         case (false, true):   // springs out of the notch, overshooting a little; height lags width slightly
@@ -482,7 +492,7 @@ final class IslandController {
     @ObservationIgnored private var scanDiagnostics = "not yet scanned"
 
     var diagnosticSummary: String {
-        "layout=\(machine.compactStyle), override=\(String(describing: compactOverride)), activity=\(String(describing: hub.primary?.kind)), \(scanDiagnostics)"
+        "presentation=\(presentation), transient=\(String(describing: machine.currentTransient?.kind)), layout=\(machine.compactStyle), override=\(String(describing: compactOverride)), activity=\(String(describing: hub.primary?.kind)), \(scanDiagnostics)"
     }
 
     /// Compact layout for what's actually showing. Now Playing gets the iPhone layout — cover on the

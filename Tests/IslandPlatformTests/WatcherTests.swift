@@ -119,3 +119,12 @@ import Testing
         #expect(BluetoothWatcher.symbol(for: name) == symbol)
     }
 }
+
+@Test func bluetoothBatteryUsesLowerReportedBudAndExcludesUnknownValues() {
+    #expect(BluetoothWatcher.representativeBattery(left: 80, right: 55, single: nil, combined: 70) == 55)
+    #expect(BluetoothWatcher.representativeBattery(left: 0, right: 65, single: nil, combined: nil) == 65)
+    #expect(BluetoothWatcher.representativeBattery(left: 255, right: nil, single: 40, combined: 90) == 40)
+    #expect(BluetoothWatcher.representativeBattery(left: nil, right: nil, single: 0, combined: 0) == nil)
+    #expect(BluetoothWatcher.sameDevice(name: "AirPods", address: "01-23-45-67-89-AB", otherName: "Other", otherAddress: "01:23:45:67:89:ab"))
+    #expect(!BluetoothWatcher.sameDevice(name: "AirPods", address: "01-23-45-67-89-AB", otherName: "AirPods", otherAddress: "01:23:45:67:89:ac"))
+}
