@@ -33,6 +33,7 @@ final class DebugBridge {
         guard UserDefaults.standard.bool(forKey: "DebugCommands") else { return }
         let parts = command.split(separator: ":").map(String.init)
         switch parts.first {
+        case "diagnostics": NSLog("NotchIsland diagnostics: \(island.hub.keyDiagnostics); \(island.diagnosticSummary)")
         case "pin": if !island.presentation.isExpanded { island.togglePinned() }
         case "close": if island.presentation.isExpanded { island.togglePinned() }
         case "anticipate":   // simulate the pointer resting on the notch (real timers then run)

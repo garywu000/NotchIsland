@@ -34,6 +34,7 @@ final class ActivityHub {
     @ObservationIgnored private var tick: Timer?
     /// True while our event tap owns the volume/brightness keys (system HUD suppressed).
     var keysActive: Bool { keys.isActive }
+    var keyDiagnostics: String { keys.diagnosticSummary }
 
     init() {
         let d = UserDefaults.standard

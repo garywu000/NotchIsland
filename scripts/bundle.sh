@@ -4,6 +4,7 @@
 #   SIGN_IDENTITY  codesign identity (default "-" = ad-hoc; ad-hoc grants of
 #                  Accessibility/Screen Recording are lost on every rebuild)
 #   CONFIG         debug|release (default release)
+#   BUILD_SCRATCH_PATH  Optional local SwiftPM build directory (for synced workspaces).
 set -euo pipefail
 PRODUCT="${1:?product name}"
 APP_NAME="${2:-NotchIsland}"            # the app's display name lives here until we pick one
@@ -19,8 +20,10 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 case "$APP_NAME" in ""|.|..|*/*) echo "bundle.sh: invalid app name '$APP_NAME'" >&2; exit 2;; esac
 [[ "$BUNDLE_ID" =~ ^[A-Za-z0-9.-]+$ ]] || { echo "bundle.sh: invalid bundle id '$BUNDLE_ID'" >&2; exit 2; }
 
-swift build -c "$CONFIG" --product "$PRODUCT" --package-path "$ROOT"
-BIN="$(swift build -c "$CONFIG" --product "$PRODUCT" --package-path "$ROOT" --show-bin-path)/$PRODUCT"
+BUILD_ARGS=(--package-path "$ROOT")
+if [[ -n "${BUILD_SCRATCH_PATH:-}" ]]; then BUILD_ARGS+=(--scratch-path "$BUILD_SCRATCH_PATH"); fi
+swift build -c "$CONFIG" --product "$PRODUCT" "${BUILD_ARGS[@]}"
+BIN="$(swift build -c "$CONFIG" --product "$PRODUCT" "${BUILD_ARGS[@]}" --show-bin-path)/$PRODUCT"
 
 mkdir -p "$ROOT/dist"
 DIST="$(cd "$ROOT/dist" && pwd -P)"
@@ -31,7 +34,7 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/$APP_NAME"
 # The app's Now Playing helper (loaded into /usr/bin/perl at runtime).
 if [[ "$PRODUCT" == "NotchIslandApp" ]]; then
-  swift build -c "$CONFIG" --product MediaRemoteHelper --package-path "$ROOT"
+  swift build -c "$CONFIG" --product MediaRemoteHelper "${BUILD_ARGS[@]}"
   cp "$(dirname "$BIN")/libMediaRemoteHelper.dylib" "$APP/Contents/Resources/"
   codesign --force --sign "$SIGN_IDENTITY" --timestamp=none "$APP/Contents/Resources/libMediaRemoteHelper.dylib"
 fi

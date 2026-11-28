@@ -67,6 +67,15 @@ public final class HUDKeyService {
     private var coalescer = VolumeCoalescer()
     private var trailingRead: Task<Void, Never>?
     private var started = false
+    private var lastTapAttempt = "not started"
+    private var receivedKeyPresses = 0
+    private var interceptedKeyPresses = 0
+    private var lastKeyResult = "none"
+
+    /// No key contents or media metadata are included; useful when macOS retains its native HUD.
+    public var diagnosticSummary: String {
+        "accessibility=\(AXIsProcessTrusted()), inputMonitoring=\(CGPreflightListenEventAccess()), tapActive=\(isActive), tapAttempt=\(lastTapAttempt), received=\(receivedKeyPresses), intercepted=\(interceptedKeyPresses), lastKeyResult=\(lastKeyResult)"
+    }
 
     private enum Key: Int { case volumeUp = 0, volumeDown, brightnessUp, brightnessDown, mute = 7 }
 
@@ -87,10 +96,11 @@ public final class HUDKeyService {
             RunLoop.main.add(timer, forMode: .common)
         }
         refreshTapStatus()
-        guard AXIsProcessTrusted() else { return false }
+        guard AXIsProcessTrusted() else { lastTapAttempt = "Accessibility unavailable"; return false }
         if let tap {
             if !isActive { CGEvent.tapEnable(tap: tap, enable: true) }
             refreshTapStatus()
+            lastTapAttempt = isActive ? "enabled" : "disabled"
             return isActive
         }
         let callback: CGEventTapCallBack = { _, type, event, context in
@@ -101,12 +111,13 @@ public final class HUDKeyService {
         }
         guard let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
                                           eventsOfInterest: 1 << 14, callback: callback, userInfo: Unmanaged.passUnretained(self).toOpaque()),
-              let source = CFMachPortCreateRunLoopSource(nil, tap, 0) else { return false }
+              let source = CFMachPortCreateRunLoopSource(nil, tap, 0) else { lastTapAttempt = "event tap creation failed"; return false }
         self.tap = tap
         self.source = source
         CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
         CGEvent.tapEnable(tap: tap, enable: true)
         refreshTapStatus()
+        lastTapAttempt = isActive ? "enabled" : "disabled"
         return isActive
     }
 
@@ -195,6 +206,7 @@ public final class HUDKeyService {
         let phase = (ns.data1 >> 8) & 0xff
         if phase == 0x0b { return handledKeys.remove(key) != nil }
         guard phase == 0x0a else { return false }
+        receivedKeyPresses += 1
         let fine = ns.modifierFlags.contains([.option, .shift])
         let step: Float = fine ? 1.0 / 64 : 1.0 / 16
         let value: TransientEvent?
@@ -207,11 +219,14 @@ public final class HUDKeyService {
             value = brightness?.adjust(by: key == .brightnessUp ? step : -step).map { .brightness(level: $0) }
         }
         guard let value else {
+            lastKeyResult = "\(key): device adjustment unavailable"
             handledKeys.remove(key)
             return false
         }
         if value.kind == .volume { coalescer.emitted(value, at: .now) }
         handledKeys.insert(key)
+        interceptedKeyPresses += 1
+        lastKeyResult = "\(key): intercepted"
         streams.emit(value, interceptedKey: true)
         return true
     }

@@ -19,6 +19,16 @@ public enum MenuBarVisibility: Sendable, Equatable {
 }
 
 public enum MenuBarLayout {
+    /// The macOS overflow control marks the start of the visible right-hand status items.
+    /// Hidden items are stacked to its left. A partial AX scan can establish this boundary
+    /// only when the actual system overflow control is present on the notched display.
+    public static func overflowBoundary(_ items: [MenuBarItemFrame], geometry: NotchGeometry) -> CGFloat? {
+        items.filter { item in
+            item.isOverflowButton && item.owner == "MenuBarAgent" && !item.frame.isEmpty
+                && geometry.rightAuxRect.contains(item.frame)
+        }.map(\.frame.minX).min()
+    }
+
     public static func classify(_ items: [MenuBarItemFrame], geometry: NotchGeometry) -> [String: MenuBarVisibility] {
         let overflowMinX = items.filter(\.isOverflowButton).map(\.frame.minX).min()
         var visibility: [String: MenuBarVisibility] = [:]

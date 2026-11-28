@@ -8,6 +8,16 @@ private func item(_ id: String, x: CGFloat, width: CGFloat, y: CGFloat = 950,
                      isOverflowButton: overflow)
 }
 
+@Test func partialScanRequiresSystemOverflowOnNotchedDisplay() throws {
+    let g = try milestoneGeometry()
+    let hidden = item("hidden", x: 869, width: 42)
+    let system = item("overflow", x: 893, width: 17.5, overflow: true, owner: "MenuBarAgent")
+    let other = item("fake", x: 880, width: 10, overflow: true, owner: "Other")
+    let offscreen = item("offscreen", x: 893, width: 17.5, y: 600, overflow: true, owner: "MenuBarAgent")
+    #expect(MenuBarLayout.overflowBoundary([hidden, other, offscreen], geometry: g) == nil)
+    #expect(MenuBarLayout.overflowBoundary([hidden, other, offscreen, system], geometry: g) == 893)
+}
+
 @Test func recordedMenuBarFixture() throws {
     let g = try milestoneGeometry()
     let hidden = [

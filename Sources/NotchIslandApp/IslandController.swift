@@ -475,10 +475,15 @@ final class IslandController {
         if full != machine.isFullScreen { send(.fullScreenChanged(full)) }
     }
 
-    /// Right-side occupancy from the last COMPLETE scan; nil until one exists.
+    /// Right-side occupancy from a complete scan or the measured system overflow boundary.
     @ObservationIgnored private var measuredRightMinX: CGFloat??
     /// Right edge of the frontmost app's menus (nil = unreadable → treated as touching the notch).
     @ObservationIgnored private var measuredLeftMaxX: CGFloat?
+    @ObservationIgnored private var scanDiagnostics = "not yet scanned"
+
+    var diagnosticSummary: String {
+        "layout=\(machine.compactStyle), override=\(String(describing: compactOverride)), activity=\(String(describing: hub.primary?.kind)), \(scanDiagnostics)"
+    }
 
     /// Compact layout for what's actually showing. Now Playing gets the iPhone layout — cover on the
     /// left, waveform on the right — in two equal wings that may be as narrow as 28 pt (the waveform is
@@ -531,16 +536,24 @@ final class IslandController {
         scanTask?.cancel()
         scanTask = Task { [scanner, weak self] in
             let snapshot = await scanner.scan(geometry: g)
-            // Only trust measured space. No Accessibility, or a partial scan → chin, which never covers icons
-            // (Codex review M1 #2). Unreadable app menus → no left wing.
+            // A visible system overflow control bounds the status items even when hidden apps
+            // cannot be queried. Otherwise a partial scan cannot establish free space.
             guard !Task.isCancelled else { return }
-            let complete = snapshot.flatMap { $0.isComplete ? $0 : nil }
-            let right = complete.map { MenuBarLayout.rightOccupancy($0.items, geometry: g) }
-            let left = complete?.appMenusMaxX
+            let right: CGFloat?? = snapshot.flatMap { snapshot -> CGFloat?? in
+                if snapshot.isComplete { return .some(MenuBarLayout.rightOccupancy(snapshot.items, geometry: g)) }
+                guard snapshot.unreadableFrameCount == 0 else { return nil }
+                return MenuBarLayout.overflowBoundary(snapshot.items, geometry: g).map { .some($0) }
+            }
+            let left = snapshot?.appMenusMaxX
             await MainActor.run {
                 // Drop results from an older scan or a different display (Codex review M1 #3).
                 guard let self, generation == self.scanGeneration, g == self.geometry else { return }
-                self.measuredRightMinX = right          // nil (no complete scan) → chin
+                if let snapshot {
+                    self.scanDiagnostics = "scanComplete=\(snapshot.isComplete), items=\(snapshot.items.count), unreadableApps=\(snapshot.incompleteAppCount), unavailableBackground=\(snapshot.unavailableBackgroundCount), reasons=\(snapshot.incompleteReasons), unreadableFrames=\(snapshot.unreadableFrameCount), leftRoom=\(String(describing: snapshot.appMenusMaxX.map { g.notchRect.minX - $0 })), overflowBoundary=\(String(describing: MenuBarLayout.overflowBoundary(snapshot.items, geometry: g))), rightRoom=\(String(describing: MenuBarLayout.rightOccupancy(snapshot.items, geometry: g).map { $0 - g.notchRect.maxX }))"
+                } else {
+                    self.scanDiagnostics = "scan unavailable (Accessibility)"
+                }
+                self.measuredRightMinX = right          // nil (no reliable boundary) → chin
                 self.measuredLeftMaxX = left
                 self.applyMeasuredStyle()
             }
