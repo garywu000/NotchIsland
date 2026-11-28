@@ -15,6 +15,12 @@ final class ActivityHub {
     let clipboard = ClipboardHistoryService()
     let activityAPI = ActivityAPIService()
     let camera = CameraMirrorService()
+    let privacy = PrivacyMonitor()
+    var privacyMonitor: PrivacyMonitor { privacy }
+    @ObservationIgnored lazy var quickControls = QuickControlsService(privacy: privacy, activityAPI: activityAPI)
+    var privacyUsage: PrivacyUsage { settings.privacyIndicatorEnabled ? privacy.usage : .none }
+    @ObservationIgnored private var controlObservers: [NSObjectProtocol] = []
+    @ObservationIgnored private var appActivationObserver: NSObjectProtocol?
     @ObservationIgnored lazy var screenshots = ScreenshotService(shelf: shelf)
     private(set) var settings = AppSettings()
     private(set) var center = ActivityCenter()
@@ -93,6 +99,26 @@ final class ActivityHub {
         clipboard.start(settings: settings)
         activityAPI.enabled = settings.activityAPIEnabled
         activityAPI.start()
+        privacy.onChange = { [weak self] in
+            guard let self else { return }
+            self.quickControls.refreshMicrophone()
+            self.changed()
+        }
+        camera.onCaptureStateChanged = { [weak self] running, uid in self?.privacy.setMirrorRunning(running, deviceUID: uid) }
+        listen(privacy.events) { hub, event in
+            guard hub.settings.privacyIndicatorEnabled else { return }
+            hub.island?.showTransient(event)
+        }
+        privacy.start()
+        quickControls.refresh()
+        for name in [NSWorkspace.didActivateApplicationNotification, NSWorkspace.didWakeNotification] {
+            controlObservers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.quickControls.refresh() }
+            })
+        }
+        appActivationObserver = NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.quickControls.refresh() }
+        }
         screenshots.start(settings: settings)
         listen(activityAPI.updates) { hub, activities in
             hub.center.setExternalActivities(activities)
@@ -145,6 +171,11 @@ final class ActivityHub {
 
     func stop() {
         shelf.flush()
+        quickControls.stop(); privacy.stop()
+        for observer in controlObservers { NSWorkspace.shared.notificationCenter.removeObserver(observer) }
+        controlObservers = []
+        if let appActivationObserver { NotificationCenter.default.removeObserver(appActivationObserver) }
+        appActivationObserver = nil
         clipboard.stop(); activityAPI.stop(); camera.setMirrorVisible(false); screenshots.stop()
         tasks.forEach { $0.cancel() }
         tasks.removeAll()
@@ -205,6 +236,7 @@ final class ActivityHub {
     func applySettings(_ value: AppSettings) {
         let previous = settings
         settings = value
+        quickControls.applySettings(value)
         if started {
             clipboard.applySettings(value)
             activityAPI.enabled = value.activityAPIEnabled

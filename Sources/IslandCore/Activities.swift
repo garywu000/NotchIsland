@@ -99,6 +99,11 @@ public enum TransientEvent: Sendable, Equatable {
     case screenshotTaken(url: URL)
     case meetingStarting(CalendarEventInfo)
     case activityFinished(ExternalActivity)
+    case captureStarted(PrivacyStart)
+
+    public static func captureStarted(_ usage: PrivacyUsage) -> Self {
+        .captureStarted(PrivacyStart(usage: usage, newlyStarted: PrivacyPresentation.activeDevices(usage)))
+    }
 
     public var kind: TransientKind {
         switch self {
@@ -106,13 +111,13 @@ public enum TransientEvent: Sendable, Equatable {
         case .fullyCharged, .notCharging, .notice: .charging   // 272 pt, 2.5 s, passive tier
         case .lowBattery: .lowBattery; case .bluetoothConnected: .bluetooth
         case .inputSource: .inputSource; case .timerFinished: .timerFinished
-        case .screenshotTaken: .screenshot; case .meetingStarting: .meeting; case .activityFinished: .activity
+        case .screenshotTaken: .screenshot; case .meetingStarting: .meeting; case .activityFinished: .activity; case .captureStarted: .privacy
         }
     }
 }
 
 public enum TransientKind: String, Sendable, CaseIterable {
-    case volume, brightness, charging, lowBattery, bluetooth, inputSource, timerFinished, screenshot, meeting, activity
+    case volume, brightness, charging, lowBattery, bluetooth, inputSource, timerFinished, screenshot, meeting, activity, privacy
 }
 
 // Design review decisions #3/#4 (shared so layout and views agree).
@@ -122,6 +127,7 @@ public extension TransientKind {
         switch self {
         case .volume, .brightness, .inputSource: 224
         case .bluetooth, .meeting: 305                     // notch + 60 pt each side: iPhone-style AirPods bloom
+        case .privacy: 340                                 // app + "Microphone · Camera (likely …)" without truncation (M6 QA)
         default: 272
         }
     }
@@ -130,9 +136,9 @@ public extension TransientKind {
     var extraHeight: CGFloat { self == .screenshot ? 88 : self == .bluetooth ? 6 : 32 }
     var bottomRadius: CGFloat { self == .bluetooth ? 14 : 22 }
     /// Only Timer Done takes clicks (to dismiss); every other pop-up lets clicks through to what's below.
-    var acceptsClicks: Bool { [.timerFinished, .screenshot, .meeting, .activity].contains(self) }
+    var acceptsClicks: Bool { [.timerFinished, .screenshot, .meeting, .activity, .privacy].contains(self) }
     /// Higher tiers are never cut short by lower ones while still showing.
     var tier: Int {
-        switch self { case .timerFinished, .lowBattery, .meeting: 3; case .volume, .brightness, .inputSource, .screenshot, .activity: 2; case .charging, .bluetooth: 1 }
+        switch self { case .timerFinished, .lowBattery, .meeting: 3; case .volume, .brightness, .inputSource, .screenshot, .activity, .privacy: 2; case .charging, .bluetooth: 1 }
     }
 }

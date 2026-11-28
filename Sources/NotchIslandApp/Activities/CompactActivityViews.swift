@@ -2,20 +2,48 @@ import AppKit
 import IslandCore
 import SwiftUI
 
-struct NowPlayingCompactView: View {
+struct NowPlayingCompactView<TrailingAccessory: View>: View {
     let info: NowPlayingInfo
     let style: CompactStyle
     let notchWidth: CGFloat
+    @ViewBuilder let trailingAccessory: () -> TrailingAccessory
+
+    init(
+        info: NowPlayingInfo,
+        style: CompactStyle,
+        notchWidth: CGFloat,
+        @ViewBuilder trailingAccessory: @escaping () -> TrailingAccessory
+    ) {
+        self.info = info
+        self.style = style
+        self.notchWidth = notchWidth
+        self.trailingAccessory = trailingAccessory
+    }
 
     private var tint: Color {
         info.artworkTint?.vibrantTint ?? .white.opacity(0.85)
     }
 
+    private var narrowTrailingWing: Bool {
+        if case let .wings(_, t) = style, t > 0, t < 46 { return true }
+        return false
+    }
+
     var body: some View {
-        CompactSlotLayout(style: style, notchWidth: notchWidth) {
+        CompactAccessorySlotLayout(
+            style: style,
+            notchWidth: notchWidth,
+            activityAccessibilityLabel: accessibilityText
+        ) {
             ArtworkView(artwork: info.artwork, bundleID: info.bundleID, size: 20, cornerRadius: 5)
-        } trailing: {
-            WaveformView(isPlaying: info.isPlaying, tint: tint, barWidth: 3, spacing: 2, maxHeight: 14)
+        } trailing: { hasAccessory in
+            WaveformView(
+                isPlaying: info.isPlaying,
+                tint: tint,
+                barWidth: hasAccessory && narrowTrailingWing ? 2.5 : 3,
+                spacing: hasAccessory && narrowTrailingWing ? 1.5 : 2,
+                maxHeight: hasAccessory && narrowTrailingWing ? 12 : 14
+            )
         } singleWing: {
             HStack(spacing: 4) {
                 ArtworkView(artwork: info.artwork, bundleID: info.bundleID, size: 16, cornerRadius: 4)
@@ -26,9 +54,9 @@ struct NowPlayingCompactView: View {
                 ArtworkView(artwork: info.artwork, bundleID: info.bundleID, size: 14, cornerRadius: 4)
                 WaveformView(isPlaying: info.isPlaying, tint: tint, barWidth: 2.5, spacing: 1.5, maxHeight: 11)
             }
+        } trailingAccessory: {
+            trailingAccessory()
         }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(accessibilityText)
     }
 
     private var accessibilityText: String {
@@ -37,10 +65,29 @@ struct NowPlayingCompactView: View {
     }
 }
 
-struct TimerCompactView: View {
+extension NowPlayingCompactView where TrailingAccessory == EmptyView {
+    init(info: NowPlayingInfo, style: CompactStyle, notchWidth: CGFloat) {
+        self.init(info: info, style: style, notchWidth: notchWidth) { EmptyView() }
+    }
+}
+
+struct TimerCompactView<TrailingAccessory: View>: View {
     let info: TimerInfo
     let style: CompactStyle
     let notchWidth: CGFloat
+    @ViewBuilder let trailingAccessory: () -> TrailingAccessory
+
+    init(
+        info: TimerInfo,
+        style: CompactStyle,
+        notchWidth: CGFloat,
+        @ViewBuilder trailingAccessory: @escaping () -> TrailingAccessory
+    ) {
+        self.info = info
+        self.style = style
+        self.notchWidth = notchWidth
+        self.trailingAccessory = trailingAccessory
+    }
 
     var body: some View {
         if info.isPaused {
@@ -63,17 +110,21 @@ struct TimerCompactView: View {
             ? "\(title), \(text) remaining, paused"
             : "\(title), \(text) remaining"
 
-        return CompactSlotLayout(style: style, notchWidth: notchWidth) {
+        return CompactAccessorySlotLayout(
+            style: style,
+            notchWidth: notchWidth,
+            activityAccessibilityLabel: accessibilityText
+        ) {
             Image(systemName: symbol)
                 .font(.system(size: paused ? 12 : 14, weight: .semibold))
                 .foregroundStyle(tint)
-        } trailing: {
+        } trailing: { hasAccessory in
             Text(text)
-                .font(.system(size: 13, weight: .semibold, design: .rounded))
+                .font(.system(size: hasAccessory ? 12 : 13, weight: .semibold, design: .rounded))
                 .monospacedDigit()
                 .foregroundStyle(tint)
                 .lineLimit(1)
-                .minimumScaleFactor(0.8)
+                .minimumScaleFactor(hasAccessory ? 0.72 : 0.8)
         } singleWing: {
             HStack(spacing: 3) {
                 Image(systemName: symbol)
@@ -84,7 +135,7 @@ struct TimerCompactView: View {
                     .monospacedDigit()
                     .foregroundStyle(tint)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.8)
+                    .minimumScaleFactor(0.75)
             }
         } chin: {
             HStack(spacing: 4) {
@@ -97,16 +148,35 @@ struct TimerCompactView: View {
                     .foregroundStyle(tint)
                     .lineLimit(1)
             }
+        } trailingAccessory: {
+            trailingAccessory()
         }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(accessibilityText)
     }
 }
 
-struct EventCompactView: View {
+extension TimerCompactView where TrailingAccessory == EmptyView {
+    init(info: TimerInfo, style: CompactStyle, notchWidth: CGFloat) {
+        self.init(info: info, style: style, notchWidth: notchWidth) { EmptyView() }
+    }
+}
+
+struct EventCompactView<TrailingAccessory: View>: View {
     let info: CalendarEventInfo
     let style: CompactStyle
     let notchWidth: CGFloat
+    @ViewBuilder let trailingAccessory: () -> TrailingAccessory
+
+    init(
+        info: CalendarEventInfo,
+        style: CompactStyle,
+        notchWidth: CGFloat,
+        @ViewBuilder trailingAccessory: @escaping () -> TrailingAccessory
+    ) {
+        self.info = info
+        self.style = style
+        self.notchWidth = notchWidth
+        self.trailingAccessory = trailingAccessory
+    }
 
     private var dotColor: Color { info.calendarColor.swiftUIColor }
 
@@ -114,18 +184,23 @@ struct EventCompactView: View {
         TimelineView(.periodic(from: .now, by: 15)) { ctx in
             let fullText = ActivityFormat.meetingCompact(start: info.start, now: ctx.date, narrow: false)
             let narrowText = ActivityFormat.meetingCompact(start: info.start, now: ctx.date, narrow: true)
+            let accessibilityText = "\(info.title.isEmpty ? "Event" : info.title), \(fullText)"
 
-            CompactSlotLayout(style: style, notchWidth: notchWidth) {
+            CompactAccessorySlotLayout(
+                style: style,
+                notchWidth: notchWidth,
+                activityAccessibilityLabel: accessibilityText
+            ) {
                 Circle()
                     .fill(dotColor)
                     .frame(width: 8, height: 8)
-            } trailing: {
-                Text(fullText)
+            } trailing: { hasAccessory in
+                Text(hasAccessory ? narrowText : fullText)
                     .font(.system(size: 12, weight: .semibold, design: .rounded))
                     .monospacedDigit()
                     .foregroundStyle(.white)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.8)
+                    .minimumScaleFactor(hasAccessory ? 0.72 : 0.8)
             } singleWing: {
                 HStack(spacing: 4) {
                     Circle()
@@ -136,7 +211,7 @@ struct EventCompactView: View {
                         .monospacedDigit()
                         .foregroundStyle(.white)
                         .lineLimit(1)
-                        .minimumScaleFactor(0.8)
+                        .minimumScaleFactor(0.75)
                 }
             } chin: {
                 HStack(spacing: 5) {
@@ -149,17 +224,36 @@ struct EventCompactView: View {
                         .foregroundStyle(.white)
                         .lineLimit(1)
                 }
+            } trailingAccessory: {
+                trailingAccessory()
             }
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel("\(info.title.isEmpty ? "Event" : info.title), \(fullText)")
         }
     }
 }
 
-struct ExternalActivityCompactView: View {
+extension EventCompactView where TrailingAccessory == EmptyView {
+    init(info: CalendarEventInfo, style: CompactStyle, notchWidth: CGFloat) {
+        self.init(info: info, style: style, notchWidth: notchWidth) { EmptyView() }
+    }
+}
+
+struct ExternalActivityCompactView<TrailingAccessory: View>: View {
     let info: ExternalActivity
     let style: CompactStyle
     let notchWidth: CGFloat
+    @ViewBuilder let trailingAccessory: () -> TrailingAccessory
+
+    init(
+        info: ExternalActivity,
+        style: CompactStyle,
+        notchWidth: CGFloat,
+        @ViewBuilder trailingAccessory: @escaping () -> TrailingAccessory
+    ) {
+        self.info = info
+        self.style = style
+        self.notchWidth = notchWidth
+        self.trailingAccessory = trailingAccessory
+    }
 
     private var resolvedSymbol: String {
         (!info.symbol.isEmpty && NSImage(systemSymbolName: info.symbol, accessibilityDescription: nil) != nil)
@@ -168,12 +262,21 @@ struct ExternalActivityCompactView: View {
     }
 
     var body: some View {
-        CompactSlotLayout(style: style, notchWidth: notchWidth) {
+        CompactAccessorySlotLayout(
+            style: style,
+            notchWidth: notchWidth,
+            activityAccessibilityLabel: accessibilityText
+        ) {
             Image(systemName: resolvedSymbol)
                 .font(.system(size: 13.5, weight: .semibold))
                 .foregroundStyle(.white.opacity(0.92))
-        } trailing: {
-            ExternalCompactIndicator(state: info.state, progress: info.progress, size: 15, lineWidth: 2)
+        } trailing: { hasAccessory in
+            ExternalCompactIndicator(
+                state: info.state,
+                progress: info.progress,
+                size: hasAccessory ? 13 : 15,
+                lineWidth: hasAccessory ? 1.75 : 2
+            )
         } singleWing: {
             HStack(spacing: 4) {
                 Image(systemName: resolvedSymbol)
@@ -193,10 +296,10 @@ struct ExternalActivityCompactView: View {
                     .truncationMode(.tail)
                 ExternalCompactIndicator(state: info.state, progress: info.progress, size: 12, lineWidth: 1.75)
             }
-            .padding(.horizontal, 10)
+            .padding(.horizontal, 6)
+        } trailingAccessory: {
+            trailingAccessory()
         }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(accessibilityText)
     }
 
     private var accessibilityText: String {
@@ -211,6 +314,133 @@ struct ExternalActivityCompactView: View {
             return "\(info.title), succeeded"
         case .failed:
             return "\(info.title), failed"
+        }
+    }
+}
+
+extension ExternalActivityCompactView where TrailingAccessory == EmptyView {
+    init(info: ExternalActivity, style: CompactStyle, notchWidth: CGFloat) {
+        self.init(info: info, style: style, notchWidth: notchWidth) { EmptyView() }
+    }
+}
+
+/// Extends `CompactSlotLayout` with an optional far-trailing accessory slot (such as privacy dots)
+/// that never covers activity content and leaves layouts untouched when empty.
+private struct CompactAccessorySlotLayout<
+    Leading: View,
+    Trailing: View,
+    SingleWing: View,
+    Chin: View,
+    Accessory: View
+>: View {
+    let style: CompactStyle
+    let notchWidth: CGFloat
+    let activityAccessibilityLabel: String
+    @ViewBuilder let leading: () -> Leading
+    @ViewBuilder let trailing: (Bool) -> Trailing
+    @ViewBuilder let singleWing: () -> SingleWing
+    @ViewBuilder let chin: () -> Chin
+    @ViewBuilder let trailingAccessory: () -> Accessory
+
+    var body: some View {
+        Group(subviews: trailingAccessory()) { subviews in
+            if subviews.isEmpty {
+                CompactSlotLayout(
+                    style: style,
+                    notchWidth: notchWidth,
+                    leading: leading,
+                    trailing: { trailing(false) },
+                    singleWing: singleWing,
+                    chin: chin
+                )
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel(activityAccessibilityLabel)
+            } else {
+                layoutWithAccessory(subviews)
+                    .accessibilityElement(children: .combine)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func layoutWithAccessory(_ subviews: SubviewsCollection) -> some View {
+        switch style {
+        case let .wings(l, t) where l > 0 && t > 0:
+            HStack(spacing: 0) {
+                leading()
+                    .frame(width: l).frame(maxHeight: .infinity)
+                    .accessibilityHidden(true)
+                Color.clear
+                    .frame(width: notchWidth)
+                    .accessibilityHidden(true)
+                HStack(spacing: t < 44 ? 3 : 4) {
+                    trailing(true)
+                        .frame(maxWidth: .infinity)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(activityAccessibilityLabel)
+                    subviews
+                        .fixedSize()
+                }
+                .padding(.leading, t < 44 ? 1 : 2)
+                .padding(.trailing, t < 44 ? 5 : 7)
+                .frame(width: t).frame(maxHeight: .infinity)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+        case let .wings(l, t) where l > 0 && t == 0:
+            HStack(spacing: 0) {
+                HStack(spacing: 4) {
+                    singleWing()
+                        .frame(maxWidth: .infinity)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(activityAccessibilityLabel)
+                    subviews
+                        .fixedSize()
+                }
+                .padding(.leading, 6)
+                .padding(.trailing, 5)
+                .frame(width: l).frame(maxHeight: .infinity)
+                Color.clear
+                    .frame(width: notchWidth)
+                    .accessibilityHidden(true)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+        case let .wings(l, t) where l == 0 && t > 0:
+            HStack(spacing: 0) {
+                Color.clear
+                    .frame(width: notchWidth)
+                    .accessibilityHidden(true)
+                HStack(spacing: 4) {
+                    singleWing()
+                        .frame(maxWidth: .infinity)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(activityAccessibilityLabel)
+                    subviews
+                        .fixedSize()
+                }
+                .padding(.leading, 5)
+                .padding(.trailing, 7)
+                .frame(width: t).frame(maxHeight: .infinity)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+        default:
+            VStack(spacing: 0) {
+                Spacer(minLength: 32)
+                HStack(spacing: 6) {
+                    chin()
+                        .frame(maxWidth: .infinity)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(activityAccessibilityLabel)
+                    subviews
+                        .fixedSize()
+                }
+                .padding(.horizontal, 12)
+                .padding(.bottom, 2)
+                .frame(height: 22).frame(maxWidth: .infinity)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 }

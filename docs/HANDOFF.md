@@ -96,6 +96,8 @@ open dist/NotchIsland.app
 - Signing: `scripts/bundle.sh` picks the first **valid** Apple Development identity, so Accessibility grants survive rebuilds. (The WWDR G3 intermediate is installed on this Mac.)
 - Permissions the app uses: Accessibility (keys, menu bar), Calendar (opt-in in the Now tab), Bluetooth, Automation (fallbacks).
 - Signed builds keep Accessibility across rebuilds; if it ever stops working, remove and re-add NotchIsland in System Settings → Privacy & Security → Accessibility.
+- M6 Focus status uses `INFocusStatusCenter` and the bundle's `NSFocusStatusUsageDescription`; authorization is requested on the Focus control's first configured tap. The macOS 27.2 SDK headers do not specify an entitlement requirement. Verify authorization with the signed app before adding any capability (including `com.apple.developer.usernotifications.communication`). Dark Mode uses the existing Apple Events permission, with its usage description updated for the control.
+- M6 capture monitoring uses CoreAudio and CoreMediaIO property listeners. The mirror's device UID is excluded when idle before mirror activation. Existing external capture on that device remains indicated with its original likely attribution and a possible shared-mirror label until the mirror stops. CoreMediaIO reports device-wide activity and cannot detect external clients joining or leaving the shared camera during the mirror session. System screen recording is reported only when AX exposes the exact `Stop Recording` status-item title. That title and the idle CPU budget still need a live signed-app check.
 
 ## 4. Debugging a running app
 
@@ -104,6 +106,8 @@ open dist/NotchIsland.app
 swift run SpikeLab island <command>
 ```
 `pin` · `close` · `hover` · `anticipate` · `tab:now|menuBar|shelf` · `backdrop-on|backdrop-dark|backdrop-off` · `sample-track[:paused]` · `sample-off` · `timer:300` · `timer-pause` · `timer-cancel` · `transient:volume|brightness|charging|battery|low|bluetooth|input|done|full|hold` · `wings:L:R` · `chin-on|chin-off` · `diagnostics` (→ `defaults read dev.notchisland.app LastDiagnostics`) · `tray-scan` (→ `LastTrayScan`).
+
+M6 preview commands: `privacy-sample:mic|camera|both|off`, `controls-sample`, and `sample-off` to return to live state. Controls in sample mode do not execute system actions.
 Screenshots: `screencapture -x -R 416,0,680,360 out.png` (pt region around the notch).
 
 ## 5. Milestone 4 — what's left

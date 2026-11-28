@@ -94,7 +94,7 @@ private struct IslandContent: View {
                 .transition(AnyTransition.opacity.animation(.easeOut(duration: 0.15).delay(0.08)))
         case .transient:
             if let event = controller.machine.currentTransient {
-                TransientView(event: event)
+                TransientView(event: event, controller: event.kind == .privacy ? controller : nil)
                     .frame(width: target.width, height: target.height)
                     .id(event.kind)   // same kind updates in place; a new kind cross-fades
                     .transition(controller.reduceMotion ? AnyTransition.opacity
@@ -280,7 +280,7 @@ private struct ExpandedView: View {
             .opacity(controller.machine.currentTransient == nil || bluetoothShowing ? 1 : 0)
             .overlay {
                 if let event = controller.machine.currentTransient, event.kind != .bluetooth {
-                    TransientBanner(event: event).transition(.opacity)
+                    TransientBanner(event: event, controller: event.kind == .privacy ? controller : nil).transition(.opacity)
                 }
             }
             .animation(.easeOut(duration: 0.18), value: controller.machine.currentTransient)
@@ -342,7 +342,15 @@ extension ExpandedView {
                 openCalendar: { hub.openCalendar() },
                 connectCalendar: { hub.connectCalendar() },
                 dismissCalendarConnect: { hub.dismissCalendarPrompt() },
-                interacted: { controller.send(.backgroundTapped) }))   // using a control pins a hover-opened island
+                interacted: { controller.send(.backgroundTapped) },   // using a control pins a hover-opened island
+                togglePrivacyMute: { hub.privacy.setMicrophoneMuted(!hub.privacy.usage.microphoneMuted) },
+                toggleQuickControl: { control in Task { await hub.quickControls.toggle(control) } },
+                setKeepAwakeDuration: { minutes in
+                    if minutes < 0 { hub.quickControls.stopKeepAwake() } else { hub.quickControls.startKeepAwake(minutes: minutes) }
+                }),
+                privacyUsage: hub.privacyUsage,
+                canMutePrivacy: hub.privacy.canMuteMicrophone,
+                quickControlStates: hub.quickControls.states)
             .padding(.horizontal, 22)   // one grid with the header (QA #2)
         } else {
             if tab == .menuBar {
@@ -387,13 +395,18 @@ private struct CompactActivity: View {
     var body: some View {
         let style = controller.machine.compactStyle
         let notchWidth = controller.geometry.notchRect.width
+        let usage = controller.hub.privacyUsage
         switch controller.hub.primary {
-        case let .nowPlaying(info)?: NowPlayingCompactView(info: info, style: style, notchWidth: notchWidth)
-        case let .timer(info)?: TimerCompactView(info: info, style: style, notchWidth: notchWidth)
-        case let .upcomingEvent(info)?: EventCompactView(info: info, style: style, notchWidth: notchWidth)
-        case let .external(info)?: ExternalActivityCompactView(info: info, style: style, notchWidth: notchWidth)
+        case let .nowPlaying(info)?: NowPlayingCompactView(info: info, style: style, notchWidth: notchWidth) { dots(usage) }
+        case let .timer(info)?: TimerCompactView(info: info, style: style, notchWidth: notchWidth) { dots(usage) }
+        case let .upcomingEvent(info)?: EventCompactView(info: info, style: style, notchWidth: notchWidth) { dots(usage) }
+        case let .external(info)?: ExternalActivityCompactView(info: info, style: style, notchWidth: notchWidth) { dots(usage) }
         case nil: Color.clear
         }
+    }
+
+    @ViewBuilder private func dots(_ usage: PrivacyUsage) -> some View {
+        if !usage.isEmpty { PrivacyDotsView(usage: usage) }
     }
 }
 

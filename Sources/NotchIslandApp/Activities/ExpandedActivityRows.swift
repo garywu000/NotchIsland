@@ -17,6 +17,10 @@ struct NowTabActions {
     var interacted: () -> Void
     var openExternalURL: (URL) -> Void = { SafeURLOpener.openActivity($0) }
     var openMirror: (() -> Void)? = nil
+    var togglePrivacyMute: (() -> Bool)? = nil
+    var toggleQuickControl: ((QuickControl) -> Void)? = nil
+    var setKeepAwakeDuration: ((Int) -> Void)? = nil
+    var openSettings: ((SettingsSection?) -> Void)? = nil
 }
 
 private struct IdentifiedActivity: Identifiable {
@@ -44,19 +48,39 @@ struct NowTabView: View {
     let showTimerPresets: Bool
     let actions: NowTabActions
     let controller: IslandController?
+    let privacyUsage: PrivacyUsage?
+    let canMutePrivacy: Bool?
+    let quickControlStates: [QuickControlState]?
 
     init(
         activities: [LiveActivity],
         showCalendarConnect: Bool,
         showTimerPresets: Bool,
         actions: NowTabActions,
-        controller: IslandController? = nil
+        controller: IslandController? = nil,
+        privacyUsage: PrivacyUsage? = nil,
+        canMutePrivacy: Bool? = nil,
+        quickControlStates: [QuickControlState]? = nil
     ) {
         self.activities = activities
         self.showCalendarConnect = showCalendarConnect
         self.showTimerPresets = showTimerPresets
         self.actions = actions
         self.controller = controller
+        self.privacyUsage = privacyUsage
+        self.canMutePrivacy = canMutePrivacy
+        self.quickControlStates = quickControlStates
+    }
+
+    private var resolvedPrivacyUsage: PrivacyUsage {
+        if let privacyUsage { return privacyUsage }
+        guard let controller, controller.hub.settings.privacyIndicatorEnabled else { return .none }
+        return controller.hub.privacy.usage
+    }
+
+    private var resolvedQuickControls: [QuickControlState] {
+        if let quickControlStates { return quickControlStates }
+        return controller?.hub.quickControls.states ?? []
     }
 
     var body: some View {
@@ -64,22 +88,30 @@ struct NowTabView: View {
         let hasTimer = activities.contains { $0.kind == .timer }
         let hasEvent = activities.contains { $0.kind == .upcomingEvent }
         let urgentEventFirst = activities.first?.kind == .upcomingEvent
+        let privacy = resolvedPrivacyUsage
+        let controls = resolvedQuickControls
 
-        VStack(alignment: .leading, spacing: 10) {
-            if controller != nil || actions.openMirror != nil {
+        VStack(alignment: .leading, spacing: 8) {
+            if let openMirror = actions.openMirror {
                 HStack {
                     Spacer(minLength: 0)
                     MirrorHeaderButton {
-                        if let controller {
-                            controller.send(.backgroundTapped)
-                            controller.send(.selectTab(.mirror))
-                        } else {
-                            actions.interacted()
-                            actions.openMirror?()
-                        }
+                        actions.interacted()
+                        openMirror()
                     }
                 }
                 .frame(height: 22)
+            }
+
+            if !privacy.isEmpty {
+                PrivacyInUseRow(usage: privacy, canMute: canMutePrivacy ?? (controller?.hub.privacy.canMuteMicrophone == true)) {
+                    actions.interacted()
+                    if let toggle = actions.togglePrivacyMute {
+                        return toggle()
+                    } else {
+                        return controller?.hub.privacy.setMicrophoneMuted(!privacy.microphoneMuted) == true
+                    }
+                }
             }
 
             if !hasNowPlaying && !urgentEventFirst {
@@ -150,8 +182,45 @@ struct NowTabView: View {
                     actions.startTimer(duration)
                 }
             }
+
+            if !controls.isEmpty {
+                QuickControlsRow(
+                    states: controls,
+                    onToggle: { control in
+                        actions.interacted()
+                        if let toggle = actions.toggleQuickControl {
+                            toggle(control)
+                        } else if let service = controller?.hub.quickControls {
+                            Task { await service.toggle(control) }
+                        }
+                    },
+                    onSelectKeepAwakeDuration: { minutes in
+                        actions.interacted()
+                        if let setDuration = actions.setKeepAwakeDuration {
+                            setDuration(minutes)
+                        } else if let service = controller?.hub.quickControls {
+                            Task { await service.toggle(.keepAwake) }
+                        }
+                    },
+                    onOpenSettings: { _ in
+                        actions.interacted()
+                        if let openSettings = actions.openSettings {
+                            openSettings(.quickControls)
+                        } else {
+                            NotificationCenter.default.post(
+                                name: .notchIslandOpenSettings,
+                                object: SettingsSection.quickControls
+                            )
+                        }
+                    }
+                )
+                .padding(.top, 2)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
+        .onAppear {
+            controller?.hub.quickControls.refresh()
+        }
     }
 }
 

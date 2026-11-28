@@ -103,7 +103,7 @@ struct AcceptanceTransientTests {
         let m = makeMachine()
         #expect(m.currentTransient == nil)
 
-        #expect(TransientKind.allCases.count == 10)
+        #expect(TransientKind.allCases.count == 11)
         expectApprox(TransientKind.duration(for: .volume), 1.5)
         expectApprox(TransientKind.duration(for: .brightness), 1.5)
         expectApprox(TransientKind.duration(for: .charging), 2.5)

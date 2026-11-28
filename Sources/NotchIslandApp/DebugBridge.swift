@@ -110,7 +110,19 @@ final class DebugBridge {
             island.hub.sampleNowPlaying = NowPlayingInfo(title: "Midnight City", artist: "Sample Artist", album: "Sample",
                 duration: 243, elapsed: 61, elapsedTimestamp: .now, isPlaying: playing, bundleID: "com.apple.Music",
                 artwork: DebugBridge.sampleArtwork, artworkTint: RGB(r: 0.55, g: 0.35, b: 0.95))
-        case "sample-off": island.hub.sampleNowPlaying = nil
+        case "privacy-sample":
+            let app = CaptureApp(pid: 4242, bundleID: "com.example.call", name: "Sample Call")
+            let mode = parts.dropFirst().first
+            guard ["mic", "camera", "both", "off"].contains(mode ?? "") else { return }
+            let mic = mode == "mic" || mode == "both"
+            let camera = mode == "camera" || mode == "both"
+            island.hub.privacy.injectSample(.init(microphoneApps: mic ? [app] : [], cameraOn: camera,
+                                                  cameraLikelyApp: camera ? app : nil))
+        case "controls-sample": island.hub.quickControls.injectSample()
+        case "sample-off":
+            island.hub.sampleNowPlaying = nil
+            island.hub.privacy.injectSample(nil)
+            island.hub.quickControls.injectSample(false)
         case "timer": island.hub.startTimer(parts.count > 1 ? Double(parts[1]) ?? 300 : 300)
         case "timer-cancel": island.hub.cancelTimer()
         case "timer-pause": island.hub.pauseResumeTimer()

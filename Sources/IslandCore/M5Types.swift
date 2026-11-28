@@ -32,10 +32,12 @@ public struct ExternalActivity: Identifiable, Hashable, Sendable, Codable {
     /// Opened on click: http(s) URLs, file URLs, or app URL schemes other than notchisland.
     public var openURL: URL?
     public var updated: Date
+    /// Local activities remain visible until their owning service removes them.
+    public var isInternal: Bool?
     public init(id: String, title: String, subtitle: String? = nil, symbol: String = "bolt.fill", progress: Double? = nil,
-                state: State = .running, openURL: URL? = nil, updated: Date = Date()) {
+                state: State = .running, openURL: URL? = nil, updated: Date = Date(), isInternal: Bool? = nil) {
         self.id = id; self.title = title; self.subtitle = subtitle; self.symbol = symbol; self.progress = progress
-        self.state = state; self.openURL = openURL; self.updated = updated
+        self.state = state; self.openURL = openURL; self.updated = updated; self.isInternal = isInternal
     }
 }
 

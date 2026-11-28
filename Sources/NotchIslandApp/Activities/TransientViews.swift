@@ -68,7 +68,7 @@ struct TransientBanner: View {
     private var bannerWidth: CGFloat {
         switch event.kind {
         case .volume, .brightness: 240
-        case .meeting: 288
+        case .meeting, .privacy: 288
         case .screenshot, .activity: 268
         default: 244
         }
@@ -151,6 +151,9 @@ enum TransientAnnouncement {
                 return "\(activity.title) \(status), \(subtitle)"
             }
             return "\(activity.title) \(status)"
+
+        case let .captureStarted(start):
+            return PrivacyCopy.announcement(for: start.presentationUsage)
         }
     }
 }
@@ -275,7 +278,9 @@ private struct TransientContentRow: View {
     @State private var isJoinHovered = false
     @State private var isDismissHovered = false
     @State private var isKeepHovered = false
+    @State private var isMuteHovered = false
     @State private var localScreenshotKept: Bool?
+    @State private var muteError: String?
 
     private var iconSize: CGFloat { compactBanner ? 14 : 17 }
     private var iconSlotWidth: CGFloat { compactBanner ? 18 : 22 }
@@ -314,11 +319,14 @@ private struct TransientContentRow: View {
                 meetingStartingRow(info: info)
             case let .activityFinished(activity):
                 activityFinishedRow(activity: activity)
+            case let .captureStarted(start):
+                captureStartedRow(usage: start.presentationUsage)
             }
         }
         .onAppear { updateTimerPulse() }
-        .onChange(of: event.kind) { _, _ in
+        .onChange(of: event) { _, _ in
             localScreenshotKept = nil
+            muteError = nil
             updateTimerPulse()
         }
     }
@@ -764,6 +772,92 @@ private struct TransientContentRow: View {
                 SafeURLOpener.openActivity(openURL)
             }
             onDismiss()
+        }
+    }
+
+    // MARK: Privacy Capture Started
+
+    private func captureStartedRow(usage: PrivacyUsage) -> some View {
+        let primaryApp = PrivacyCopy.primaryApp(for: usage)
+        let monitor = controller?.hub.privacy
+        let isMuted = monitor?.microphoneMuted == true
+        let badgeSize: CGFloat = compactBanner ? 18 : 22
+
+        return HStack(spacing: 8) {
+            captureAppIcon(app: primaryApp, usage: usage, size: badgeSize)
+
+            // Two short lines that fit 272 pt: who (confirmed mic app, else the camera guess marked "likely"),
+            // then which devices, each in its iOS colour. The camera is never attributed with certainty.
+            VStack(alignment: .leading, spacing: 0.5) {
+                let copy = PrivacyPresentation.popupCopy(usage)
+                Text(copy.title).foregroundStyle(.white)
+                HStack(spacing: 0) {
+                    if let mic = copy.microphone { Text(mic).foregroundStyle(.orange) }
+                    if copy.microphone != nil && copy.camera != nil { Text(" · ").foregroundStyle(.white.opacity(0.5)) }
+                    if let cam = copy.camera { Text(cam).foregroundStyle(.green) }
+                }
+                .font(.system(size: compactBanner ? 10.5 : 11, weight: .medium))
+            }
+            .font(.system(size: compactBanner ? 11 : 12, weight: .semibold))
+            .lineLimit(1)
+            .truncationMode(.tail)
+
+            Spacer(minLength: 6)
+
+            if usage.microphoneOn {
+                Button {
+                    if monitor?.setMicrophoneMuted(!isMuted) != true {
+                        muteError = isMuted ? "Couldn't unmute" : "Couldn't mute"
+                    } else { muteError = nil }
+                } label: {
+                    Text(muteError ?? (isMuted ? "Muted" : "Mute"))
+                        .font(.system(size: compactBanner ? 10.5 : 11, weight: .semibold))
+                        .foregroundStyle(isMuted ? Color.black : Color.orange)
+                        .padding(.horizontal, compactBanner ? 8 : 9)
+                        .frame(height: compactBanner ? 18 : 22)
+                        .background(
+                            Capsule().fill(
+                                isMuted
+                                    ? Color.orange.opacity(isMuteHovered ? 0.88 : 1.0)
+                                    : Color.orange.opacity(isMuteHovered ? 0.30 : 0.22)
+                            )
+                        )
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(IslandPressButtonStyle())
+                .disabled(monitor?.canMuteMicrophone != true)
+                .task(id: muteError) {
+                    guard muteError != nil else { return }
+                    do { try await Task.sleep(for: .seconds(4)) } catch { return }
+                    muteError = nil
+                }
+                .onHover { isMuteHovered = $0 }
+                .accessibilityLabel(isMuted ? "Unmute microphone" : "Mute microphone")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func captureAppIcon(app: CaptureApp?, usage: PrivacyUsage, size: CGFloat) -> some View {
+        if let icon = PrivacyCopy.appIcon(for: app) {
+            Image(nsImage: icon)
+                .resizable()
+                .aspectRatio(contentMode: .fit)
+                .frame(width: size, height: size)
+                .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                .accessibilityHidden(true)
+        } else {
+            let tint: Color = usage.cameraOn && !usage.microphoneOn ? .green : (usage.microphoneOn ? .orange : .red)
+            let symbol = usage.cameraOn && !usage.microphoneOn ? "video.fill" : (usage.microphoneOn ? "mic.fill" : "record.circle")
+            RoundedRectangle(cornerRadius: 5.5, style: .continuous)
+                .fill(tint.opacity(0.22))
+                .frame(width: size, height: size)
+                .overlay {
+                    Image(systemName: symbol)
+                        .font(.system(size: max(9.5, size * 0.50), weight: .semibold))
+                        .foregroundStyle(tint)
+                }
+                .accessibilityHidden(true)
         }
     }
 }
