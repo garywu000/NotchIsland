@@ -52,7 +52,7 @@ M5 = **#2 activity API**, **#1 clipboard history**, **#3 camera mirror**, **#4 m
 
 ## Screenshot Inbox (user request 2026-11-28, proposed for M5)
 **Problem:**
-- On this Mac, screenshots go to the Desktop (the default; there is no `location` set).
+- By default, screenshots go to the Desktop (no `location` is set).
 - The floating thumbnail is on, so the file only appears after the thumbnail times out (about 5 s).
 - Today's choice: drag the thumbnail before it disappears, or dig it off the Desktop later and delete the ones you don't want.
 

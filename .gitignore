@@ -11,8 +11,6 @@ docs/spikes/out/
 *.p12
 *.cer
 
-# Trio-workflow working folders (prompts, tickets, logs, screenshots) stay local.
+# Multi-model workflow folder (config, prompts, tickets, logs, screenshots) stays local.
 # Sanitized per-milestone summaries live in docs/history/.
-.multimodel/tasks/
-.multimodel/bin/
-.multimodel/**/*.log
+.multimodel/

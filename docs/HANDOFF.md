@@ -1,6 +1,6 @@
 # NotchIsland — handoff (end of Milestone 3, 2026-11-27)
 
-A native macOS app (Swift 6, SwiftUI + AppKit, macOS 27) that turns the 14" MacBook Pro camera notch into an iPhone-style Dynamic Island. Repo: `garywu000/notch-island` (private). `main` is green: **203 tests pass** (`swift test`), CI runs `swift test` + `swift build` on every PR.
+A native macOS app (Swift 6, SwiftUI + AppKit, macOS 27) that turns the 14" MacBook Pro camera notch into an iPhone-style Dynamic Island. `main` is green: **203 tests pass** (`swift test`), CI runs `swift test` + `swift build` on every PR.
 
 Read this file first, then `README.md`, then the milestone page you're touching under `docs/history/`.
 
@@ -120,7 +120,7 @@ From the approved plan (`docs/history/m0-plan.md`, Milestone 4) plus follow-ups:
 4. **Global shortcut** to toggle the island (e.g. ⌥⌘N) — must not need the panel to become key.
 5. **External displays**: optional floating pill on non-notched screens (today the island only exists on the notched display).
 6. **Follow-ups from reviews**: PowerWatcher `isCharged` telemetry gaps (M3 r2 #7); TrayController integration tests via a service seam (M3 r2 #8); re-validate in-flight tray scans on display changes (M3 r2 #4); helper-crash / permission-revocation lifecycle tests (M2 #14).
-7. Before going public: `docs/PUBLISHING.md` (license, name, history scrub of the old `.multimodel/tasks/` commits).
+7. Before going public: `docs/PUBLISHING.md`.
 
 Acceptance for M4: drop a Finder file on the notch → it appears in Shelf with a thumbnail, drags out into Mail; Settings changes apply live; first launch shows onboarding once; shortcut toggles the island without stealing focus; all tests green.
 
@@ -175,7 +175,7 @@ swift run SpikeLab audio-privacy 14
 
 ### Gate 0 receipt — 2026-11-28, this Mac
 
-**Historical result.** Superseded by `b03baa2`, which enabled production tapping after the HAL drift-compensated resampling, gain, mic and kill/recovery checks passed. See [M7 review fix receipt](M7-FIX-RECEIPT.md) for the subsequent review and automated verification.
+**Historical result.** Superseded by `b03baa2`, which enabled production tapping after the HAL drift-compensated resampling, gain, mic and kill/recovery checks passed. See [M7 review fix receipt](history/m7-review-fixes.md) for the subsequent review and automated verification.
 
 **FAIL — live attenuation/recovery verification NOT DONE.** The initial sandboxed
 run failed at `afplay` AudioQueueStart (-66680) and PID translation (status 0,

@@ -1,11 +1,11 @@
-# Before making the repository public
+# Publishing checklist
 
-- [ ] Pick a name (and rename the repo; GitHub redirects the old URL). Update `APP_NAME`/bundle ID defaults in `scripts/bundle.sh` and the Makefile.
-- [ ] Choose a license (MIT or Apache-2.0 keeps options open; do **not** copy code from GPL projects such as boring.notch or DynamicNotch unless choosing GPL-3.0). Add `LICENSE`.
-- [ ] Scan the **whole history** for secrets with a real scanner, e.g. `gitleaks detect --log-opts="--all"` (a grep misses most token formats).
-- [x] Stop tracking `.multimodel/tasks/` (prompts, logs, screenshots, local paths); sanitized summaries are in `docs/history/`.
-- [ ] Decide on rewriting history: `.multimodel/tasks/` is still in older commits (local paths, prompts, screenshots). Options and impact: the history-cleanup pull request description.
-- [ ] `docs/spikes/out/` (raw spike output, lists your running apps) stays ignored.
-- [ ] Commits use the GitHub no-reply address (set in this repo's git config).
-- [ ] The MediaRemote/perl route uses a private framework; say so in the README.
-- [ ] Release builds signed with Developer ID and notarized, or document "right-click → Open" for unsigned builds.
+- [x] Name: **NotchIsland** (`APP_NAME` in `scripts/bundle.sh`; bundle ID `dev.notchisland.app`).
+- [x] License: GPL-3.0 (`LICENSE`).
+- [x] Stop tracking the multi-model working folders (`.multimodel/`: prompts, logs, screenshots, local paths). Summaries are in `docs/history/`.
+- [x] Public history is a filtered copy of the private repository: `.multimodel/tasks/` removed from every commit, commit emails mapped to the GitHub no-reply address, then scanned for home/temp paths, tokens, private keys, emails and images.
+- [x] `docs/spikes/out/` (raw spike output, lists running apps) stays ignored.
+- [x] The README states which private frameworks are used.
+- [ ] GitHub account: turn on "Keep my email addresses private" and "Block command line pushes that expose my email" so merges made on GitHub use the no-reply address.
+- [ ] Run a real secret scanner on the public copy before the first push, e.g. `gitleaks detect --log-opts="--all"`.
+- [ ] Release builds: sign with Developer ID and notarize, or keep documenting "right-click → Open".
