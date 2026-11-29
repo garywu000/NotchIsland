@@ -319,7 +319,8 @@ struct M8HookTests {
 
     @Test func enforcesThirtyEventsPerRollingSecond() throws {
         var now = Date.now
-        let service = AgentService(now: { now })
+        var elapsed: TimeInterval = 0
+        let service = AgentService(uptime: { elapsed }, now: { now })
         defer { service.stop() }
         let base = "notchisland://agent?kind=claude&session=test&state="
         let working = try #require(URL(string: base + "working"))
@@ -328,10 +329,11 @@ struct M8HookTests {
         for _ in 0..<29 { service.handle(working) }
         service.handle(waiting)
         #expect(service.board.sessions.first?.state == .needsInput)
-        now.addTimeInterval(0.75)
+        now.addTimeInterval(-3600) // Wall time moves backwards while the rate window keeps advancing.
+        elapsed += 0.75
         service.handle(done)
         #expect(service.board.sessions.first?.state == .needsInput)
-        now.addTimeInterval(0.25)
+        elapsed += 0.25
         service.handle(done)
         #expect(service.board.sessions.first?.state == .done)
     }

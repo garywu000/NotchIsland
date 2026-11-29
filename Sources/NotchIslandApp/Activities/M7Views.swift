@@ -362,6 +362,7 @@ struct CameraNotesView: View {
 }
 
 private struct NotesRoundButton: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let symbol: String
     let label: String
     var prominent = false
@@ -372,7 +373,7 @@ private struct NotesRoundButton: View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: 12, weight: .semibold))
-                .contentTransition(.symbolEffect(.replace))
+                .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
                 .foregroundStyle(prominent ? Color.black : Color.white.opacity(0.9))
                 .offset(x: symbol == "play.fill" ? 1 : 0)
                 .frame(width: 30, height: 30)

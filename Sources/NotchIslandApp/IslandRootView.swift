@@ -3,6 +3,7 @@ import SwiftUI
 
 /// Everything drawn inside the fixed panel: the menu bar blur, the black silhouette and its content.
 struct IslandRootView: View {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     let controller: IslandController
     @Environment(\.displayScale) private var displayScale
 
@@ -45,12 +46,14 @@ struct IslandRootView: View {
 
         ZStack(alignment: .topLeading) {
             // Untinted, system-appearance blur over the real menu bar icons beside the island.
-            NeighbourVeil(islandFrameInPanel: bodyInPanel, menuBarHeight: geometry.menuBarHeight,
-                          panelWidth: IslandPanel.size.width, reach: controller.veilReach,
-                          intensity: controller.veilIntensity)
-                .animation(controller.motion.horizontal, value: bodyInPanel)
-                .animation(controller.motion.veil, value: controller.veilReach)
-                .animation(controller.motion.veil, value: controller.veilIntensity)
+            if !reduceTransparency && !geometry.isFloating {
+                NeighbourVeil(islandFrameInPanel: bodyInPanel, menuBarHeight: geometry.menuBarHeight,
+                              panelWidth: IslandPanel.size.width, reach: controller.veilReach,
+                              intensity: controller.veilIntensity)
+                    .animation(controller.motion.horizontal, value: bodyInPanel)
+                    .animation(controller.motion.veil, value: controller.veilReach)
+                    .animation(controller.motion.veil, value: controller.veilIntensity)
+            }
 
             shape
                 .fill(.black)
@@ -415,7 +418,7 @@ extension ExpandedView {
                 canMutePrivacy: hub.meetingSample != true && hub.privacy.canMuteMicrophone,
                 quickControlStates: hub.quickControls.states)
             .padding(.horizontal, 22)   // one grid with the header (QA #2)
-            .modifier(BoundedScroll(budget: IslandController.expandedContentBudget))
+            .modifier(BoundedScroll(budget: IslandController.expandedContentBudget, regions: controller.scrollRegions))
         } else {
             if tab == .menuBar {
                 let tray = controller.tray
@@ -569,6 +572,7 @@ private struct CompactView: View {
 /// stats) it scrolls instead of clipping, with a soft fade hinting at more below.
 private struct BoundedScroll: ViewModifier {
     let budget: CGFloat
+    let regions: TabScrollRegions
     @State private var natural: CGFloat = 0
     @State private var atBottom = false
 
@@ -589,6 +593,7 @@ private struct BoundedScroll: ViewModifier {
             g.contentOffset.y + g.containerSize.height >= g.contentSize.height - 2
         } action: { _, value in atBottom = value }
         .frame(height: natural > 0 ? min(natural, budget) : nil)
+        .background { if overflow { TabScrollRegion(regions: regions, tab: .now) } }
         .mask {
             LinearGradient(stops: [.init(color: .black, location: 0),
                                    .init(color: .black, location: overflow && !atBottom ? 0.9 : 1),

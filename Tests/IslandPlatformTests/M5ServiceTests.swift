@@ -6,19 +6,21 @@ import Testing
 
 @Test @MainActor func m5ActivityLimitsAndExpiry() {
     var now = Date(timeIntervalSince1970: 10000)
-    let service = ActivityAPIService(now: { now })
+    var elapsed: TimeInterval = 0
+    let service = ActivityAPIService(uptime: { elapsed }, now: { now })
     for i in 0..<21 {
         service.handle(URL(string: "notchisland://activity?id=a\(i)&title=Build")!)
     }
     #expect(service.activities.count == 8)
     #expect(service.activities.first?.id == "a19")
     #expect(service.activities.last?.id == "a12")
-    now.addTimeInterval(1)
+    now.addTimeInterval(-3600)
+    elapsed += 1
     service.handle(URL(string: "notchisland://activity?id=a19&title=Build&state=succeeded")!)
     #expect(service.activities.first?.state == .succeeded)
     service.handle(URL(string: "notchisland://activity?id=a19&action=end")!)
     #expect(service.activities.count == 7)
-    now.addTimeInterval(1800)
+    now.addTimeInterval(5400)
     service.expire()
     #expect(service.activities.isEmpty)
 }

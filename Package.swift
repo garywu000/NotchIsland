@@ -24,6 +24,7 @@ let package = Package(
                 linkerSettings: [.linkedFramework("AppKit")]),
         // Milestone 0 spikes: throwaway probes, each writes a verdict.
         .executableTarget(name: "SpikeLab", dependencies: ["IslandCore", "IslandPlatform", "AudioTapIO"]),
+        .testTarget(name: "NotchIslandViewTests", dependencies: ["NotchIslandApp", "IslandCore"]),
         .testTarget(name: "IslandCoreTests", dependencies: ["IslandCore"]),
         .testTarget(name: "IslandPlatformTests", dependencies: ["IslandPlatform", "IslandCore", "AudioTapIO"]),
     ],

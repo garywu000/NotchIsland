@@ -108,7 +108,7 @@ struct ClipboardTabView: View {
                 controller.beginClipboardSearch()
             }
         }
-        .frame(height: 22)
+        .frame(minHeight: ActivityMetrics.controlSize)
         .animation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.86), value: confirmingClear)
     }
 
@@ -116,11 +116,11 @@ struct ClipboardTabView: View {
     private func clearControl(unpinnedCount: Int) -> some View {
         if confirmingClear && unpinnedCount > Self.clearConfirmationThreshold {
             HStack(spacing: 5) {
-                ClipboardHeaderPill(title: "Cancel", isDestructive: false) {
+                HeaderPillButton(title: "Cancel", isDestructive: false) {
                     controller.send(.backgroundTapped)
                     confirmingClear = false
                 }
-                ClipboardHeaderPill(title: "Clear \(unpinnedCount)", isDestructive: true) {
+                HeaderPillButton(title: "Clear \(unpinnedCount)", isDestructive: true) {
                     controller.send(.backgroundTapped)
                     confirmingClear = false
                     service.clearUnpinned()
@@ -129,7 +129,7 @@ struct ClipboardTabView: View {
             }
             .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94, anchor: .trailing)))
         } else {
-            ClipboardHeaderTextButton(title: "Clear") {
+            HeaderTextButton(title: "Clear") {
                 controller.send(.backgroundTapped)
                 if unpinnedCount > Self.clearConfirmationThreshold {
                     confirmingClear = true
@@ -256,6 +256,9 @@ struct ClipboardTabView: View {
             .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: scrollEdges)
             // A height known up front (no second measuring pass), so the card sizes correctly on first appearance.
             .frame(height: min(Self.estimatedListHeight(pinned: pinned.count, recent: recent.count), Self.maxScrollHeight))
+            .background {
+                if scrollEdges.canScrollUp || showBottomFade { TabScrollRegion(regions: controller.scrollRegions, tab: .clipboard) }
+            }
         }
     }
 
@@ -439,7 +442,7 @@ private struct ClipboardEntryRow: View {
         Image(systemName: entry.isPinned ? "pin.fill" : "pin")
             .font(.system(size: 10.5, weight: .semibold))
             .foregroundStyle(.white.opacity(entry.isPinned ? 0.90 : (isPinHovered ? 0.85 : 0.48)))
-            .frame(width: 22, height: 22)
+            .frame(width: ActivityMetrics.controlSize, height: ActivityMetrics.controlSize)
             .background(
                 Circle().fill(.white.opacity(isPinHovered ? 0.18 : (entry.isPinned && isHovered ? 0.10 : 0)))
             )
@@ -454,7 +457,7 @@ private struct ClipboardEntryRow: View {
             onPressChanged: { isPinPressed = $0 },
             onTap: onTogglePin
         )
-        .frame(width: 22, height: 22)
+        .frame(width: ActivityMetrics.controlSize, height: ActivityMetrics.controlSize)
     }
 
     private var accessibilityLabel: String {
@@ -487,6 +490,8 @@ private struct QueryChip: View {
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
+                .frame(minWidth: ActivityMetrics.controlSize, minHeight: ActivityMetrics.controlSize)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Search query \(query)")
@@ -495,7 +500,7 @@ private struct QueryChip: View {
                 Image(systemName: MediaSymbols.close)
                     .font(.system(size: 8, weight: .bold))
                     .foregroundStyle(.white.opacity(isClearHovered ? 0.95 : 0.60))
-                    .frame(width: 14, height: 14)
+                    .frame(width: ActivityMetrics.controlSize, height: ActivityMetrics.controlSize)
                     .background(Circle().fill(.white.opacity(isClearHovered ? 0.18 : 0)))
             }
             .buttonStyle(.plain)
@@ -504,7 +509,7 @@ private struct QueryChip: View {
         }
         .padding(.leading, 7)
         .padding(.trailing, 4)
-        .frame(height: 20)
+        .frame(minHeight: ActivityMetrics.controlSize)
         .frame(maxWidth: 160)
         .background(Capsule().fill(.white.opacity(0.14)))
     }
@@ -526,62 +531,13 @@ private struct SearchTriggerButton: View {
             }
             .foregroundStyle(.white.opacity(hasQuery || isHovered ? 0.92 : 0.68))
             .padding(.horizontal, 8)
-            .frame(height: 20)
+            .frame(minHeight: ActivityMetrics.controlSize)
             .background(Capsule().fill(.white.opacity(isHovered ? 0.16 : 0.08)))
             .contentShape(Capsule())
         }
         .buttonStyle(IslandPressButtonStyle())
         .onHover { isHovered = $0 }
         .accessibilityLabel("Search clipboard history")
-    }
-}
-
-private struct ClipboardHeaderTextButton: View {
-    let title: String
-    let action: () -> Void
-
-    @State private var isHovered = false
-
-    var body: some View {
-        Button(action: action) {
-            Text(title)
-                .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(.white.opacity(isHovered ? 0.90 : 0.58))
-                .padding(.horizontal, 6)
-                .frame(height: 20)
-                .background(Capsule().fill(.white.opacity(isHovered ? 0.10 : 0)))
-                .contentShape(Capsule())
-        }
-        .buttonStyle(IslandPressButtonStyle())
-        .onHover { isHovered = $0 }
-    }
-}
-
-private struct ClipboardHeaderPill: View {
-    let title: String
-    let isDestructive: Bool
-    let action: () -> Void
-
-    @State private var isHovered = false
-
-    var body: some View {
-        Button(action: action) {
-            Text(title)
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(isDestructive ? Color.red : Color.white.opacity(0.82))
-                .padding(.horizontal, 8)
-                .frame(height: 20)
-                .background(
-                    Capsule().fill(
-                        isDestructive
-                            ? Color.red.opacity(isHovered ? 0.30 : 0.20)
-                            : Color.white.opacity(isHovered ? 0.16 : 0.10)
-                    )
-                )
-                .contentShape(Capsule())
-        }
-        .buttonStyle(IslandPressButtonStyle())
-        .onHover { isHovered = $0 }
     }
 }
 

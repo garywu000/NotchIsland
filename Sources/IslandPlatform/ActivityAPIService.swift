@@ -20,11 +20,17 @@ public final class ActivityAPIService: NSObject {
     @ObservationIgnored private let finished = AsyncStream<TransientEvent>.makeStream()
     public var events: AsyncStream<TransientEvent> { finished.stream }
     @ObservationIgnored private let now: () -> Date
-    @ObservationIgnored private var recent: [Date] = []
+    @ObservationIgnored private var recent: [TimeInterval] = []
     @ObservationIgnored private var boundaryTimer: Timer?
     @ObservationIgnored private var listening = false
 
-    public init(now: @escaping () -> Date = Date.init) { self.now = now; super.init() }
+    @ObservationIgnored private let uptime: () -> TimeInterval
+
+    public init(uptime: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+                now: @escaping () -> Date = Date.init) {
+        self.uptime = uptime
+        self.now = now
+    }
     public func start() {
         listening = true
         scheduleBoundary()
@@ -56,9 +62,10 @@ public final class ActivityAPIService: NSObject {
         guard enabled, case let .success(request) = ExternalActivityRequest.parse(url),
               request.id != "keep-awake", !activities.contains(where: { $0.id == request.id && $0.isInternal == true }) else { return }
         let time = now()
-        recent.removeAll { time.timeIntervalSince($0) >= 1 }
+        let elapsed = uptime()
+        recent.removeAll { elapsed - $0 >= 1 }
         guard recent.count < 20 else { return }
-        recent.append(time)
+        recent.append(elapsed)
         expire()
         let previous = activities.first { $0.id == request.id }
         activities.removeAll { $0.id == request.id }

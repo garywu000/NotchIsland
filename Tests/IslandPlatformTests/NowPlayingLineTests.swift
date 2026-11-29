@@ -74,3 +74,9 @@ func nowPlayingLineAcceptsBooleanAndIntegerPlaying(playing: String) throws {
     #expect(received == ["Track 1", nil, "Track 2"])
     #expect(launches == 2)
 }
+
+@Test func unrepresentableMediaDurationUsesTheLiveLayout() throws {
+    let data = Data(#"{"title":"Sample broadcast","duration":1e30,"playing":true}"#.utf8)
+    let track = try #require(NowPlayingLine.parse(data, previous: nil)?.value)
+    #expect(track.duration == nil)
+}

@@ -83,6 +83,10 @@ extension RGB {
     }
 }
 
+enum ActivityMetrics {
+    static let controlSize: CGFloat = 24
+}
+
 enum ActivityFormat {
     static func mediaTime(_ seconds: TimeInterval) -> String {
         let total = max(0, Int(seconds.rounded(.down)))
@@ -204,5 +208,54 @@ struct CompactSlotLayout<Leading: View, Trailing: View, SingleWing: View, Chin: 
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+    }
+}
+
+struct HeaderTextButton: View {
+    let title: String
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(.white.opacity(isHovered ? 0.90 : 0.58))
+                .padding(.horizontal, 6)
+                .frame(minWidth: ActivityMetrics.controlSize, minHeight: ActivityMetrics.controlSize)
+                .background(Capsule().fill(.white.opacity(isHovered ? 0.10 : 0)))
+                .contentShape(Capsule())
+        }
+        .buttonStyle(IslandPressButtonStyle())
+        .onHover { isHovered = $0 }
+    }
+}
+
+struct HeaderPillButton: View {
+    let title: String
+    let isDestructive: Bool
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(isDestructive ? Color.red : Color.white.opacity(0.82))
+                .padding(.horizontal, 8)
+                .frame(minWidth: ActivityMetrics.controlSize, minHeight: ActivityMetrics.controlSize)
+                .background(
+                    Capsule().fill(
+                        isDestructive
+                            ? Color.red.opacity(isHovered ? 0.30 : 0.20)
+                            : Color.white.opacity(isHovered ? 0.16 : 0.10)
+                    )
+                )
+                .contentShape(Capsule())
+        }
+        .buttonStyle(IslandPressButtonStyle())
+        .onHover { isHovered = $0 }
     }
 }

@@ -125,7 +125,7 @@ struct NowTabView: View {
                         openMirror()
                     }
                 }
-                .frame(height: 22)
+                .frame(minHeight: ActivityMetrics.controlSize)
             }
 
             if !privacy.isEmpty {
@@ -284,7 +284,7 @@ private struct MirrorHeaderButton: View {
             }
             .foregroundStyle(.white.opacity(isHovered ? 0.94 : 0.68))
             .padding(.horizontal, 8)
-            .frame(height: 22)
+            .frame(minHeight: ActivityMetrics.controlSize)
             .background(Capsule().fill(.white.opacity(isHovered ? 0.16 : 0.08)))
             .contentShape(Capsule())
         }
@@ -779,7 +779,7 @@ struct CalendarConnectRow: View {
                 Image(systemName: MediaSymbols.close)
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(.white.opacity(0.55))
-                    .frame(width: 22, height: 22)
+                    .frame(width: ActivityMetrics.controlSize, height: ActivityMetrics.controlSize)
                     .background(Circle().fill(.white.opacity(isDismissHovered ? 0.12 : 0)))
                     .contentShape(Circle())
             }

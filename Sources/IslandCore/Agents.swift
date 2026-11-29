@@ -131,7 +131,7 @@ public struct AgentBoard: Sendable, Equatable {
         var session = previous ?? AgentSession(id: id, kind: e.kind, project: "", state: .working,
                                                startedAt: now, updatedAt: now)
         let state = e.state ?? session.state
-        if state == .working && session.state.isFinished { session.startedAt = now }
+        if !state.isFinished && session.state.isFinished { session.startedAt = now }
         session.finishedAt = state.isFinished ? (session.finishedAt ?? now) : nil
         session.state = state
         session.updatedAt = now

@@ -65,11 +65,14 @@ final class IslandController: TrayHost {
             old.lastTab != new.lastTab || old.expandedHeight != new.expandedHeight ||
             old.hasLiveActivity != new.hasLiveActivity || old.isFullScreen != new.isFullScreen
     }
-    @ObservationIgnored var isMeasuringAnimation = false
+    @ObservationIgnored var isMeasuringAnimation = false {
+        didSet { if !isMeasuringAnimation { hub.deliverPendingCapture() } }
+    }
     let geometry: NotchGeometry
     let displayID: CGDirectDisplayID
     /// Launch "ready" breath (design review #10): briefly draws the anticipation size.
     private(set) var launchPulse = false
+    @ObservationIgnored private var pulseTask: Task<Void, Never>?
     /// Mouse is held down on a collapsed island: it squeezes, then opens on release (like a tap on iPhone).
     private(set) var pressed = false
     /// Debug: force a compact layout regardless of the menu bar (nil = measure the real menu bar).
@@ -93,7 +96,7 @@ final class IslandController: TrayHost {
     @ObservationIgnored private var shelfDropArmed = false
     @ObservationIgnored private var shelfDropSuppressed = false
     @ObservationIgnored private var dropIntakeID: UUID?
-    @ObservationIgnored weak var shelfScrollRegion: NSView?
+    let scrollRegions = TabScrollRegions()
     @ObservationIgnored private(set) var shelfApproaches = 0
     @ObservationIgnored private(set) var shelfDragCallbacks = 0
 
@@ -179,7 +182,9 @@ final class IslandController: TrayHost {
         installMonitors()
         installObservers()
         refreshMenuBarLayout()
-        if !fullScreen { playLaunchPulse() }
+        if !fullScreen && !reduceMotion {
+            pulseTask = Self.launchPulseTask { [weak self] active in self?.launchPulse = active }
+        }
         if !geometry.isFloating { tray.attach(self) }
         activitiesChanged()
     }
@@ -269,7 +274,8 @@ final class IslandController: TrayHost {
         // A call with nothing else playing still shows the compact island so its privacy dots are visible.
         // While Siri listens the island steps back to exactly the hardware notch, and the glow traces it;
         // the activity returns when Siri is done.
-        let live = (hub.primary != nil || !hub.compactPrivacyUsage.isEmpty) && !hub.siriListening
+        let live = VoiceAssistant.showsCompactActivity(privacy: hub.compactPrivacyUsage, hasActivity: kind != nil,
+                                                      glow: hub.siriListening)
         if live != machine.hasLiveActivity {
             send(.activityChanged(isLive: live))
             refreshMenuBarLayout()   // starts/stops periodic re-measuring
@@ -429,6 +435,7 @@ final class IslandController: TrayHost {
         if case .selectTab = input { updateExpandedHeight() }
         if case .filesDropped = input { updateExpandedHeight() }
         updateMouseHandling()
+        if next.canPresentCaptureStart { hub.deliverPendingCapture() }
     }
 
     private func apply(_ effect: IslandEffect) {
@@ -521,14 +528,21 @@ final class IslandController: TrayHost {
         }
     }
 
-    private func playLaunchPulse() {
-        guard !reduceMotion else { return }
+    static func launchPulseTask(_ setActive: @escaping @MainActor (Bool) -> Void) -> Task<Void, Never> {
         Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(400))
-            withAnimation(.spring(response: 0.35, dampingFraction: 0.7)) { launchPulse = true }
-            try? await Task.sleep(for: .milliseconds(600))
-            withAnimation(.spring(response: 0.4, dampingFraction: 0.9)) { launchPulse = false }
+            do {
+                try await Task.sleep(for: .milliseconds(400))
+                withAnimation(.spring(response: 0.35, dampingFraction: 0.7)) { setActive(true) }
+                try await Task.sleep(for: .milliseconds(600))
+                withAnimation(.spring(response: 0.4, dampingFraction: 0.9)) { setActive(false) }
+            } catch { return }
         }
+    }
+
+    private func stopLaunchPulse() {
+        pulseTask?.cancel()
+        pulseTask = nil
+        launchPulse = false
     }
 
     // MARK: Event sources
@@ -611,18 +625,9 @@ final class IslandController: TrayHost {
             let sign: CGFloat = e.isDirectionInvertedFromDevice ? 1 : -1   // dy > 0 = fingers moving down
             let consumed: Bool = MainActor.assumeIsolated {
                 guard let self else { return false }
-                // In the Menu Bar tab two-finger scrolling belongs to the icon list (review decision #1).
-                let listScrolls: Bool
-                if case let .expanded(_, tab) = self.presentation { listScrolls = [.menuBar, .notes, .audio].contains(tab) } else { listScrolls = false }
-                let shelfScrolls: Bool
-                if case .expanded(_, .shelf) = self.presentation,
-                   let region = self.shelfScrollRegion, region.window === e.window {
-                    shelfScrolls = region.bounds.contains(region.convert(e.locationInWindow, from: nil))
-                } else {
-                    shelfScrolls = false
-                }
                 if phase == .began {
-                    self.scrollOwned = e.window === self.panel && self.pointerOverIsland && !listScrolls && !shelfScrolls
+                    self.scrollOwned = e.window === self.panel && self.pointerOverIsland &&
+                        !self.scrollRegions.handles(self.presentation, location: e.locationInWindow, window: e.window)
                 }
                 guard self.scrollOwned else { return false }
                 self.send(.scroll(dx: e.scrollingDeltaX * sign, dy: e.scrollingDeltaY * sign, phase: phase))
@@ -662,6 +667,7 @@ final class IslandController: TrayHost {
                                         object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+                if self?.reduceMotion == true { self?.stopLaunchPulse() }
             }
         })
         // Space switches (three-finger swipe) and app switches: wait until the transition has settled,
@@ -698,6 +704,8 @@ final class IslandController: TrayHost {
     /// Removes every monitor, observer, timer and the private space, and breaks the panel ↔ controller cycle.
     /// The app delegate calls this when the notched display goes away (Codex review M1 #9, #10).
     func shutdown() {
+        stopLaunchPulse()
+        panel.orderOut(nil)
         cancelDrop(abandonIntake: true)
         monitors.forEach(NSEvent.removeMonitor)
         monitors.removeAll()
@@ -713,13 +721,13 @@ final class IslandController: TrayHost {
         sticky?.invalidate()
         sticky = nil
         tray.detach()   // the hub (and its timers) keeps running
-        panel.orderOut(nil)
         panel.contentView = nil
     }
 
     func setFullScreen(_ full: Bool) {
         guard full != machine.isFullScreen else { return }
         if full {
+            stopLaunchPulse()
             panel.ignoresMouseEvents = true
             panel.orderOut(nil)
             cancelDrop(abandonIntake: true)
@@ -730,6 +738,7 @@ final class IslandController: TrayHost {
         transitionHitSpec = nil
         if !full {
             panel.orderFrontRegardless()
+            hub.deliverPendingCapture()
             updateMouseHandling()
         }
     }

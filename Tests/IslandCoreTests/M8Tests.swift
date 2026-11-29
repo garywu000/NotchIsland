@@ -194,3 +194,18 @@ struct M8Tests {
         #expect(try AppSettings.decode(JSONEncoder().encode(settings)) == settings)
     }
 }
+
+@Test func firstPermissionRequestAfterCompletionStartsAFreshRun() throws {
+    let start = Date(timeIntervalSince1970: 1000)
+    var board = AgentBoard()
+    var event = AgentEvent(kind: .codex, sessionID: "sample", state: .done)
+    board.apply(event, now: start)
+    event.state = .needsInput
+    board.apply(event, now: start.addingTimeInterval(600))
+    event.state = .working
+    board.apply(event, now: start.addingTimeInterval(602))
+    event.state = .done
+    let finished = board.apply(event, now: start.addingTimeInterval(605))
+    let result = try #require(finished)
+    #expect(AgentFormat.finished(result) == "Done · 5s")
+}

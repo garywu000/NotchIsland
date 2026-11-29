@@ -62,6 +62,7 @@ final class SettingsWindow {
 }
 
 struct SettingsView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var store: SettingsStore
     let hub: ActivityHub
     let router: SettingsRouter?
@@ -645,7 +646,7 @@ struct SettingsView: View {
     private func scrollToTargetIfNeeded(proxy: ScrollViewProxy) {
         guard let section = router?.targetSection else { return }
         DispatchQueue.main.async {
-            withAnimation(.easeInOut(duration: 0.2)) {
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
                 proxy.scrollTo(section, anchor: .top)
             }
         }

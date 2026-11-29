@@ -111,6 +111,13 @@ public struct IslandStateMachine: Sendable {
                           expandedHeight: expandedHeight)
     }
 
+    /// Capture starts wait for a usable surface and their turn behind higher-priority notices.
+    public var canPresentCaptureStart: Bool {
+        guard !isFullScreen, presentation != .dropTarget, !disabledPopups.contains(TransientKind.privacy.rawValue) else { return false }
+        guard let currentTransient else { return true }
+        return currentTransient.kind != .privacy && currentTransient.kind.tier <= TransientKind.privacy.tier
+    }
+
     private var rest: IslandPresentation {
         hasLiveActivity && !isFullScreen ? .compact : .idle
     }
@@ -285,6 +292,7 @@ public struct IslandStateMachine: Sendable {
     }
 
     private mutating func close() -> [IslandEffect] {
+        gesture = nil
         currentTransient = nil
         pendingBluetooth = nil
         presentation = rest
@@ -294,6 +302,7 @@ public struct IslandStateMachine: Sendable {
     }
 
     private mutating func open(_ mode: OpenMode) -> [IslandEffect] {
+        gesture = nil
         currentTransient = nil
         pendingBluetooth = nil
         presentation = .expanded(mode, lastTab)

@@ -54,15 +54,16 @@ enum CaptureMapping {
     /// System services such as corespeechd and historicalaudiod briefly report running input with no
     /// device whenever any sound plays; without a running physical microphone that is not mic use.
     static func hasUnattributedInput(_ processes: [CaptureProcess], ownPID: Int32,
-                                     physicalInputRunning: Bool? = nil) -> Bool {
-        processes.contains { process in
-            guard process.runningInput, process.pid != ownPID else { return false }
-            if process.inputTransports.contains(where: isPhysicalInput) { return process.pid <= 0 }
-            guard physicalInputRunning != false else { return false }
-            return process.inputTransports.isEmpty || process.inputTransports.contains {
-                $0 != kAudioDeviceTransportTypeVirtual
+                                     physicalInputRunning: @autoclosure () -> Bool? = nil) -> Bool {
+        var ambiguous = false
+        for process in processes where process.runningInput && process.pid != ownPID {
+            if process.inputTransports.contains(where: isPhysicalInput) {
+                if process.pid <= 0 { return true }
+            } else if process.inputTransports.isEmpty || process.inputTransports.contains(where: { $0 != kAudioDeviceTransportTypeVirtual }) {
+                ambiguous = true
             }
         }
+        return ambiguous && physicalInputRunning() != false
     }
 
     /// `appleSigned` vouches for a process that claims to be Siri (Codex review r1 #2): a bundle identifier alone
@@ -127,16 +128,11 @@ struct MicrophoneVolumeRecovery {
 
     func mute(uid: String, volume: Float, write: (Float) -> Bool) -> Bool {
         guard volume > 0 else { return volume == 0 }
-        guard write(0) else { return false }
         var records = saved
         records[uid] = volume
-        if persist(records) { return true }
-        // Avoid leaving a device muted without a durable recovery record.
-        if write(volume) {
-            records.removeValue(forKey: uid)
-            _ = persist(records)
-        }
-        return false
+        // A device can disconnect after accepting zero but before readback. Journal first.
+        guard persist(records) else { return false }
+        return write(0)
     }
 
     func restore(uid: String, currentVolume: Float?, write: (Float) -> Bool) -> Bool {
@@ -338,6 +334,16 @@ public final class PrivacyMonitor {
 
     public func stop() {
         started = false
+        gateTick?.cancel()
+        gateTick = nil
+        gate = CaptureStartGate()
+        sample = nil
+        liveUsage = .none
+        usage = .none
+        mirrorSnapshot = nil
+        microphoneMuteState = .unknown
+        canMuteMicrophone = false
+        monitoringDegraded = false
         activeVolumeMuteUID = nil
         restoreConnectedVolumes()
         input = 0
@@ -634,7 +640,10 @@ public final class PrivacyMonitor {
         } else if let uid, isSettable(id, Self.volume), let volume = audioRead(id, Self.volume, Float(0)) {
             if muted {
                 success = recovery.mute(uid: uid, volume: volume) { writeVolume(id, $0) }
-                if recovery.saved[uid] != nil { activeVolumeMuteUID = uid }
+                if success { activeVolumeMuteUID = uid } else {
+                    activeVolumeMuteUID = nil
+                    restoreVolume(id)
+                }
             } else { success = volume > 0 }
         }
         refresh()

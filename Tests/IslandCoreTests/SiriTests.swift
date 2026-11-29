@@ -6,6 +6,14 @@ struct SiriBackendTests {
     let siri = CaptureApp(pid: 1, bundleID: "com.apple.CoreSpeech", name: "corespeechd")
     let zoom = CaptureApp(pid: 2, bundleID: "us.zoom.xos", name: "Zoom")
 
+    @Test func realCaptureRemainsCompactDuringSiriGlow() {
+        for usage in [PrivacyUsage(microphoneApps: [zoom]), PrivacyUsage(cameraOn: true), PrivacyUsage(screenRecording: true)] {
+            #expect(VoiceAssistant.showsCompactActivity(privacy: usage, hasActivity: false, glow: true))
+        }
+        #expect(!VoiceAssistant.showsCompactActivity(privacy: .none, hasActivity: true, glow: true))
+        #expect(VoiceAssistant.showsCompactActivity(privacy: .none, hasActivity: true, glow: false))
+    }
+
     @Test(arguments: [
         ("com.apple.CoreSpeech", true), ("com.apple.CoreSpeechD", true), ("COM.APPLE.SIRI", true),
         ("com.apple.assistantd", true), ("com.apple.Siri.SiriUIService", true),
@@ -188,13 +196,14 @@ struct SiriBackendTests {
     @Test func nameLearnedDuringTheWaitIsAnnouncedOnce() {
         var gate = CaptureStartGate()
         _ = gate.observe(PrivacyUsage(microphoneApps: [siri], microphoneInUseUnattributed: true), at: 0)
-        // Siri is listening, an unnamed start arrives, then macOS names Zoom: Zoom is announced, once.
+        let named = PrivacyUsage(microphoneApps: [siri, zoom], microphoneInUseUnattributed: true)
+        #expect(gate.observe(named, at: 0.3)?.presentationUsage.microphoneApps == [zoom])
+        #expect(gate.observe(named, at: 0.4) == nil)
         var gate2 = CaptureStartGate()
         _ = gate2.observe(anon, at: 0)
         let alert = gate2.observe(PrivacyUsage(microphoneApps: [zoom]), at: 0.3)
         #expect(alert?.usage.microphoneApps == [zoom])
         #expect(gate2.tick(at: 1) == nil)
-        _ = gate
     }
 
     @Test func zoomStoppingBeforeDeliveryIsStillAnnounced() {
@@ -203,6 +212,18 @@ struct SiriBackendTests {
         let alert = gate.observe(PrivacyUsage(microphoneApps: [zoom]), at: 0.1)
         #expect(alert?.usage.microphoneApps == [zoom])
         #expect(gate.observe(.none, at: 0.2) == nil)
+    }
+
+    @Test func endedDevicesSurviveUntilThePopupIsDelivered() {
+        var gate = CaptureStartGate()
+        _ = gate.observe(PrivacyUsage(microphoneInUseUnattributed: true), at: 0)
+        _ = gate.observe(PrivacyUsage(cameraOn: true, cameraLikelyApp: zoom), at: 0.1)
+        _ = gate.observe(.none, at: 0.2)
+        let usage = gate.tick(at: 0.5)?.presentationUsage
+        #expect(usage?.microphoneOn == true)
+        #expect(usage?.cameraOn == true)
+        #expect(usage?.cameraLikelyApp == zoom)
+        #expect(gate.tick(at: 1) == nil)
     }
 
     @Test func cameraDuringTheWaitJoinsOnePopUp() {

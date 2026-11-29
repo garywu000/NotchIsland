@@ -158,9 +158,14 @@ public enum NowPlayingLine {
             artwork = (obj["artwork"] as? String).flatMap { Data(base64Encoded: $0) }
             tint = artwork.flatMap(ArtworkTint.average(of:))
         }
+        // Live streams can supply sentinel durations outside the countdown's representable range.
+        let duration = (obj["duration"] as? Double).flatMap { seconds -> TimeInterval? in
+            guard seconds > 0, Int(exactly: seconds.rounded(.down)) != nil else { return nil }
+            return seconds
+        }
         let info = NowPlayingInfo(
             title: title, artist: artist, album: obj["album"] as? String ?? "",
-            duration: (obj["duration"] as? Double).flatMap { $0 > 0 ? $0 : nil },
+            duration: duration,
             elapsed: obj["elapsed"] as? Double ?? 0,
             elapsedTimestamp: Date(timeIntervalSince1970: obj["timestamp"] as? Double ?? Date().timeIntervalSince1970),
             isPlaying: (obj["playing"] as? Bool) ?? ((obj["playing"] as? Int) == 1),
