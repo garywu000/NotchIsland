@@ -149,6 +149,12 @@ struct SettingsView: View {
                 }
                 .id(SettingsSection.privacy)
 
+                Section("Siri") {
+                    Toggle("Glow while Siri is listening", isOn: $store.value.siriGlowEnabled)
+                    Text("Say \u{201C}Hey Siri, start a 10 minute timer in Notch Island\u{201D}, or pause, resume, cancel and check it the same way. Plain \u{201C}set a timer\u{201D} stays with Apple\u{2019}s Clock. The same actions are in Shortcuts and Spotlight.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+
                 Section("Quick Controls") {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("Show in Now tab")

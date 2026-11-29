@@ -127,6 +127,8 @@ final class DebugBridge {
         case "stats-sample": island.hub.systemStats.injectSample(parts.last == "on")
         case "render-m8":   // off-screen QA render (works with the display asleep): ~/Library/Caches/NotchIsland/render-m8.png
             renderM8()
+        case "render-siri":   // listening glow on light/dark backdrops: ~/Library/Caches/NotchIsland/render-siri-<n>.png
+            renderSiri()
         case "render-busy":   // busy Now tab scenarios with sample data: ~/Library/Caches/NotchIsland/render-busy-<n>.png
             renderBusy()
         case "routes-sample":   // routes-sample:on|off — sample outputs for the player's AirPlay menu
@@ -168,6 +170,26 @@ final class DebugBridge {
             island.hub.sampleNowPlaying = nil
             island.hub.privacy.injectSample(nil)
             island.hub.quickControls.injectSample(false)
+        case "siri-notch":   // siri-notch <bottom radius> <top flare> [outset] [arc|cont]: fit the bare-notch glow to this Mac's notch
+            guard parts.count >= 3, let r = Double(parts[1]), let f = Double(parts[2]),
+                  (0...20).contains(r), (0...10).contains(f) else { return }
+            let o = parts.count > 3 ? Double(parts[3]) ?? 2 : island.hub.hardwareNotchOutset
+            guard (0...8).contains(o) else { return }
+            let continuous = parts.count > 4 ? parts[4] == "cont" : island.hub.hardwareNotchContinuous
+            UserDefaults.standard.set(continuous, forKey: "SiriNotchContinuous")
+            island.hub.hardwareNotchContinuous = continuous
+            UserDefaults.standard.set(r, forKey: "SiriNotchBottomRadius")
+            UserDefaults.standard.set(f, forKey: "SiriNotchTopFlare")
+            UserDefaults.standard.set(o, forKey: "SiriNotchOutset")
+            island.hub.hardwareNotchRadius = r
+            island.hub.hardwareNotchFlare = f
+            island.hub.hardwareNotchOutset = o
+        case "siri-sample":   // siri-sample on|off|live: forces the listening glow
+            switch parts.dropFirst().first {
+            case "on": island.hub.siriSample = true
+            case "off": island.hub.siriSample = false
+            default: island.hub.siriSample = nil
+            }
         case "timer": island.hub.startTimer(parts.count > 1 ? Double(parts[1]) ?? 300 : 300)
         case "timer-cancel": island.hub.cancelTimer()
         case "timer-pause": island.hub.pauseResumeTimer()
@@ -316,6 +338,67 @@ final class DebugBridge {
         let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("NotchIsland")
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         try? png.write(to: dir.appendingPathComponent("render-m8.png"))
+    }
+
+    /// The Siri listening glow frozen at three moments, around the bare notch and the compact island, on a light
+    /// and a dark page. The dashed line marks where Siri's own orb begins (about 40 pt below the notch).
+    private func renderSiri() {
+        let notch = CGSize(width: 185, height: 32)
+        // (title, page, width, bottom radius, ear radius, still, muted, floating)
+        let scenarios: [(String, Color, CGFloat, CGFloat, CGFloat, Bool, Bool, Bool)] = [
+            ("Bare notch · light page", .white, notch.width, 8, 4, false, false, false),
+            ("Bare notch · dark page", Color(white: 0.11), notch.width, 8, 4, false, false, false),
+            ("Compact island · light page", .white, 290, 12, 6, false, false, false),
+            ("Compact island · dark page", Color(white: 0.11), 290, 12, 6, false, false, false),
+            ("Compact island · microphone muted", .white, 290, 12, 6, false, true, false),
+            ("Compact island · Reduce Motion", Color(white: 0.11), 290, 12, 6, true, false, false),
+            ("Floating pill (display without a notch)", Color(white: 0.11), 290, 16, 0, false, false, true),
+        ]
+        let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("NotchIsland")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        for (index, scenario) in scenarios.enumerated() {
+            let (title, page, width, radius, ear, still, muted, floating) = scenario
+            let bare = width == notch.width
+            let fill = IslandSilhouette(bottomRadius: radius, earRadius: ear, minBodyWidth: notch.width, minHeight: notch.height,
+                                        isFloating: floating)
+            let shape = bare
+                ? AnyShape(ContinuousNotchOutline(size: CGSize(width: notch.width + 4, height: notch.height + 2), bottomRadius: 12))
+                : AnyShape(IslandSilhouette(bottomRadius: radius, earRadius: ear, minBodyWidth: notch.width, minHeight: notch.height,
+                                            isFloating: floating, hardwareEdge: true))
+            let dark = page != .white
+            let view = VStack(alignment: .leading, spacing: 8) {
+                Text(title).font(.system(size: 12, weight: .semibold)).foregroundStyle(dark ? .white : .black)
+                HStack(spacing: 16) {
+                    ForEach([0.5, 1.4, 2.2], id: \.self) { t in
+                        ZStack(alignment: .top) {
+                            page
+                            Rectangle().fill(dark ? Color(white: 0.2) : Color(white: 0.93)).frame(height: notch.height)
+                            Rectangle().stroke(style: StrokeStyle(lineWidth: 1, dash: [4, 3])).fill(.gray)
+                                .frame(height: 1).offset(y: notch.height + 40)
+                            fill.fill(.black)
+                                .background { SiriGlowLayer(part: .halo, shape: shape, active: true, muted: muted, edgeAnchored: !floating, reduceMotion: still, frozenTime: t) }
+                                .overlay(alignment: .trailing) {   // compact island with something playing
+                                    if width > notch.width {
+                                        Capsule().fill(.white.opacity(0.8)).frame(width: 18, height: 10).padding(.trailing, 22)
+                                    }
+                                }
+                                .overlay { SiriGlowLayer(part: .rim, shape: shape, active: true, muted: muted, edgeAnchored: !floating, reduceMotion: still, frozenTime: t) }
+                                .frame(width: width + 2 * ear, height: notch.height)
+                                .offset(y: floating ? notch.height + 6 : 0)
+                        }
+                        .frame(width: 360, height: 110)
+                        .clipped()
+                    }
+                }
+            }
+            .padding(16)
+            .background(Color(white: dark ? 0.05 : 0.85))
+            let renderer = ImageRenderer(content: view)
+            renderer.scale = 2
+            guard let image = renderer.nsImage, let tiff = image.tiffRepresentation,
+                  let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) else { continue }
+            try? png.write(to: dir.appendingPathComponent("render-siri-\(index + 1).png"))
+        }
     }
 
     /// The Now tab as it lays out when several things happen at once, from sample data only (no

@@ -17,6 +17,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public var clipboardExcludedBundleIDs: Set<String> = ["com.agilebits.onepassword7", "com.agilebits.onepassword-osx", "com.1password.1password", "com.bitwarden.desktop", "com.bitwarden.desktop.app", "com.apple.keychainaccess", "com.apple.Passwords"]
     public var agentsEnabled = true
     public var systemStatsEnabled = true
+    public var siriGlowEnabled: Bool = true
     public var activityAPIEnabled: Bool = true
     public var screenshotsEnabled: Bool = true
     public var screenshotTidyDays: Int = 7
@@ -47,7 +48,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public init() {}
 
     private enum CodingKeys: String, CodingKey {
-        case agentsEnabled, systemStatsEnabled
+        case agentsEnabled, systemStatsEnabled, siriGlowEnabled
         case cameraNotesConfig, cameraNotesAutoPromoteInMeetings, cameraNotesStayOpen, perAppVolumeEnabled, rememberAppLevels
         case privacyIndicatorEnabled, quickControls, focusShortcutName, keepAwakeDefaultMinutes
         case version, hoverDelay, disabledPopups, nowPlayingEnabled, onboardingCompleted, externalPillEnabled
@@ -69,6 +70,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
         clipboardExcludedBundleIDs = try c.decodeIfPresent(Set<String>.self, forKey: .clipboardExcludedBundleIDs) ?? clipboardExcludedBundleIDs
         agentsEnabled = try c.decodeIfPresent(Bool.self, forKey: .agentsEnabled) ?? agentsEnabled
         systemStatsEnabled = try c.decodeIfPresent(Bool.self, forKey: .systemStatsEnabled) ?? systemStatsEnabled
+        siriGlowEnabled = try c.decodeIfPresent(Bool.self, forKey: .siriGlowEnabled) ?? siriGlowEnabled
         activityAPIEnabled = try c.decodeIfPresent(Bool.self, forKey: .activityAPIEnabled) ?? activityAPIEnabled
         screenshotsEnabled = try c.decodeIfPresent(Bool.self, forKey: .screenshotsEnabled) ?? screenshotsEnabled
         screenshotTidyDays = try c.decodeIfPresent(Int.self, forKey: .screenshotTidyDays) ?? screenshotTidyDays

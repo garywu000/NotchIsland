@@ -30,6 +30,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if displaysChanged { syncWithDisplays() }
         }
         hub.checkDisplayVisibility = { [weak self] in self?.refreshVisibility() }
+        IslandIntents.hub = hub   // Siri / Shortcuts reach the timer through this
+        IslandShortcuts.updateAppShortcutParameters()   // tell Siri the phrases and timer lengths are current
         hub.start()
         syncWithDisplays()
         observers.append(NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
@@ -51,7 +53,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.delegate = self
         item.menu = menu
         statusItem = item
+        // macOS can launch the app in the background to run a Siri or Shortcuts action: don't open the welcome
+        // window and take focus then; it opens on the next normal launch or from the menu.
+        let backgroundLaunch = (notification.userInfo?[NSApplication.launchIsDefaultUserInfoKey] as? Bool) == false
+        if !settings.value.onboardingCompleted, !backgroundLaunch { openOnboarding() }
+    }
+
+    /// Opening the app again (Finder, Spotlight) while setup is unfinished shows the welcome window: covers the
+    /// case where Siri or Shortcuts started the app in the background first (Codex review r2 #9).
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         if !settings.value.onboardingCompleted { openOnboarding() }
+        return true
     }
 
     func applicationWillTerminate(_ notification: Notification) {

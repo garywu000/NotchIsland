@@ -260,14 +260,16 @@ final class IslandController: TrayHost {
     func activitiesChanged() {
         let kind = hub.primary?.kind
         // Layout depends on the activity, and on privacy dots (they need a wider right wing).
-        let privacyEmpty = hub.privacyUsage.isEmpty
+        let privacyEmpty = hub.compactPrivacyUsage.isEmpty
         if kind != lastPrimaryKind || privacyEmpty != lastPrivacyEmpty {
             lastPrimaryKind = kind
             lastPrivacyEmpty = privacyEmpty
             applyMeasuredStyle()
         }
         // A call with nothing else playing still shows the compact island so its privacy dots are visible.
-        let live = hub.primary != nil || !hub.privacyUsage.isEmpty
+        // While Siri listens the island steps back to exactly the hardware notch, and the glow traces it;
+        // the activity returns when Siri is done.
+        let live = (hub.primary != nil || !hub.compactPrivacyUsage.isEmpty) && !hub.siriListening
         if live != machine.hasLiveActivity {
             send(.activityChanged(isLive: live))
             refreshMenuBarLayout()   // starts/stops periodic re-measuring
@@ -762,7 +764,7 @@ final class IslandController: TrayHost {
             let tightRight = right.map { $0 - g.notchRect.maxX - 2 } ?? 44
             // Kept symmetric like Apple's island: both wings shrink to what the right side allows.
             let t = min(28, tightRight, leftRoom)
-            if hub.privacyUsage.isEmpty, t >= 19 { return .wings(leading: t, trailing: t) }
+            if hub.compactPrivacyUsage.isEmpty, t >= 19 { return .wings(leading: t, trailing: t) }
         }
         return effectiveStyle(g.compactStyle(leftMaxX: leftMaxX, rightMinX: right))
     }

@@ -104,7 +104,10 @@ public struct PrivacyStartThrottle: Sendable {
 
     public init() {}
 
-    public mutating func update(_ usage: PrivacyUsage, at time: TimeInterval) -> PrivacyStart? {
+    /// Siri's own listening is left out: the user just invoked it (the island glows instead), and it must not
+    /// hide another app that starts using the microphone while Siri is listening.
+    public mutating func update(_ observed: PrivacyUsage, at time: TimeInterval) -> PrivacyStart? {
+        let usage = VoiceAssistant.withoutAssistant(observed)
         let mic = usage.microphoneOn && !previous.microphoneOn && (lastMicrophone.map { time - $0 >= 10 } ?? true)
         let camera = usage.cameraOn && !previous.cameraOn && (lastCamera.map { time - $0 >= 10 } ?? true)
         previous = usage

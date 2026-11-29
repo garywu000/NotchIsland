@@ -13,6 +13,23 @@ struct IslandRootView: View {
         let shape = IslandSilhouette(bottomRadius: d.bottomRadius, earRadius: d.earRadius,
                                      minBodyWidth: geometry.notchRect.width, minHeight: geometry.notchRect.height,
                                      isFloating: geometry.isFloating, hardwareTolerance: 0.5 / displayScale)
+        // The glow always traces the outline, even when the shell is hidden behind the hardware notch.
+        // On the bare notch it follows the hardware's own curves, so the rim sits exactly on the glass edge.
+        let bare = presentation == .idle
+        let outset = geometry.isFloating ? 0 : controller.hub.hardwareNotchOutset
+        let hub = controller.hub
+        let notchSize = CGSize(width: geometry.notchRect.width + 2 * outset, height: geometry.notchRect.height + outset)
+        let glowShape = bare && !geometry.isFloating && hub.hardwareNotchContinuous
+            ? AnyShape(ContinuousNotchOutline(size: notchSize, bottomRadius: hub.hardwareNotchRadius))
+            : AnyShape(IslandSilhouette(bottomRadius: bare ? hub.hardwareNotchRadius : d.bottomRadius,
+                                        earRadius: bare ? hub.hardwareNotchFlare : d.earRadius,
+                                        minBodyWidth: bare ? notchSize.width : geometry.notchRect.width,
+                                        minHeight: bare ? notchSize.height : geometry.notchRect.height,
+                                        isFloating: geometry.isFloating, hardwareEdge: true))
+        // Only on the closed island: an open card or a pop-up would carry the ring down towards Siri's orb.
+        let closed = presentation == .idle || presentation == .compact
+        let siriListening = controller.hub.siriListening
+        let siriMuted = controller.hub.privacy.usage.microphoneMuted
         // A rim along a wing at camera height draws a grey ledge against the black hardware.
         let lifted = geometry.isFloating || d.frame.height > geometry.notchRect.height
         let offsetX = d.frame.midX - geometry.notchRect.midX           // panel is centred on the notch
@@ -39,6 +56,9 @@ struct IslandRootView: View {
                 .fill(.black)
                 // Cast from the opaque outline so media updates do not invalidate the shadow.
                 .shadow(color: .black.opacity(presentation.isExpanded ? 0.45 : 0), radius: 18, y: 8)
+                // Siri listening: a halo behind the shell (traced around the hardware notch too, where the
+                // shell itself is hidden) and a rim on top of it.
+                .background { SiriGlowLayer(part: .halo, shape: glowShape, active: siriListening, muted: siriMuted, hidden: !closed, edgeAnchored: !geometry.isFloating, reduceMotion: controller.reduceMotion) }
                 .overlay(alignment: .top) {
                     ZStack(alignment: .top) {
                         // Keep the rim below the camera glass. A flat stroke avoids
@@ -53,6 +73,7 @@ struct IslandRootView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                     .clipShape(shape)
                 }
+                .overlay { SiriGlowLayer(part: .rim, shape: glowShape, active: siriListening, muted: siriMuted, hidden: !closed, edgeAnchored: !geometry.isFloating, reduceMotion: controller.reduceMotion) }
                 // Height (and corner radii) on the vertical spring…
                 .frame(height: height)
                 .animation(controller.motion.vertical, value: d.frame.height)
@@ -442,7 +463,7 @@ private struct CompactActivity: View {
     var body: some View {
         let style = controller.machine.compactStyle
         let notchWidth = controller.geometry.notchRect.width
-        let usage = controller.hub.privacyUsage
+        let usage = controller.hub.compactPrivacyUsage
         switch controller.hub.primary {
         case let .nowPlaying(info)?: NowPlayingCompactView(info: info, style: style, notchWidth: notchWidth) { dots(usage) }
         case let .timer(info)?: TimerCompactView(info: info, style: style, notchWidth: notchWidth) { dots(usage) }

@@ -75,6 +75,7 @@ public struct MeetingDetector: Sendable {
     public init() {}
     public mutating func evaluate(event: CalendarEventInfo?, privacy: PrivacyUsage, now: Date, uptime: TimeInterval,
                                   leadMinutes: Int = 5, cooldownSeconds: TimeInterval = 30) -> MeetingContext {
+        let privacy = VoiceAssistant.withoutAssistant(privacy)   // asking Siri something is not a call
         let meeting = event.flatMap { e in
             e.joinURL != nil && e.end > now && e.start <= now.addingTimeInterval(Double(leadMinutes) * 60) ? e : nil
         }
@@ -84,7 +85,8 @@ public struct MeetingDetector: Sendable {
         }
         let activeNow = known != nil || (privacy.cameraOn && privacy.microphoneOn)
         if activeNow {
-            lastCall = known ?? privacy.microphoneApps.first ?? privacy.cameraLikelyApp
+            lastCall = known ?? privacy.microphoneApps.first
+                ?? privacy.cameraLikelyApp.flatMap { VoiceAssistant.isAssistant($0) ? nil : $0 }
             lastCallAt = uptime
         }
         let call = activeNow || (lastCallAt.map { uptime >= $0 && uptime - $0 < cooldownSeconds } ?? false)

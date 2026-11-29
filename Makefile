@@ -1,5 +1,6 @@
 .PHONY: build test app install run spike-rebuild spike-nowplaying spike-menubar spike-press spike-keys spike-keys-swallow spike-focus clean
 
+LSREGISTER := /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
 SPIKE_APP := dist/NotchIslandSpikeLab.app
 OUT := $(CURDIR)/docs/spikes/out
 # Runs the SpikeLab app as its own process (so the Accessibility grant belongs to it) and shows its output.
@@ -58,4 +59,8 @@ clean:
 install: app
 	-pkill -x NotchIsland
 	ditto dist/NotchIsland.app /Applications/NotchIsland.app
+	# Siri, Spotlight and Shortcuts read one registered copy per bundle ID: drop the build copy's registration
+	# (it would otherwise shadow the installed app) and re-register the installed one.
+	-$(LSREGISTER) -u "$(CURDIR)/dist/NotchIsland.app"
+	$(LSREGISTER) -f /Applications/NotchIsland.app
 	open /Applications/NotchIsland.app

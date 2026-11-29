@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import Security
 import CoreAudio
 import CoreMediaIO
 import CoreMedia
@@ -64,21 +65,45 @@ enum CaptureMapping {
         }
     }
 
+    /// `appleSigned` vouches for a process that claims to be Siri (Codex review r1 #2): a bundle identifier alone
+    /// must not earn the Siri exemption from microphone reporting.
     static func microphoneApps(_ processes: [CaptureProcess], ownPID: Int32,
+                               appleSigned: (Int32) -> Bool,
                                resolve: (Int32) -> CaptureApp?) -> [CaptureApp] {
         var apps: [Int32: CaptureApp] = [:]
         for process in processes where process.runningInput && process.inputTransports.contains(where: isPhysicalInput) && process.pid != ownPID && process.pid > 0 {
             let resolved = resolve(process.pid)
             let bundle = resolved?.bundleID ?? process.bundleID
             let name = resolved?.name
-            apps[process.pid] = CaptureApp(pid: process.pid, bundleID: bundle,
+            var app = CaptureApp(pid: process.pid, bundleID: bundle,
                 name: name.flatMap { $0 == "Unknown app" || $0.isEmpty ? nil : $0 } ?? bundle ?? "Unknown app")
+            if VoiceAssistant.isAssistant(app) {
+                if appleSigned(process.pid) {
+                    app.name = VoiceAssistant.displayName
+                } else {
+                    // Claims an Apple speech identity without Apple's signature: report it like any app.
+                    app.bundleID = bundle.map { "unverified." + $0 }
+                }
+            }
+            apps[process.pid] = app
         }
         return apps.values.sorted { $0.pid < $1.pid }
     }
 
+    /// Whether the running process is Apple's code. Checked each time (no per-pid cache: a pid can be reused), and only
+    /// for processes claiming a Siri bundle ID, which are few and only while capturing.
+    static func isAppleSigned(pid: Int32) -> Bool {
+        var code: SecCode?
+        var requirement: SecRequirement?
+        guard SecCodeCopyGuestWithAttributes(nil, [kSecGuestAttributePid: pid] as CFDictionary, [], &code) == errSecSuccess,
+              SecRequirementCreateWithString("anchor apple" as CFString, [], &requirement) == errSecSuccess,
+              let code, let requirement else { return false }
+        return SecCodeCheckValidity(code, [], requirement) == errSecSuccess
+    }
+
     static func likelyCameraApp(cameraOn: Bool, microphoneApps: [CaptureApp], frontmost: CaptureApp?) -> CaptureApp? {
         guard cameraOn else { return nil }
+        let microphoneApps = microphoneApps.filter { !VoiceAssistant.isAssistant($0) }   // Siri never holds the camera
         if microphoneApps.count == 1 { return microphoneApps[0] }
         let known = MeetingDetector.knownCallBundleIDs.union(["com.apple.photobooth", "com.apple.quicktimeplayerx", "com.obsproject.obs-studio"])
         guard let frontmost, let id = frontmost.bundleID?.lowercased(), known.contains(id) else { return nil }
@@ -267,7 +292,9 @@ public final class PrivacyMonitor {
     @ObservationIgnored public var onChange: (() -> Void)?
     @ObservationIgnored private let starts = AsyncStream<TransientEvent>.makeStream()
     public var events: AsyncStream<TransientEvent> { starts.stream }
-    @ObservationIgnored private var throttle = PrivacyStartThrottle()
+    /// Which capture starts get a pop-up (Siri never does, and never hides another app's).
+    @ObservationIgnored private var gate = CaptureStartGate()
+    @ObservationIgnored private var gateTick: DispatchWorkItem?
     @ObservationIgnored private var liveUsage = PrivacyUsage.none
     @ObservationIgnored private var sample: PrivacyUsage?
     @ObservationIgnored private var audioSystem: [UInt32: AudioPropertyListener] = [:]
@@ -493,7 +520,8 @@ public final class PrivacyMonitor {
             return CaptureProcess(pid: pid, bundleID: audioString(id, kAudioProcessPropertyBundleID),
                 runningInput: running, inputTransports: transports)
         }
-        let apps = CaptureMapping.microphoneApps(processes, ownPID: ProcessInfo.processInfo.processIdentifier) {
+        let apps = CaptureMapping.microphoneApps(processes, ownPID: ProcessInfo.processInfo.processIdentifier,
+                                                 appleSigned: CaptureMapping.isAppleSigned(pid:)) {
             NSRunningApplication(processIdentifier: $0).map(Self.captureApp)
         }
         let shared = mirrorSnapshot.map { snapshot in
@@ -524,10 +552,28 @@ public final class PrivacyMonitor {
         if changedAvailability { onChange?() }
     }
 
+    private func scheduleGateTick() {
+        gateTick?.cancel()
+        gateTick = nil
+        guard let deadline = gate.deadline else { return }
+        let item = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if let event = self.gate.tick(at: ProcessInfo.processInfo.systemUptime) {
+                    self.starts.continuation.yield(.captureStarted(event))
+                }
+                self.scheduleGateTick()
+            }
+        }
+        gateTick = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + max(0.01, deadline - ProcessInfo.processInfo.systemUptime), execute: item)
+    }
+
     private func publish(_ value: PrivacyUsage) {
         guard usage != value else { return }
         usage = value
-        if let event = throttle.update(value, at: ProcessInfo.processInfo.systemUptime) { starts.continuation.yield(.captureStarted(event)) }
+        if let event = gate.observe(value, at: ProcessInfo.processInfo.systemUptime) { starts.continuation.yield(.captureStarted(event)) }
+        scheduleGateTick()
         onChange?()
     }
 

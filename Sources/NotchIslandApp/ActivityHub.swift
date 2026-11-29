@@ -46,6 +46,46 @@ final class ActivityHub {
         if meetingSample == true { return .init(microphoneApps: [sampleCall], cameraOn: true, cameraLikelyApp: sampleCall) }
         return privacy.usage
     }
+    /// What the closed island shows dots for: Siri's listening is left out, so asking Siri something doesn't
+    /// push the island out of the notch (the glow shows it instead; the Now tab still lists Siri).
+    var compactPrivacyUsage: PrivacyUsage {
+        var usage = VoiceAssistant.withoutAssistant(privacyUsage)
+        // Siri's speech service often holds the mic before macOS names it: while Siri is heard, that's Siri too.
+        if siriHeard { usage.microphoneInUseUnattributed = false }
+        return usage
+    }
+    /// The hardware notch's own curves, for the glow on the bare notch: bottom corner radius and the small
+    /// concave flare where it meets the top bezel. Calibrated by eye on this Mac (debug `siri-notch`).
+    var hardwareNotchRadius: CGFloat = UserDefaults.standard.object(forKey: "SiriNotchBottomRadius") as? CGFloat ?? 12
+    var hardwareNotchFlare: CGFloat = UserDefaults.standard.object(forKey: "SiriNotchTopFlare") as? CGFloat ?? 0
+    /// How far the glass edge sits outside the notch rectangle macOS reports (it reports the safe area, which is a
+    /// little smaller than the physical cut-out).
+    var hardwareNotchOutset: CGFloat = UserDefaults.standard.object(forKey: "SiriNotchOutset") as? CGFloat ?? 2
+    /// Continuous ("squircle") bottom corners instead of circular arcs with top flares.
+    var hardwareNotchContinuous: Bool = UserDefaults.standard.object(forKey: "SiriNotchContinuous") as? Bool ?? true
+    /// Siri holds the microphone (smoothed), whatever the glow setting.
+    var siriHeard: Bool { siriSample ?? siriHold.visible }
+    /// Siri holds the microphone and the user wants the island to glow for it.
+    /// Smoothed: short blips are ignored and short gaps bridged (`ListeningHold`), so the glow doesn't flicker.
+    var siriListening: Bool { siriSample ?? (settings.siriGlowEnabled && siriHold.visible) }
+    /// Debug bridge override for the glow (nil = live).
+    var siriSample: Bool? { didSet { changed() } }
+    private var siriHold = ListeningHold()
+    @ObservationIgnored private var siriRecheck: DispatchWorkItem?
+
+    private func updateSiriListening() {
+        let heard = VoiceAssistant.isListening(privacy.usage)
+        siriRecheck?.cancel()
+        siriRecheck = nil
+        let wasVisible = siriHold.visible
+        let delay = siriHold.update(listening: heard, at: ProcessInfo.processInfo.systemUptime)
+        // The closed island changes shape with Siri (bare notch while it listens).
+        if siriHold.visible != wasVisible { changed() }
+        guard let delay else { return }
+        let item = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.updateSiriListening() } }
+        siriRecheck = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + max(0.01, delay), execute: item)
+    }
     @ObservationIgnored private var controlObservers: [NSObjectProtocol] = []
     @ObservationIgnored private var appActivationObserver: NSObjectProtocol?
     @ObservationIgnored lazy var screenshots = ScreenshotService(shelf: shelf)
@@ -145,12 +185,13 @@ final class ActivityHub {
         privacy.onChange = { [weak self] in
             guard let self else { return }
             self.quickControls.refreshMicrophone()
+            self.updateSiriListening()
             self.changed()
         }
         camera.onCaptureStateChanged = { [weak self] running, uid in self?.privacy.setMirrorRunning(running, deviceUID: uid) }
         listen(privacy.events) { hub, event in
             guard hub.settings.privacyIndicatorEnabled else { return }
-            hub.island?.showTransient(event)
+            hub.island?.showTransient(event)   // CaptureStartGate already left Siri out
         }
         privacy.start()
         quickControls.refresh()
@@ -295,6 +336,7 @@ final class ActivityHub {
     func applySettings(_ value: AppSettings) {
         let previous = settings
         settings = value
+        if previous.siriGlowEnabled != value.siriGlowEnabled { changed() }
         agents.enabled = value.agentsEnabled
         if !value.systemStatsEnabled { systemStats.stop() }
         noteEditor.updateSharing(hideFromScreenShare: value.cameraNotesConfig.hideFromScreenShare)
@@ -340,8 +382,15 @@ final class ActivityHub {
 
     func send(_ command: MediaCommand) { nowPlaying?.send(command) }
 
-    func startTimer(_ duration: TimeInterval) {
-        let info = TimerInfo(endDate: Date().addingTimeInterval(duration), totalDuration: duration)
+    /// The island's timer, running or paused (Siri reads it).
+    var currentTimer: TimerInfo? {
+        if case let .timer(info)? = center.activities[.timer] { return info }
+        return nil
+    }
+
+    func startTimer(_ duration: TimeInterval, label: String = "") {
+        reconcileTimer()   // an expired timer gets its sound and pop-up first (Codex review r2 #7)
+        let info = TimerInfo(label: label, endDate: Date().addingTimeInterval(duration), totalDuration: duration)
         center.update(.timer(info), now: .now)
         timerFinish?.cancel()
         let item = DispatchWorkItem { [weak self] in
@@ -383,7 +432,7 @@ final class ActivityHub {
 
     /// A dispatch deadline doesn't advance during sleep; the timer's wall-clock end date does. Fire on the
     /// first tick (or wake) after the end date if the dispatch item hasn't yet (Codex review M2 r2 #2).
-    private func reconcileTimer() {
+    func reconcileTimer() {
         if case let .timer(info)? = center.activities[.timer], info.remaining(at: .now) <= 0 {
             timerFinished(info)
         }
@@ -409,8 +458,12 @@ final class ActivityHub {
         island?.showTransient(.timerFinished(label: label))
     }
 
+    /// "10 min", "1 hr 5 min"; seconds appear only when a timer isn't whole minutes ("30 sec", "1 min 30 sec").
     static func durationLabel(_ t: TimeInterval) -> String {
-        Duration.seconds(t).formatted(.units(allowed: [.hours, .minutes], width: .abbreviated))
+        let seconds = Int(t.rounded())
+        let units: Set<Duration.UnitsFormatStyle.Unit> = seconds % 60 == 0 || seconds >= 3600
+            ? [.hours, .minutes] : [.minutes, .seconds]
+        return Duration.seconds(seconds).formatted(.units(allowed: units, width: .abbreviated))
     }
 
     func join(_ url: URL) {

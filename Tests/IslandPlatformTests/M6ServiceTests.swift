@@ -18,17 +18,26 @@ import Testing
         CaptureProcess(pid: 14, bundleID: nil, runningInput: true, inputTransports: [kAudioDeviceTransportTypeVirtual]),
         CaptureProcess(pid: 15, bundleID: nil, runningInput: true, inputTransports: [kAudioDeviceTransportTypeAggregate, kAudioDeviceTransportTypeUnknown])
     ]
-    let apps = CaptureMapping.microphoneApps(processes, ownPID: 11) { $0 == 10 ? zoom : nil }
+    let apps = CaptureMapping.microphoneApps(processes, ownPID: 11, appleSigned: { _ in true }) { $0 == 10 ? zoom : nil }
     #expect(apps == [zoom, CaptureApp(pid: 12, bundleID: other.bundleID, name: "com.example.other")])
     #expect(CaptureMapping.hasUnattributedInput(processes, ownPID: 11))
     #expect(!CaptureMapping.hasUnattributedInput(Array(processes.dropLast()), ownPID: 11))
-    #expect(CaptureMapping.microphoneApps([processes[0]], ownPID: 11) { pid in
+    #expect(CaptureMapping.microphoneApps([processes[0]], ownPID: 11, appleSigned: { _ in true }) { pid in
         CaptureApp(pid: pid, bundleID: nil, name: "Unknown app")
     } == [CaptureApp(pid: 10, bundleID: "us.zoom.xos", name: "us.zoom.xos")])
     #expect(CaptureMapping.likelyCameraApp(cameraOn: false, microphoneApps: [zoom], frontmost: zoom) == nil)
     #expect(CaptureMapping.likelyCameraApp(cameraOn: true, microphoneApps: [other], frontmost: zoom) == other)
     #expect(CaptureMapping.likelyCameraApp(cameraOn: true, microphoneApps: apps, frontmost: zoom) == zoom)
     #expect(CaptureMapping.likelyCameraApp(cameraOn: true, microphoneApps: apps, frontmost: other) == nil)
+}
+
+@Test func siriMicrophoneDisplayName() {
+    let process = CaptureProcess(pid: 10, bundleID: "com.apple.CoreSpeech", runningInput: true,
+                                 inputTransports: [kAudioDeviceTransportTypeBuiltIn])
+    let expected = CaptureApp(pid: 10, bundleID: "com.apple.CoreSpeech", name: "Siri")
+    #expect(CaptureMapping.microphoneApps([process], ownPID: 11, appleSigned: { _ in true }) { _ in nil } == [expected])
+    let resolved = CaptureApp(pid: 10, bundleID: process.bundleID, name: "corespeechd")
+    #expect(CaptureMapping.microphoneApps([process], ownPID: 11, appleSigned: { _ in true }) { _ in resolved } == [expected])
 }
 
 @Test func m6AggregateCaptureMapping() {
@@ -44,16 +53,16 @@ import Testing
         CaptureProcess(pid: pid, bundleID: "com.example.capture", runningInput: true, inputTransports: resolved)
     }
     let physical = process(resolve([2, 3], inputs: [2: true, 3: true]))
-    #expect(CaptureMapping.microphoneApps([physical], ownPID: 11) { _ in nil }.map(\.pid) == [10])
+    #expect(CaptureMapping.microphoneApps([physical], ownPID: 11, appleSigned: { _ in true }) { _ in nil }.map(\.pid) == [10])
     #expect(!CaptureMapping.hasUnattributedInput([physical], ownPID: 11))
 
     let virtualOnly = process(resolve([2, 3], inputs: [2: false, 3: true]))
-    #expect(CaptureMapping.microphoneApps([virtualOnly], ownPID: 11) { _ in nil }.isEmpty)
+    #expect(CaptureMapping.microphoneApps([virtualOnly], ownPID: 11, appleSigned: { _ in true }) { _ in nil }.isEmpty)
     #expect(!CaptureMapping.hasUnattributedInput([virtualOnly], ownPID: 11))
 
     for unresolved in [resolve([2], inputs: [:]), resolve([], inputs: [:]),
                        resolve([4], inputs: [1: true, 4: true])] {
-        #expect(CaptureMapping.microphoneApps([process(unresolved)], ownPID: 11) { _ in nil }.isEmpty)
+        #expect(CaptureMapping.microphoneApps([process(unresolved)], ownPID: 11, appleSigned: { _ in true }) { _ in nil }.isEmpty)
         #expect(CaptureMapping.hasUnattributedInput([process(unresolved)], ownPID: 11))
         #expect(!CaptureMapping.hasUnattributedInput([process(unresolved, pid: 11)], ownPID: 11))
     }
@@ -67,7 +76,7 @@ import Testing
     #expect(!CaptureMapping.hasUnattributedInput([speech, unknown], ownPID: 11, physicalInputRunning: false))
     #expect(CaptureMapping.hasUnattributedInput([speech], ownPID: 11, physicalInputRunning: true))
     #expect(CaptureMapping.hasUnattributedInput([speech], ownPID: 11, physicalInputRunning: nil))
-    #expect(CaptureMapping.microphoneApps([speech, unknown], ownPID: 11) { _ in nil }.isEmpty)
+    #expect(CaptureMapping.microphoneApps([speech, unknown], ownPID: 11, appleSigned: { _ in true }) { _ in nil }.isEmpty)
     // A confirmed physical capture by an unresolvable process still counts.
     let anonymous = CaptureProcess(pid: 0, bundleID: nil, runningInput: true, inputTransports: [kAudioDeviceTransportTypeBuiltIn])
     #expect(CaptureMapping.hasUnattributedInput([anonymous], ownPID: 11, physicalInputRunning: false))
@@ -300,4 +309,22 @@ import Testing
     }
     #expect(attempts == 1)
     #expect(service.states.first { $0.control == .darkMode }?.availability == .available)
+}
+
+/// Codex review r1 #2: an Apple speech bundle ID without Apple's signature is reported like any other app.
+@Test func unsignedSiriImpostorIsNotExempt() {
+    let process = CaptureProcess(pid: 10, bundleID: "com.apple.CoreSpeech", runningInput: true,
+                                 inputTransports: [kAudioDeviceTransportTypeBuiltIn])
+    let apps = CaptureMapping.microphoneApps([process], ownPID: 11, appleSigned: { _ in false }) { _ in nil }
+    #expect(apps.count == 1)
+    #expect(apps[0].name != "Siri")
+    #expect(!VoiceAssistant.isListening(PrivacyUsage(microphoneApps: apps)))
+}
+
+/// Siri alone with the camera on is never the camera's likely app; with Zoom, Zoom is.
+@Test func siriIsNeverTheCameraApp() {
+    let siri = CaptureApp(pid: 1, bundleID: "com.apple.CoreSpeech", name: "Siri")
+    let zoom = CaptureApp(pid: 2, bundleID: "us.zoom.xos", name: "Zoom")
+    #expect(CaptureMapping.likelyCameraApp(cameraOn: true, microphoneApps: [siri], frontmost: nil) == nil)
+    #expect(CaptureMapping.likelyCameraApp(cameraOn: true, microphoneApps: [siri, zoom], frontmost: nil) == zoom)
 }
