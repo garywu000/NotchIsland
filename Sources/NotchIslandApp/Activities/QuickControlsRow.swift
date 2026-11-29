@@ -150,6 +150,8 @@ private struct QuickControlButton: View {
         }
         if state.isOn {
             if state.control == .muteMicrophone { return .orange.opacity(isHovered ? 0.88 : 1.0) }
+            // Keep Awake is a quiet, timed state: a soft fill with its arc instead of a solid disc.
+            if state.control == .keepAwake { return .white.opacity(isHovered ? 0.22 : 0.16) }
             return .white.opacity(isHovered ? 0.92 : 1.0)
         }
         return .white.opacity(isHovered ? 0.18 : 0.11)
@@ -163,7 +165,7 @@ private struct QuickControlButton: View {
             return .white.opacity(0.62)
         }
         if state.isOn {
-            return state.control == .muteMicrophone ? .white : .black
+            return state.control == .muteMicrophone || state.control == .keepAwake ? .white : .black
         }
         return .white.opacity(isHovered ? 0.96 : 0.86)
     }
@@ -198,12 +200,13 @@ private struct QuickControlButton: View {
                         .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
                         .symbolEffect(.bounce, options: .speed(1.4), value: reduceMotion ? false : state.isOn)
                 }
-                .background {
-                    // Keep Awake: a thin ring around the button empties as the session runs out.
+                .overlay {
+                    // Keep Awake: a thin arc on the button's own edge, centred at the top, that shortens
+                    // evenly from both ends as the session runs out (same size as every other control).
                     if state.control == .keepAwake && state.isOn {
                         KeepAwakeRing(startedAt: state.startedAt, endsAt: state.endsAt, reduceMotion: reduceMotion)
-                            .frame(width: 43, height: 43)
-                            .transition(.scale(scale: 0.86).combined(with: .opacity))
+                            .frame(width: 36, height: 36)
+                            .transition(.opacity)
                     }
                 }
                 .overlay(alignment: .topTrailing) {
@@ -408,11 +411,13 @@ private struct KeepAwakeRing: View {
                 return min(1, max(0, endsAt.timeIntervalSince(context.date) / endsAt.timeIntervalSince(startedAt)))
             }()
             ZStack {
-                Circle().stroke(.white.opacity(0.14), lineWidth: 2)
+                Circle().strokeBorder(.white.opacity(0.10), lineWidth: 1.5)
+                // Rotated so 0.5 sits at the top: trimming 0.5 ± f/2 keeps the arc symmetric.
                 Circle()
-                    .trim(from: 0, to: fraction)
-                    .stroke(.white.opacity(endsAt == nil ? 0.45 : 0.95), style: StrokeStyle(lineWidth: 2, lineCap: .round))
-                    .rotationEffect(.degrees(-90))
+                    .inset(by: 0.75)
+                    .trim(from: 0.5 - fraction / 2, to: 0.5 + fraction / 2)
+                    .stroke(.white.opacity(endsAt == nil ? 0.45 : 0.85), style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+                    .rotationEffect(.degrees(90))
                     .animation(reduceMotion ? nil : .easeInOut(duration: 0.6), value: fraction)
             }
         }
