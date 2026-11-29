@@ -60,6 +60,19 @@ import Testing
     #expect(CaptureMapping.hasUnattributedInput([process([])], ownPID: 11))
 }
 
+@Test func m6SystemSoundIsNotMicrophoneUse() {
+    // corespeechd / historicalaudiod report running input with no device whenever a sound plays.
+    let speech = CaptureProcess(pid: 1113, bundleID: "com.apple.CoreSpeech", runningInput: true, inputTransports: [])
+    let unknown = CaptureProcess(pid: 598, bundleID: nil, runningInput: true, inputTransports: [kAudioDeviceTransportTypeUnknown])
+    #expect(!CaptureMapping.hasUnattributedInput([speech, unknown], ownPID: 11, physicalInputRunning: false))
+    #expect(CaptureMapping.hasUnattributedInput([speech], ownPID: 11, physicalInputRunning: true))
+    #expect(CaptureMapping.hasUnattributedInput([speech], ownPID: 11, physicalInputRunning: nil))
+    #expect(CaptureMapping.microphoneApps([speech, unknown], ownPID: 11) { _ in nil }.isEmpty)
+    // A confirmed physical capture by an unresolvable process still counts.
+    let anonymous = CaptureProcess(pid: 0, bundleID: nil, runningInput: true, inputTransports: [kAudioDeviceTransportTypeBuiltIn])
+    #expect(CaptureMapping.hasUnattributedInput([anonymous], ownPID: 11, physicalInputRunning: false))
+}
+
 @Test func m6MuteFallback() throws {
     let name = "M6VolumeTest-" + UUID().uuidString
     let defaults = try #require(UserDefaults(suiteName: name))

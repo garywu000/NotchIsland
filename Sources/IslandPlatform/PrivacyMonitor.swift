@@ -49,10 +49,15 @@ enum CaptureMapping {
         return result.isEmpty ? [kAudioDeviceTransportTypeUnknown] : result
     }
 
-    static func hasUnattributedInput(_ processes: [CaptureProcess], ownPID: Int32) -> Bool {
+    /// `physicalInputRunning` is whether any physical input device is actually capturing (nil = unknown).
+    /// System services such as corespeechd and historicalaudiod briefly report running input with no
+    /// device whenever any sound plays; without a running physical microphone that is not mic use.
+    static func hasUnattributedInput(_ processes: [CaptureProcess], ownPID: Int32,
+                                     physicalInputRunning: Bool? = nil) -> Bool {
         processes.contains { process in
             guard process.runningInput, process.pid != ownPID else { return false }
             if process.inputTransports.contains(where: isPhysicalInput) { return process.pid <= 0 }
+            guard physicalInputRunning != false else { return false }
             return process.inputTransports.isEmpty || process.inputTransports.contains {
                 $0 != kAudioDeviceTransportTypeVirtual
             }
@@ -446,6 +451,22 @@ public final class PrivacyMonitor {
         return audioRead(input, audioAddress(kAudioDevicePropertyDeviceIsRunningSomewhere), UInt32(0)) == 1
     }
 
+    /// True when any physical input device is capturing, false when none is, nil when unreadable.
+    private func physicalInputRunning() -> Bool? {
+        guard let devices = audioList(Self.system, kAudioHardwarePropertyDevices) else { return nil }
+        var unknown = false
+        for device in devices {
+            guard let streams = audioList(device, kAudioDevicePropertyStreams, input: true) else { unknown = true; continue }
+            guard !streams.isEmpty, captureInputTransports(device).contains(where: CaptureMapping.isPhysicalInput) else { continue }
+            switch audioRead(device, audioAddress(kAudioDevicePropertyDeviceIsRunningSomewhere, input: true), UInt32(0)) {
+            case 1?: return true
+            case nil: unknown = true
+            default: break
+            }
+        }
+        return unknown ? nil : false
+    }
+
     private static func captureApp(_ app: NSRunningApplication) -> CaptureApp {
         CaptureApp(pid: app.processIdentifier, bundleID: app.bundleIdentifier, name: app.localizedName ?? app.bundleIdentifier ?? "Unknown app")
     }
@@ -465,11 +486,12 @@ public final class PrivacyMonitor {
             var transports: [UInt32] = []
             if running {
                 if let devices = audioList(id, kAudioProcessPropertyDevices, input: true) {
-                    for device in devices {
+                    // kAudioObjectUnknown entries mean "no device", not an unreadable one.
+                    for device in devices where device != AudioObjectID(kAudioObjectUnknown) {
                         transports.append(contentsOf: captureInputTransports(device))
                     }
                 } else { processReadFailed = true }
-                if transports.isEmpty || transports.contains(kAudioDeviceTransportTypeUnknown) { processReadFailed = true }
+                if transports.contains(kAudioDeviceTransportTypeUnknown) { processReadFailed = true }
             }
             return CaptureProcess(pid: pid, bundleID: audioString(id, kAudioProcessPropertyBundleID),
                 runningInput: running, inputTransports: transports)
@@ -485,7 +507,8 @@ public final class PrivacyMonitor {
             return cameraRunning(id)
         }
         let cameraOn = shared || confirmedCamera
-        let mic = CaptureMapping.hasUnattributedInput(processes, ownPID: ProcessInfo.processInfo.processIdentifier) ||
+        let mic = CaptureMapping.hasUnattributedInput(processes, ownPID: ProcessInfo.processInfo.processIdentifier,
+                                                      physicalInputRunning: physicalInputRunning()) ||
             ((!processesAvailable || processDiscoveryFailed) && fallbackInputRunning())
         let muteState = readMuteState(input)
         let available = muteState != .unknown && (isSettable(input, Self.mute) || isSettable(input, Self.volume))

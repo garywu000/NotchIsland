@@ -35,9 +35,9 @@ struct TransientView: View {
                     controller: controller,
                     onDismiss: dismissAction
                 )
-                .padding(.horizontal, 22)
-                .padding(.bottom, 3)
-                .frame(height: 32).frame(maxWidth: .infinity)
+                .padding(.horizontal, event.kind == .privacy ? 18 : 22)
+                .padding(.bottom, event.kind == .privacy ? 4 : 3)
+                .frame(height: event.kind.extraHeight).frame(maxWidth: .infinity)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -781,14 +781,14 @@ private struct TransientContentRow: View {
         let primaryApp = PrivacyCopy.primaryApp(for: usage)
         let monitor = controller?.hub.privacy
         let isMuted = monitor?.microphoneMuted == true
-        let badgeSize: CGFloat = compactBanner ? 18 : 22
+        let badgeSize: CGFloat = compactBanner ? 18 : 28
 
-        return HStack(spacing: 8) {
+        return HStack(spacing: compactBanner ? 8 : 10) {
             captureAppIcon(app: primaryApp, usage: usage, size: badgeSize)
 
             // Two short lines that fit 272 pt: who (confirmed mic app, else the camera guess marked "likely"),
             // then which devices, each in its iOS colour. The camera is never attributed with certainty.
-            VStack(alignment: .leading, spacing: 0.5) {
+            VStack(alignment: .leading, spacing: compactBanner ? 0.5 : 1.5) {
                 let copy = PrivacyPresentation.popupCopy(usage)
                 Text(copy.title).foregroundStyle(.white)
                 HStack(spacing: 0) {
@@ -796,9 +796,9 @@ private struct TransientContentRow: View {
                     if copy.microphone != nil && copy.camera != nil { Text(" · ").foregroundStyle(.white.opacity(0.5)) }
                     if let cam = copy.camera { Text(cam).foregroundStyle(.green) }
                 }
-                .font(.system(size: compactBanner ? 10.5 : 11, weight: .medium))
+                .font(.system(size: compactBanner ? 10.5 : 11.5, weight: .medium))
             }
-            .font(.system(size: compactBanner ? 11 : 12, weight: .semibold))
+            .font(.system(size: compactBanner ? 11 : 13, weight: .semibold))
             .lineLimit(1)
             .truncationMode(.tail)
 
@@ -813,8 +813,8 @@ private struct TransientContentRow: View {
                     Text(muteError ?? (isMuted ? "Muted" : "Mute"))
                         .font(.system(size: compactBanner ? 10.5 : 11, weight: .semibold))
                         .foregroundStyle(isMuted ? Color.black : Color.orange)
-                        .padding(.horizontal, compactBanner ? 8 : 9)
-                        .frame(height: compactBanner ? 18 : 22)
+                        .padding(.horizontal, compactBanner ? 8 : 12)
+                        .frame(height: compactBanner ? 18 : 26)
                         .background(
                             Capsule().fill(
                                 isMuted

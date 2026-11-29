@@ -113,11 +113,11 @@ final class DebugBridge {
         case "privacy-sample":
             let app = CaptureApp(pid: 4242, bundleID: "com.example.call", name: "Sample Call")
             let mode = parts.dropFirst().first
-            guard ["mic", "camera", "both", "off"].contains(mode ?? "") else { return }
+            guard ["mic", "camera", "both", "anon", "off"].contains(mode ?? "") else { return }
             let mic = mode == "mic" || mode == "both"
             let camera = mode == "camera" || mode == "both"
-            island.hub.privacy.injectSample(.init(microphoneApps: mic ? [app] : [], cameraOn: camera,
-                                                  cameraLikelyApp: camera ? app : nil))
+            island.hub.privacy.injectSample(.init(microphoneApps: mic ? [app] : [], microphoneInUseUnattributed: mode == "anon",
+                                                  cameraOn: camera, cameraLikelyApp: camera ? app : nil))
         case "control":   // control:<QuickControl rawValue> toggles it like a tap; control-state records states
             if let c = parts.dropFirst().first.flatMap(QuickControl.init(rawValue:)) {
                 Task { await island.hub.quickControls.toggle(c) }

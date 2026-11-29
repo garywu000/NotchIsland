@@ -39,17 +39,29 @@ public struct PrivacyPresentation: Equatable, Sendable {
         let mic = usage.microphoneApps.map { $0.name.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
         let micName = mic.first.map { mic.count == 1 ? $0 : "\($0) +\(mic.count - 1)" }
         let guess = usage.cameraLikelyApp?.name.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+        if let micName {
+            var camLine: String?
+            if usage.cameraOn {
+                if let guess, guess == mic.first, mic.count == 1 { camLine = "Camera (likely)" }
+                else if let guess { camLine = "Camera (likely \(guess))" }
+                else { camLine = "Camera" }
+            }
+            return PopupCopy(title: micName, microphone: "Microphone", camera: camLine)
+        }
+        // No confirmed app: the title names the device(s), so the second line only adds what's
+        // known about the source instead of repeating the device name.
         let title: String
-        if let micName { title = micName }
-        else if usage.microphoneOn && usage.cameraOn { title = "Microphone and Camera" }
-        else if usage.cameraOn { title = "Camera" }
-        else { title = "Microphone" }
-        let micLine = usage.microphoneOn ? "Microphone" : nil
+        var micLine: String?
         var camLine: String?
-        if usage.cameraOn {
-            if let guess, guess == mic.first, mic.count == 1 { camLine = "Camera (likely)" }
-            else if let guess { camLine = "Camera (likely \(guess))" }
-            else { camLine = "Camera" }
+        if usage.microphoneOn && usage.cameraOn {
+            title = "Microphone and camera in use"
+            if let guess { camLine = "Camera likely \(guess)" } else { micLine = "App not identified" }
+        } else if usage.cameraOn {
+            title = "Camera in use"
+            camLine = guess.map { "Likely \($0)" }
+        } else {
+            title = "Microphone in use"
+            micLine = "App not identified"
         }
         return PopupCopy(title: title, microphone: micLine, camera: camLine)
     }

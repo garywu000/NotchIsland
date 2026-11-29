@@ -122,7 +122,7 @@ public enum TransientKind: String, Sendable, CaseIterable {
 
 // Design review decisions #3/#4 (shared so layout and views agree).
 public extension TransientKind {
-    /// Width of the pop-up island (height is always notch + 32 = 64 pt).
+    /// Width of the pop-up island (height is notch + extraHeight).
     var islandWidth: CGFloat {
         switch self {
         case .volume, .brightness, .inputSource: 224
@@ -133,7 +133,10 @@ public extension TransientKind {
     }
     /// Height below the camera: drop-down pop-ups add a 32 pt band; the AirPods bloom grows sideways
     /// (like the iPhone) and only 6 pt down.
-    var extraHeight: CGFloat { self == .screenshot ? 88 : self == .bluetooth ? 6 : 32 }
+    /// Two-line pop-ups (privacy) get a 46 pt band so the row sits centred instead of pressed to the bottom.
+    var extraHeight: CGFloat {
+        switch self { case .screenshot: 88; case .bluetooth: 6; case .privacy: 46; default: 32 }
+    }
     var bottomRadius: CGFloat { self == .bluetooth ? 14 : 22 }
     /// Only Timer Done takes clicks (to dismiss); every other pop-up lets clicks through to what's below.
     var acceptsClicks: Bool { [.timerFinished, .screenshot, .meeting, .activity, .privacy].contains(self) }

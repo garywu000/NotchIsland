@@ -82,7 +82,7 @@ import Testing
     let booth = CaptureApp(pid: 2, bundleID: "com.apple.PhotoBooth", name: "Photo Booth")
     // Unattributed microphone + guessed camera app: the guess stays on the camera line.
     let a = PrivacyPresentation.popupCopy(PrivacyUsage(microphoneInUseUnattributed: true, cameraOn: true, cameraLikelyApp: booth))
-    #expect(a == .init(title: "Microphone and Camera", microphone: "Microphone", camera: "Camera (likely Photo Booth)"))
+    #expect(a == .init(title: "Microphone and camera in use", microphone: nil, camera: "Camera likely Photo Booth"))
     // Zoom on the microphone, Photo Booth likely on the camera: separate attributions.
     let b = PrivacyPresentation.popupCopy(PrivacyUsage(microphoneApps: [zoom], cameraOn: true, cameraLikelyApp: booth))
     #expect(b == .init(title: "Zoom", microphone: "Microphone", camera: "Camera (likely Photo Booth)"))
@@ -91,7 +91,12 @@ import Testing
     #expect(c == .init(title: "Zoom", microphone: "Microphone", camera: "Camera (likely)"))
     // Camera only, no guess.
     let d = PrivacyPresentation.popupCopy(PrivacyUsage(cameraOn: true))
-    #expect(d == .init(title: "Camera", microphone: nil, camera: "Camera"))
+    #expect(d == .init(title: "Camera in use", microphone: nil, camera: nil))
+    // Unattributed microphone only: no repeated "Microphone" line (M6 QA).
+    let e = PrivacyPresentation.popupCopy(PrivacyUsage(microphoneInUseUnattributed: true))
+    #expect(e == .init(title: "Microphone in use", microphone: "App not identified", camera: nil))
+    #expect(PrivacyPresentation.popupCopy(PrivacyUsage(cameraOn: true, cameraLikelyApp: booth))
+        == .init(title: "Camera in use", microphone: nil, camera: "Likely Photo Booth"))
 }
 
 @Test func quickControlStateCarriesTimingAndLiveness() {
