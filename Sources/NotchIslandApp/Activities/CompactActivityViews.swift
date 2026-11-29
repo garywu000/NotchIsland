@@ -29,20 +29,35 @@ struct NowPlayingCompactView<TrailingAccessory: View>: View {
         return false
     }
 
+    /// Crowded menu bar: the right wing can be under 28 pt, so the waveform shrinks to fit (14.5 pt).
+    private var tightTrailingWing: Bool {
+        if case let .wings(_, t) = style, t > 0, t < 28 { return true }
+        return false
+    }
+
+    private var tightArtSize: CGFloat? {
+        if case let .wings(l, t) = style, t > 0, t < 28 { return min(17, l - 5) }   // 16 pt in a 21 pt wing
+        return nil
+    }
+
     var body: some View {
         CompactAccessorySlotLayout(
             style: style,
             notchWidth: notchWidth,
             activityAccessibilityLabel: accessibilityText
         ) {
-            ArtworkView(artwork: info.artwork, bundleID: info.bundleID, size: 20, cornerRadius: 5)
+            // Tight (crowded menu bar) wings get artwork scaled to the wing, mirroring the waveform.
+            ArtworkView(artwork: info.artwork, bundleID: info.bundleID, size: tightArtSize ?? 20,
+                        cornerRadius: tightArtSize == nil ? 5 : 4)
         } trailing: { hasAccessory in
+            let small = (hasAccessory && narrowTrailingWing) || tightTrailingWing
+            // Tight wings: 14.5 pt wide, mirroring the 16 pt artwork on the other side.
             WaveformView(
                 isPlaying: info.isPlaying,
                 tint: tint,
-                barWidth: hasAccessory && narrowTrailingWing ? 2.5 : 3,
-                spacing: hasAccessory && narrowTrailingWing ? 1.5 : 2,
-                maxHeight: hasAccessory && narrowTrailingWing ? 12 : 14
+                barWidth: small ? 2.5 : 3,
+                spacing: small ? 1.5 : 2,
+                maxHeight: tightTrailingWing ? 13 : (small ? 12 : 14)
             )
         } singleWing: {
             HStack(spacing: 4) {

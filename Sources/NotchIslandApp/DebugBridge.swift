@@ -99,6 +99,8 @@ final class DebugBridge {
             let n = island.geometry.notchRect
             island.send(.pointerMoved(CGPoint(x: n.midX, y: n.midY), time: ProcessInfo.processInfo.systemUptime, buttonsDown: false))
             island.send(.timerFired(.dwellOpen))
+        case "wings-auto":   // clear a wings:/chin preview and go back to the measured layout
+            island.compactOverride = nil
         case "wings":        // e.g. wings:38.5 or wings:67.5:0 — preview measured wings without Accessibility
             let l = parts.count > 1 ? Double(parts[1]) ?? 38.5 : 38.5
             let r = parts.count > 2 ? Double(parts[2]) ?? l : l

@@ -258,7 +258,13 @@ final class IslandController: TrayHost {
     /// Called by the hub whenever activities change (and every few seconds for time windows).
     func activitiesChanged() {
         let kind = hub.primary?.kind
-        if kind != lastPrimaryKind { lastPrimaryKind = kind; applyMeasuredStyle() }   // layout depends on the activity
+        // Layout depends on the activity, and on privacy dots (they need a wider right wing).
+        let privacyEmpty = hub.privacyUsage.isEmpty
+        if kind != lastPrimaryKind || privacyEmpty != lastPrivacyEmpty {
+            lastPrimaryKind = kind
+            lastPrivacyEmpty = privacyEmpty
+            applyMeasuredStyle()
+        }
         // A call with nothing else playing still shows the compact island so its privacy dots are visible.
         let live = hub.primary != nil || !hub.privacyUsage.isEmpty
         if live != machine.hasLiveActivity {
@@ -317,6 +323,7 @@ final class IslandController: TrayHost {
 
 
     @ObservationIgnored private var lastPrimaryKind: LiveActivityKind?
+    @ObservationIgnored private var lastPrivacyEmpty = true
 
     /// Natural height of each tab's content, measured by the view.
     @ObservationIgnored private var contentHeights: [ExpandedTab: CGFloat] = [:]
@@ -722,6 +729,13 @@ final class IslandController: TrayHost {
             let rightRoom = right.map { $0 - g.notchRect.maxX - 12 } ?? 44
             let w = min(44, leftRoom, rightRoom)
             if w >= 28 { return .wings(leading: w, trailing: w) }
+            // Crowded menu bar: macOS parks its « overflow button right against the notch. Status-item
+            // frames include ~8 pt of their own padding, so a 2 pt gap still reads as clear space; that
+            // leaves room for the 14.5 pt waveform on the right with the artwork on the left (user request).
+            let tightRight = right.map { $0 - g.notchRect.maxX - 2 } ?? 44
+            // Kept symmetric like Apple's island: both wings shrink to what the right side allows.
+            let t = min(28, tightRight, leftRoom)
+            if hub.privacyUsage.isEmpty, t >= 19 { return .wings(leading: t, trailing: t) }
         }
         return effectiveStyle(g.compactStyle(leftMaxX: leftMaxX, rightMinX: right))
     }

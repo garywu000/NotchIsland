@@ -106,3 +106,12 @@ import Testing
     let mic = QuickControlState(control: .muteMicrophone, isOn: false, isLive: true)
     #expect(mic.isLive)
 }
+
+@Test func tightCompactWingsSoftenTheEars() throws {
+    let g = try milestoneGeometry()
+    let tight = IslandLayout.spec(for: .compact, geometry: g, compactStyle: .wings(leading: 21, trailing: 21))
+    #expect(tight.earRadius == 5)
+    #expect(tight.frame.width == g.notchRect.width + 42)
+    let normal = IslandLayout.spec(for: .compact, geometry: g, compactStyle: .wings(leading: 44, trailing: 44))
+    #expect(normal.earRadius == 8)
+}

@@ -21,6 +21,9 @@ struct ConnectionMorphView: View {
     @State private var fill: CGFloat = 0
 
     private var connecting: Bool { device != nil }
+    /// Crowded menu bar (wings under 28 pt): cover (16 pt) and waveform (14.5 pt) shrink so each keeps
+    /// a ~2.5 pt margin inside its wing, mirroring each other (user request: symmetric, not cramped).
+    private var tight: Bool { compactWing < 28 }
     private var wing: CGFloat { connecting ? 60 : compactWing }
     private var tint: Color { info.artworkTint?.vibrantTint ?? .white.opacity(0.85) }
     private var level: CGFloat { CGFloat(min(100, max(0, device?.battery ?? 0))) / 100 }
@@ -41,7 +44,8 @@ struct ConnectionMorphView: View {
         HStack(spacing: 0) {
             // Leading wing: cover ⇄ AirPods
             ZStack {
-                ArtworkView(artwork: info.artwork, bundleID: info.bundleID, size: 20, cornerRadius: 5)
+                ArtworkView(artwork: info.artwork, bundleID: info.bundleID,
+                            size: tight ? max(12, min(17, compactWing - 5)) : 20, cornerRadius: tight ? 4 : 5)
                     .morph(visible: !connecting, reduceMotion: reduceMotion)
                     .animation(incoming(!connecting), value: connecting)
                 Image(systemName: Self.validSymbol(device?.symbol))
@@ -57,7 +61,8 @@ struct ConnectionMorphView: View {
 
             // Trailing wing: waveform ⇄ battery ring
             ZStack {
-                WaveformView(isPlaying: info.isPlaying && !connecting, tint: tint, barWidth: 3, spacing: 2, maxHeight: 14)
+                WaveformView(isPlaying: info.isPlaying && !connecting, tint: tint,
+                             barWidth: tight ? 2.5 : 3, spacing: tight ? 1.5 : 2, maxHeight: tight ? 13 : 14)
                     .morph(visible: !connecting, reduceMotion: reduceMotion)
                     .animation(incoming(!connecting), value: connecting)
                 ring

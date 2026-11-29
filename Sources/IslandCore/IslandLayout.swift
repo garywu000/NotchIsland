@@ -50,6 +50,8 @@ public enum IslandLayout {
             case let .wings(leading, trailing):
                 shape.frame = CGRect(x: notch.minX - leading, y: notch.minY,
                                      width: notch.width + leading + trailing, height: notch.height)
+                // Tight wings (crowded menu bar): a softer top flare keeps clear of the next icon.
+                if min(leading, trailing) > 0, max(leading, trailing) < 28 { shape.earRadius = 5 }
             case .chin:
                 shape.frame.size.height += 22
                 shape.bottomRadius = 16
