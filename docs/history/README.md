@@ -19,4 +19,4 @@ The raw working folders (prompts, tickets, receipts, run logs, screenshots) are 
 
 Two working notes are kept as they were written: [m4-shelf-plan.md](m4-shelf-plan.md) (the Shelf assessment and redesign plan) and [m7-review-fixes.md](m7-review-fixes.md) (how each M7 review finding was fixed).
 
-Paths in these pages are relative to the repository root. Short commit hashes in these notes and in `docs/HANDOFF.md` refer to the original private repository; the public history was rewritten to drop the working folders, so they don't resolve here. Pull request numbers (#1–#21) also refer to that repository.
+Paths in these pages are relative to the repository root. Short commit hashes in these notes and in `docs/HANDOFF.md` refer to the original private repository; the public history was rewritten to drop the working folders, so they don't resolve here. Pull request numbers (#1–#23) also refer to that repository.
