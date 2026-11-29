@@ -11,14 +11,8 @@ docs/spikes/out/
 *.p12
 *.cer
 
-# Raw model transcripts (may hold local paths and session ids); summaries stay tracked
-.multimodel/**/*.log
-
-# Screenshots can contain the user's screen; only curated QA captures are added explicitly
-.multimodel/**/screenshots/raw/
-.multimodel/**/screenshots/*reference*
+# Trio-workflow working folders (prompts, tickets, logs, screenshots) stay local.
+# Sanitized per-milestone summaries live in docs/history/.
+.multimodel/tasks/
 .multimodel/bin/
-
-# Codex run logs are large; keep receipts, not logs
-.multimodel/tasks/*/05-codex-log*.txt
-.multimodel/tasks/*/*.log
+.multimodel/**/*.log

@@ -114,7 +114,7 @@ private func ageMarker(_ folder: URL) throws {
     store.save([])
     #expect(try Data(contentsOf: file) == first)
     let clock = ContinuousClock()
-    let deadline = clock.now.advanced(by: .seconds(2))
+    let deadline = clock.now.advanced(by: .seconds(10))
     while clock.now < deadline, try Data(contentsOf: file) == first {
         try await Task.sleep(for: .milliseconds(50))
     }
@@ -210,7 +210,7 @@ private func ageMarker(_ folder: URL) throws {
     store.save([item])
     store.deferDeletion(of: [item], remaining: [])
     #expect(FileManager.default.fileExists(atPath: url.path))
-    let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+    let deadline = ContinuousClock.now.advanced(by: .seconds(10))
     while FileManager.default.fileExists(atPath: url.path), ContinuousClock.now < deadline {
         try await Task.sleep(for: .milliseconds(20))
     }

@@ -2,7 +2,7 @@
 
 A native macOS app (Swift 6, SwiftUI + AppKit, macOS 27) that turns the 14" MacBook Pro camera notch into an iPhone-style Dynamic Island. Repo: `garywu000/notch-island` (private). `main` is green: **203 tests pass** (`swift test`), CI runs `swift test` + `swift build` on every PR.
 
-Read this file first, then `README.md`, then the task folder of the milestone you're touching under `.multimodel/tasks/`.
+Read this file first, then `README.md`, then the milestone page you're touching under `docs/history/`.
 
 ---
 
@@ -112,7 +112,7 @@ Screenshots: `screencapture -x -R 416,0,680,360 out.png` (pt region around the n
 
 ## 5. Milestone 4 — what's left
 
-From the approved plan (`.multimodel/tasks/20261127-notch-island-plan/03-synthesis.md`, Milestone 4) plus follow-ups:
+From the approved plan (`docs/history/m0-plan.md`, Milestone 4) plus follow-ups:
 
 1. **File shelf** (Shelf tab, currently a placeholder): drag files onto the notch → the island blooms into a drop zone (state machine has room for a `dropTarget` presentation; add it with tests); holds file references with Quick Look thumbnails (`QLThumbnailGenerator`); drag out to any app (`NSItemProvider`/file promises); AirDrop (`NSSharingService(named: .sendViaAirDrop)`); clear/remove items. Drag-approach detection: watch `NSPasteboard(name: .drag)` only while a mouse button is down.
 2. **Settings window** (SwiftUI, opened from the status menu): hover-open delay, which pop-ups to show, hand volume/brightness keys back to macOS, Now Playing on/off, launch at login (`SMAppService.mainApp`), tuck controls, reset divider.
@@ -120,13 +120,13 @@ From the approved plan (`.multimodel/tasks/20261127-notch-island-plan/03-synthes
 4. **Global shortcut** to toggle the island (e.g. ⌥⌘N) — must not need the panel to become key.
 5. **External displays**: optional floating pill on non-notched screens (today the island only exists on the notched display).
 6. **Follow-ups from reviews**: PowerWatcher `isCharged` telemetry gaps (M3 r2 #7); TrayController integration tests via a service seam (M3 r2 #8); re-validate in-flight tray scans on display changes (M3 r2 #4); helper-crash / permission-revocation lifecycle tests (M2 #14).
-7. Before going public: `docs/PUBLISHING.md` (license, name, history scrub of `.multimodel/` logs).
+7. Before going public: `docs/PUBLISHING.md` (license, name, history scrub of the old `.multimodel/tasks/` commits).
 
 Acceptance for M4: drop a Finder file on the notch → it appears in Shelf with a thumbnail, drags out into Mail; Settings changes apply live; first launch shows onboarding once; shortcut toggles the island without stealing focus; all tests green.
 
 ## 6. How work was run (optional to keep)
 
-The `.multimodel/` folder records every milestone: request, two independent plans, design + review decisions, contract, tickets/receipts, visual QA, review rounds with responses. The local Codex wrapper `.multimodel/bin/codex` (not committed) pinned: `chatgpt-web/gpt-6.2-sol`, `model_reasoning_effort="high"`, the "Codex Native2" plugin, `--approve-for-me`. If you're Codex working directly, you don't need the wrapper.
+Each milestone's working folder (request, plans, contract, tickets/receipts, visual QA, review rounds) lives in `.multimodel/tasks/` on the machine that ran it and is not tracked; the decisions and acceptance criteria are in `docs/history/`. The local Codex wrapper `.multimodel/bin/codex` (not committed) pinned: `chatgpt-web/gpt-6.2-sol`, `model_reasoning_effort="high"`, the "Codex Native2" plugin, `--approve-for-me`. If you're Codex working directly, you don't need the wrapper.
 
 Conventions: Swift 6 strict concurrency; tests with Swift Testing; one feature branch + PR per milestone; commits authored with the GitHub no-reply address (already set in this repo's git config); don't commit screenshots of the user's real screen.
 

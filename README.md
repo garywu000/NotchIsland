@@ -32,11 +32,11 @@ Requires Xcode 27 / Swift 6.2+ tools. The app is not sandboxed (it needs Accessi
 | `Sources/NotchIslandApp` | The agent app. |
 | `Sources/SpikeLab`, `spikes/` | Milestone 0 probes. Throwaway. |
 | `docs/spikes/` | Spike verdicts. |
-| `.multimodel/tasks/` | Planning trail: request, both independent plans, merged plan. |
+| `docs/history/` | Design history: decisions and acceptance criteria per milestone. |
 
 ## Plan
 
-The approved plan is [`.multimodel/tasks/20261127-notch-island-plan/03-synthesis.md`](.multimodel/tasks/20261127-notch-island-plan/03-synthesis.md).
+The approved plan and its decisions are summarized in [`docs/history/m0-plan.md`](docs/history/m0-plan.md); later milestones are in [`docs/history/`](docs/history/README.md).
 
 ## License
 

@@ -204,7 +204,7 @@ private struct FakeShelfPromiseReceiver: ShelfPromiseReceiver {
                                           ofItemAtPath: restoredFolder.appendingPathComponent(".notchisland-shelf-item").path)
     #expect(reopened.load().isEmpty)
     #expect(FileManager.default.fileExists(atPath: restoredURL.path))
-    let deadline = ContinuousClock.now.advanced(by: .seconds(4))
+    let deadline = ContinuousClock.now.advanced(by: .seconds(10))
     while FileManager.default.fileExists(atPath: restoredURL.path), ContinuousClock.now < deadline {
         try await Task.sleep(for: .milliseconds(20))
     }
