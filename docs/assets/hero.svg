@@ -1,0 +1,122 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1280 500" width="1280" height="500" role="img" aria-labelledby="t d">
+  <title id="t">NotchIsland</title>
+  <desc id="d">A MacBook notch grows into a music player, settles into a timer, and disappears again.</desc>
+  <defs>
+    <clipPath id="frame"><rect width="1280" height="500" rx="28"/></clipPath>
+    <radialGradient id="g1" cx="230" cy="520" r="560" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#6d28d9" stop-opacity=".75"/><stop offset="1" stop-color="#6d28d9" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="g2" cx="1080" cy="560" r="560" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ea580c" stop-opacity=".6"/><stop offset="1" stop-color="#ea580c" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="g3" cx="660" cy="300" r="440" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#2563eb" stop-opacity=".35"/><stop offset="1" stop-color="#2563eb" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="art" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffb347"/><stop offset=".45" stop-color="#ff5e62"/><stop offset="1" stop-color="#6a3de8"/>
+    </linearGradient>
+    <linearGradient id="fade" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fff" stop-opacity=".9"/><stop offset="1" stop-color="#fff" stop-opacity=".55"/>
+    </linearGradient>
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="200%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="18"/>
+      <feOffset dy="14"/>
+      <feComponentTransfer><feFuncA type="linear" slope=".55"/></feComponentTransfer>
+    </filter>
+    <!-- The island: one shape that morphs. Its top edge sits above the screen, like the real notch. -->
+    <rect id="island" y="-60" x="540" width="200" height="96" rx="14" fill="#000">
+      <animate attributeName="x"      dur="14s" repeatCount="indefinite" calcMode="spline" keyTimes="0;.06;.12;.30;.355;.39;.62;.68;.86;.92;1" keySplines="0 0 1 1;.3 0 .1 1;0 0 1 1;.3 0 .1 1;.4 0 .6 1;0 0 1 1;.3 0 .1 1;0 0 1 1;.3 0 .1 1;0 0 1 1" values="540;540;460;460;320;330;330;460;460;540;540"/>
+      <animate attributeName="width"  dur="14s" repeatCount="indefinite" calcMode="spline" keyTimes="0;.06;.12;.30;.355;.39;.62;.68;.86;.92;1" keySplines="0 0 1 1;.3 0 .1 1;0 0 1 1;.3 0 .1 1;.4 0 .6 1;0 0 1 1;.3 0 .1 1;0 0 1 1;.3 0 .1 1;0 0 1 1" values="200;200;360;360;640;620;620;360;360;200;200"/>
+      <animate attributeName="height" dur="14s" repeatCount="indefinite" calcMode="spline" keyTimes="0;.06;.12;.30;.355;.39;.62;.68;.86;.92;1" keySplines="0 0 1 1;.3 0 .1 1;0 0 1 1;.3 0 .1 1;.4 0 .6 1;0 0 1 1;.3 0 .1 1;0 0 1 1;.3 0 .1 1;0 0 1 1" values="96;96;98;98;300;290;290;98;98;96;96"/>
+      <animate attributeName="rx"     dur="14s" repeatCount="indefinite" calcMode="spline" keyTimes="0;.06;.12;.30;.355;.39;.62;.68;.86;.92;1" keySplines="0 0 1 1;.3 0 .1 1;0 0 1 1;.3 0 .1 1;.4 0 .6 1;0 0 1 1;.3 0 .1 1;0 0 1 1;.3 0 .1 1;0 0 1 1" values="14;14;19;19;46;46;46;19;19;14;14"/>
+    </rect>
+  </defs>
+
+  <g clip-path="url(#frame)" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', 'Helvetica Neue', Arial, sans-serif">
+    <!-- Wallpaper -->
+    <rect width="1280" height="500" fill="#07070e"/>
+    <rect width="1280" height="500" fill="url(#g1)"/>
+    <rect width="1280" height="500" fill="url(#g2)"/>
+    <rect width="1280" height="500" fill="url(#g3)"/>
+
+    <!-- Menu bar -->
+    <rect width="1280" height="36" fill="#000" fill-opacity=".28"/>
+    <g fill="#fff" fill-opacity=".88" font-size="15">
+      <circle cx="30" cy="18" r="7" fill-opacity=".9"/>
+      <text x="52" y="23.5" font-weight="700">Finder</text>
+      <text x="118" y="23.5">File</text><text x="160" y="23.5">Edit</text><text x="203" y="23.5">View</text><text x="252" y="23.5">Go</text><text x="286" y="23.5">Window</text>
+      <!-- status items -->
+      <path d="M1016 22.5a9 9 0 0 1 12 0M1018.6 19.6a12.5 12.5 0 0 1 6.8 0" stroke="#fff" stroke-opacity=".88" stroke-width="2" fill="none" stroke-linecap="round" transform="translate(0 -1)"/>
+      <circle cx="1022" cy="24" r="1.7"/>
+      <rect x="1046" y="11.5" width="26" height="13" rx="4" fill="none" stroke="#fff" stroke-opacity=".7" stroke-width="1.4"/>
+      <rect x="1049" y="14.5" width="17" height="7" rx="2"/>
+      <rect x="1073.5" y="15.5" width="2" height="5" rx="1" fill-opacity=".6"/>
+      <text x="1250" y="23.5" text-anchor="end">Sun 9:41</text>
+    </g>
+
+    <!-- Island + shadow -->
+    <use xlink:href="#island" href="#island" filter="url(#shadow)"/>
+    <use xlink:href="#island" href="#island"/>
+
+    <!-- Compact: Now Playing (artwork left of the notch, waveform right) -->
+    <g opacity="0">
+      <animate attributeName="opacity" dur="14s" repeatCount="indefinite" keyTimes="0;.125;.145;.29;.305;1" values="0;0;1;1;0;0"/>
+      <rect x="481" y="7" width="24" height="24" rx="6" fill="url(#art)"/>
+      <g fill="#ff8a65">
+        <rect x="758" y="13" width="4" height="12" rx="2"><animate attributeName="height" dur=".9s" repeatCount="indefinite" values="12;20;8;16;12"/><animate attributeName="y" dur=".9s" repeatCount="indefinite" values="13;9;15;11;13"/></rect>
+        <rect x="767" y="9" width="4" height="20" rx="2"><animate attributeName="height" dur=".7s" repeatCount="indefinite" values="20;8;18;10;20"/><animate attributeName="y" dur=".7s" repeatCount="indefinite" values="9;15;10;14;9"/></rect>
+        <rect x="776" y="12" width="4" height="14" rx="2"><animate attributeName="height" dur="1.1s" repeatCount="indefinite" values="14;22;10;18;14"/><animate attributeName="y" dur="1.1s" repeatCount="indefinite" values="12;8;14;10;12"/></rect>
+        <rect x="785" y="15" width="4" height="8" rx="2"><animate attributeName="height" dur=".8s" repeatCount="indefinite" values="8;16;12;20;8"/><animate attributeName="y" dur=".8s" repeatCount="indefinite" values="15;11;13;9;15"/></rect>
+        <rect x="794" y="11" width="4" height="16" rx="2"><animate attributeName="height" dur="1s" repeatCount="indefinite" values="16;10;20;8;16"/><animate attributeName="y" dur="1s" repeatCount="indefinite" values="11;14;9;15;11"/></rect>
+      </g>
+    </g>
+
+    <!-- Expanded: the player -->
+    <g opacity="0">
+      <animate attributeName="opacity" dur="14s" repeatCount="indefinite" keyTimes="0;.375;.41;.6;.62;1" values="0;0;1;1;0;0"/>
+      <animateTransform attributeName="transform" type="translate" dur="14s" repeatCount="indefinite" calcMode="spline" keyTimes="0;.375;.43;1" keySplines="0 0 1 1;.2 0 0 1;0 0 1 1" values="0 -10;0 -10;0 0;0 0"/>
+      <rect x="362" y="66" width="132" height="132" rx="22" fill="url(#art)"/>
+      <circle cx="428" cy="142" r="26" fill="#fff3d6" fill-opacity=".85"/>
+      <path d="M362 150h132v26a22 22 0 0 1-22 22h-88a22 22 0 0 1-22-22z" fill="#2a1259" fill-opacity=".55"/>
+      <path d="M380 166h96M392 178h72M404 189h48" stroke="#ff9e7a" stroke-opacity=".7" stroke-width="3" stroke-linecap="round"/>
+      <text x="522" y="102" fill="#fff" font-size="28" font-weight="600" letter-spacing="-.3">Midnight Drive</text>
+      <text x="522" y="133" fill="#a1a1aa" font-size="20">Neon Coast</text>
+      <g fill="#ff8a65">
+        <rect x="874" y="94" width="5" height="18" rx="2.5"><animate attributeName="height" dur=".9s" repeatCount="indefinite" values="18;30;10;24;18"/><animate attributeName="y" dur=".9s" repeatCount="indefinite" values="94;88;98;91;94"/></rect>
+        <rect x="885" y="89" width="5" height="28" rx="2.5"><animate attributeName="height" dur=".7s" repeatCount="indefinite" values="28;12;26;14;28"/><animate attributeName="y" dur=".7s" repeatCount="indefinite" values="89;97;90;96;89"/></rect>
+        <rect x="896" y="92" width="5" height="22" rx="2.5"><animate attributeName="height" dur="1.1s" repeatCount="indefinite" values="22;32;14;26;22"/><animate attributeName="y" dur="1.1s" repeatCount="indefinite" values="92;87;96;90;92"/></rect>
+        <rect x="907" y="96" width="5" height="14" rx="2.5"><animate attributeName="height" dur=".8s" repeatCount="indefinite" values="14;24;18;30;14"/><animate attributeName="y" dur=".8s" repeatCount="indefinite" values="96;91;94;88;96"/></rect>
+      </g>
+      <rect x="522" y="156" width="394" height="6" rx="3" fill="#fff" fill-opacity=".16"/>
+      <rect x="522" y="156" width="132" height="6" rx="3" fill="url(#fade)">
+        <animate attributeName="width" dur="14s" repeatCount="indefinite" keyTimes="0;.39;.62;1" values="132;132;170;170"/>
+      </rect>
+      <text x="522" y="190" fill="#8b8b94" font-size="14">1:12</text>
+      <text x="916" y="190" fill="#8b8b94" font-size="14" text-anchor="end">-2:31</text>
+      <g fill="#fff">
+        <path d="M676 176v14h-3v-14zM690 176v14l-12-7z" fill-opacity=".85"/>
+        <rect x="712" y="174" width="6" height="18" rx="2"/><rect x="724" y="174" width="6" height="18" rx="2"/>
+        <path d="M756 176v14l12-7zM770 176v14h3v-14z" fill-opacity=".85"/>
+      </g>
+    </g>
+
+    <!-- Compact: a timer counting down -->
+    <g opacity="0">
+      <animate attributeName="opacity" dur="14s" repeatCount="indefinite" keyTimes="0;.685;.705;.845;.86;1" values="0;0;1;1;0;0"/>
+      <circle cx="494" cy="19" r="9.5" fill="none" stroke="#ff9f0a" stroke-opacity=".3" stroke-width="3"/>
+      <circle cx="494" cy="19" r="9.5" fill="none" stroke="#ff9f0a" stroke-width="3" stroke-linecap="round" stroke-dasharray="59.7" stroke-dashoffset="4" transform="rotate(-90 494 19)">
+        <animate attributeName="stroke-dashoffset" dur="14s" repeatCount="indefinite" keyTimes="0;.69;.86;1" values="4;4;9;9"/>
+      </circle>
+      <g fill="#ff9f0a" font-size="19" font-weight="600" text-anchor="middle" style="font-variant-numeric: tabular-nums">
+        <text x="781" y="26" opacity="0">5:00<animate attributeName="opacity" dur="14s" repeatCount="indefinite" calcMode="discrete" keyTimes="0;.68;.74;1" values="0;1;0;0"/></text>
+        <text x="781" y="26" opacity="0">4:59<animate attributeName="opacity" dur="14s" repeatCount="indefinite" calcMode="discrete" keyTimes="0;.74;.80;1" values="0;1;0;0"/></text>
+        <text x="781" y="26" opacity="0">4:58<animate attributeName="opacity" dur="14s" repeatCount="indefinite" calcMode="discrete" keyTimes="0;.80;.87;1" values="0;1;0;0"/></text>
+      </g>
+    </g>
+
+    <!-- Wordmark -->
+    <text x="640" y="386" fill="#fff" font-size="68" font-weight="700" text-anchor="middle" letter-spacing="-1.5">NotchIsland</text>
+    <text x="640" y="432" fill="#e4e4e7" fill-opacity=".8" font-size="24" text-anchor="middle">Your notch, finally pulling its weight.</text>
+  </g>
+  <rect x=".5" y=".5" width="1279" height="499" rx="27.5" fill="none" stroke="#fff" stroke-opacity=".08"/>
+</svg>
