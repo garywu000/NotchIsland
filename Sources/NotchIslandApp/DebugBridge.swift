@@ -122,6 +122,10 @@ final class DebugBridge {
             notesSampleActive = true
             island.hub.cameraNotes.scratchText = Self.sampleNotes
             island.openTab(.notes)
+        case "routes-sample":   // routes-sample:on|off — sample outputs for the player's AirPlay menu
+            island.hub.audioRoutes.stop()
+            island.hub.audioRoutes = parts.last == "on" ? .sample() : AudioRouteService()
+            island.hub.audioRoutes.start()
         case "meeting-active":
             island.hub.meetingSample = parts.last == "on"
         case "mixer-sample":

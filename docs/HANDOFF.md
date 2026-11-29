@@ -105,7 +105,7 @@ open dist/NotchIsland.app
 ```bash
 swift run SpikeLab island <command>
 ```
-`pin` · `close` · `hover` · `anticipate` · `tab:now|menuBar|shelf` · `backdrop-on|backdrop-dark|backdrop-off` · `sample-track[:paused]` · `sample-off` · `timer:300` · `timer-pause` · `timer-cancel` · `transient:volume|brightness|charging|battery|low|bluetooth|input|done|full|hold` · `wings:L:R` · `chin-on|chin-off` · `diagnostics` (→ `defaults read dev.notchisland.app LastDiagnostics`) · `tray-scan` (→ `LastTrayScan`).
+`pin` · `close` · `hover` · `anticipate` · `tab:now|menuBar|shelf` · `backdrop-on|backdrop-dark|backdrop-off` · `sample-track[:paused]` · `sample-off` · `timer:300` · `timer-pause` · `timer-cancel` · `transient:volume|brightness|charging|battery|low|bluetooth|input|done|full|hold` · `wings:L:R` · `chin-on|chin-off` · `diagnostics` (→ `defaults read dev.notchisland.app LastDiagnostics`) · `tray-scan` (→ `LastTrayScan`) · `routes-sample:on|off` (sample outputs for the player's AirPlay menu).
 
 M6 preview commands: `wings:<l>[:<r>]` / `wings-auto` preview or clear a forced compact layout; `privacy-sample:mic|camera|both|anon|off` (anon = unattributed mic), `controls-sample`, and `sample-off` to return to live state. Controls in sample mode do not execute system actions.
 Screenshots: `screencapture -x -R 416,0,680,360 out.png` (pt region around the notch).

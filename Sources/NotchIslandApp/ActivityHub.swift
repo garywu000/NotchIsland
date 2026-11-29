@@ -17,6 +17,7 @@ final class ActivityHub {
     let camera = CameraMirrorService()
     let cameraNotes = CameraNotesStore()
     let appVolume = AppVolumeService()
+    var audioRoutes = AudioRouteService()
     let noteEditor = NoteEditorWindow()
     @ObservationIgnored weak var settingsStore: SettingsStore?
     private var meetingDetector = MeetingDetector()
@@ -118,6 +119,7 @@ final class ActivityHub {
         if settings.perAppVolumeEnabled && settings.rememberAppLevels {
             appVolume.start(reattachOnNewPlayback: true)
         }
+        audioRoutes.start()
         clipboard.collapse = { [weak self] in self?.islands.forEach { $0.close() } }
         clipboard.isIslandCollapsed = { [weak self] in
             guard let self else { return false }
@@ -202,6 +204,7 @@ final class ActivityHub {
 
     func stop() {
         appVolume.stop()
+        audioRoutes.stop()
         shelf.flush()
         quickControls.stop(); privacy.stop()
         for observer in controlObservers { NSWorkspace.shared.notificationCenter.removeObserver(observer) }

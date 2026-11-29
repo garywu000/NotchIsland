@@ -1,5 +1,6 @@
 import AppKit
 import IslandCore
+import IslandPlatform
 import SwiftUI
 
 struct NowPlayingCard: View {
@@ -7,6 +8,7 @@ struct NowPlayingCard: View {
     let send: (MediaCommand) -> Void
     let openApp: (String) -> Void
     let interacted: () -> Void
+    let routes: AudioRouteService?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var dragFraction: Double?
@@ -17,7 +19,9 @@ struct NowPlayingCard: View {
     init(info: NowPlayingInfo,
          send: @escaping (MediaCommand) -> Void,
          openApp: @escaping (String) -> Void,
-         interacted: @escaping () -> Void) {
+         interacted: @escaping () -> Void,
+         routes: AudioRouteService? = nil) {
+        self.routes = routes
         self.info = info
         self.send = send
         self.openApp = openApp
@@ -45,11 +49,16 @@ struct NowPlayingCard: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        // Proportions follow Apple's Dynamic Island player: artwork + stacked title/artist with a
+        // tinted waveform, an inline time row, and a transport row centred on play/pause with
+        // the output picker as the fourth evenly spaced slot.
+        VStack(alignment: .leading, spacing: 0) {
             headerRow
-            scrubSection
                 .padding(.top, 4)
+            scrubSection
+                .padding(.top, 12)
             transportRow
+                .padding(.top, 6)
         }
         .onChange(of: info.title) { _, _ in
             dragFraction = nil
@@ -63,33 +72,34 @@ struct NowPlayingCard: View {
 
     // MARK: Header (Artwork + Metadata + Waveform)
 
+    private static let artworkSize: CGFloat = 52
+
     private var headerRow: some View {
-        HStack(spacing: 14) {
+        HStack(alignment: .center, spacing: 12) {
             Button {
                 if let bundleID = info.bundleID, !bundleID.isEmpty {
                     openApp(bundleID)
                 }
             } label: {
-                HStack(spacing: 14) {
-                    artworkWithBadgeAndGlow
+                HStack(spacing: 12) {
+                    ArtworkView(artwork: info.artwork, bundleID: info.bundleID,
+                                size: Self.artworkSize, cornerRadius: 10)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(displayTitle)
-                            .font(.system(size: 15, weight: .semibold))
+                            .font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(.white)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
                         if let artist = displayArtist {
                             Text(artist)
-                                .font(.system(size: 13))
-                                .foregroundStyle(.white.opacity(0.65))
-                                .lineLimit(1)
-                                .truncationMode(.tail)
+                                .font(.system(size: 14))
+                                .foregroundStyle(.white.opacity(0.55))
                         }
                     }
+                    .lineLimit(1)
+                    .truncationMode(.tail)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .contentShape(Rectangle())
-                .opacity(isHoveringHeader && canOpenSourceApp ? 0.88 : 1.0)
+                .opacity(isHoveringHeader && canOpenSourceApp ? 0.85 : 1.0)
             }
             .buttonStyle(.plain)
             .disabled(!canOpenSourceApp)
@@ -97,41 +107,11 @@ struct NowPlayingCard: View {
             .accessibilityLabel(displayArtist.map { "\(displayTitle), \($0)" } ?? displayTitle)
             .accessibilityHint(canOpenSourceApp ? "Opens source app" : "")
 
+            // Sits on the title line, like the reference, rather than the artwork centre.
             WaveformView(isPlaying: info.isPlaying, tint: tint, barWidth: 3, spacing: 2, maxHeight: 16)
-                .padding(.trailing, 2)
+                .offset(y: displayArtist == nil ? 0 : -8)
         }
-    }
-
-    private static let artworkGlow = MaskTexture.make(width: 96, height: 96) { x, y in
-        let radius = hypot(x - 0.5, y - 0.5) * 2
-        return radius <= 0.5 ? 0.22 - radius * 0.34 : 0.05 * (0.95 - radius) / 0.45
-    }
-
-    private var artworkWithBadgeAndGlow: some View {
-        let artworkView = ArtworkView(artwork: info.artwork, bundleID: info.bundleID, size: 64, cornerRadius: 14)
-        return artworkView
-            .background {
-                if info.artworkTint != nil {
-                    tint
-                        .mask { Image(decorative: Self.artworkGlow, scale: 1).resizable() }
-                    .frame(width: 184, height: 184)
-                    .allowsHitTesting(false)
-                }
-            }
-            .overlay(alignment: .bottomTrailing) {
-                if !artworkView.isAppIconFallback, let icon = ArtworkView.appIcon(for: info.bundleID) {
-                    Image(nsImage: icon)
-                        .resizable()
-                        .aspectRatio(contentMode: .fit)
-                        .frame(width: 16, height: 16)
-                        .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
-                        .padding(1.5)
-                        .background(RoundedRectangle(cornerRadius: 5.5, style: .continuous).fill(.black))
-                        .shadow(color: .black.opacity(0.5), radius: 2, y: 1)
-                        .offset(x: 2, y: 2)
-                        .allowsHitTesting(false)
-                }
-            }
+        .frame(height: Self.artworkSize)
     }
 
     // MARK: Scrub Bar / Live Badge
@@ -142,16 +122,19 @@ struct NowPlayingCard: View {
             TimelineView(.periodic(from: .now, by: info.isPlaying ? 0.5 : 60)) { ctx in
                 let currentElapsed = resolvedElapsed(at: ctx.date, duration: duration)
                 let fraction = min(max(0, currentElapsed / duration), 1)
-                let barHeight: CGFloat = (isHoveringScrub || dragFraction != nil) ? 6 : 4
+                let active = isHoveringScrub || dragFraction != nil
+                let barHeight: CGFloat = active ? 7 : 5
 
-                VStack(spacing: 0) {
+                HStack(spacing: 9) {
+                    Text(ActivityFormat.mediaTime(currentElapsed))
+                        .frame(minWidth: 28, alignment: .leading)
                     GeometryReader { geo in
                         ZStack(alignment: .leading) {
                             Capsule()
-                                .fill(.white.opacity(0.20))
+                                .fill(.white.opacity(0.18))
                                 .frame(height: barHeight)
                             Capsule()
-                                .fill(.white)
+                                .fill(.white.opacity(active ? 0.95 : 0.6))
                                 .frame(width: max(barHeight, geo.size.width * fraction), height: barHeight)
                                 .frame(maxWidth: geo.size.width, alignment: .leading)
                         }
@@ -161,8 +144,7 @@ struct NowPlayingCard: View {
                             DragGesture(minimumDistance: 0)
                                 .onChanged { value in
                                     if dragFraction == nil { interacted() }
-                                    let f = min(max(0, value.location.x / max(1, geo.size.width)), 1)
-                                    dragFraction = f
+                                    dragFraction = min(max(0, value.location.x / max(1, geo.size.width)), 1)
                                 }
                                 .onEnded { value in
                                     let f = min(max(0, value.location.x / max(1, geo.size.width)), 1)
@@ -173,10 +155,9 @@ struct NowPlayingCard: View {
                                 }
                         )
                     }
-                    .frame(height: 24)
-                    .padding(.vertical, -7)
+                    .frame(height: 20)
                     .onHover { isHoveringScrub = $0 }
-                    .animation(reduceMotion ? nil : .spring(response: 0.2, dampingFraction: 0.75), value: barHeight)
+                    .animation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.8), value: active)
                     .accessibilityElement()
                     .accessibilityLabel("Playback position")
                     .accessibilityValue("\(ActivityFormat.mediaTime(currentElapsed)) of \(ActivityFormat.mediaTime(duration))")
@@ -187,17 +168,12 @@ struct NowPlayingCard: View {
                         pendingSeek = (target: target, until: Date().addingTimeInterval(0.5))
                         send(.seek(target))
                     }
-
-                    HStack {
-                        Text(ActivityFormat.mediaTime(currentElapsed))
-                        Spacer()
-                        Text(ActivityFormat.mediaRemaining(max(0, duration - currentElapsed)))
-                    }
-                    .font(.system(size: 11, weight: .medium, design: .rounded))
-                    .monospacedDigit()
-                    .foregroundStyle(.white.opacity(0.55))
-                    .padding(.top, 2)
+                    Text(ActivityFormat.mediaRemaining(max(0, duration - currentElapsed)))
+                        .frame(minWidth: 28, alignment: .trailing)
                 }
+                .font(.system(size: 11, weight: .medium))
+                .monospacedDigit()
+                .foregroundStyle(.white.opacity(0.55))
             }
         } else {
             HStack(spacing: 5) {
@@ -208,7 +184,7 @@ struct NowPlayingCard: View {
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.white.opacity(0.70))
             }
-            .padding(.vertical, 4)
+            .frame(height: 20)
             .accessibilityElement(children: .combine)
             .accessibilityLabel("Live broadcast")
         }
@@ -226,42 +202,42 @@ struct NowPlayingCard: View {
 
     // MARK: Transport Controls
 
+    /// Five evenly spaced slots centred on play/pause; the first is empty and the last holds the
+    /// output picker, matching the reference's balance.
     private var transportRow: some View {
-        HStack(spacing: 28) {
-            TransportButton(
-                symbol: MediaSymbols.previous,
-                symbolSize: 20,
-                hoverDiameter: 36,
-                label: "Previous Track",
-                reduceMotion: reduceMotion
-            ) {
-                interacted()
-                send(.previous)
-            }
+        GeometryReader { geo in
+            let step = min(84, max(56, (geo.size.width - 40) / 4))
+            let mid = geo.size.width / 2
+            ZStack {
+                TransportButton(symbol: MediaSymbols.previous, symbolSize: 20, hoverDiameter: 38,
+                                label: "Previous Track", reduceMotion: reduceMotion) {
+                    interacted()
+                    send(.previous)
+                }
+                .position(x: mid - step, y: geo.size.height / 2)
 
-            TransportButton(
-                symbol: info.isPlaying ? MediaSymbols.pause : MediaSymbols.play,
-                symbolSize: 26,
-                hoverDiameter: 40,
-                label: info.isPlaying ? "Pause" : "Play",
-                reduceMotion: reduceMotion
-            ) {
-                interacted()
-                send(.togglePlayPause)
-            }
+                TransportButton(symbol: info.isPlaying ? MediaSymbols.pause : MediaSymbols.play,
+                                symbolSize: 26, hoverDiameter: 44,
+                                label: info.isPlaying ? "Pause" : "Play", reduceMotion: reduceMotion) {
+                    interacted()
+                    send(.togglePlayPause)
+                }
+                .position(x: mid, y: geo.size.height / 2)
 
-            TransportButton(
-                symbol: MediaSymbols.next,
-                symbolSize: 20,
-                hoverDiameter: 36,
-                label: "Next Track",
-                reduceMotion: reduceMotion
-            ) {
-                interacted()
-                send(.next)
+                TransportButton(symbol: MediaSymbols.next, symbolSize: 20, hoverDiameter: 38,
+                                label: "Next Track", reduceMotion: reduceMotion) {
+                    interacted()
+                    send(.next)
+                }
+                .position(x: mid + step, y: geo.size.height / 2)
+
+                if let routes {
+                    OutputRouteButton(service: routes, interacted: interacted)
+                        .position(x: mid + 2 * step, y: geo.size.height / 2)
+                }
             }
         }
-        .frame(maxWidth: .infinity)
+        .frame(height: 40)
     }
 }
 
@@ -281,7 +257,7 @@ private struct TransportButton: View {
                 .font(.system(size: symbolSize, weight: .semibold))
                 .foregroundStyle(.white)
                 .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
-                .frame(width: 44, height: 36)
+                .frame(width: 48, height: 40)
                 .background {
                     Circle()
                         .fill(.white.opacity(isHovered ? 0.10 : 0))
@@ -292,5 +268,49 @@ private struct TransportButton: View {
         .buttonStyle(IslandPressButtonStyle())
         .onHover { isHovered = $0 }
         .accessibilityLabel(label)
+    }
+}
+
+/// AirPlay-style output picker. Shows the current route's glyph when audio leaves the Mac.
+private struct OutputRouteButton: View {
+    let service: AudioRouteService
+    let interacted: () -> Void
+    @State private var isHovered = false
+
+    private var current: AudioRoute? { service.routes.first(where: \.isCurrent) }
+    private var isLocal: Bool { current.map { $0.kind == .builtInSpeaker } ?? true }
+
+    var body: some View {
+        Menu {
+            Section("Audio Output") {
+                ForEach(service.routes) { route in
+                    Toggle(isOn: Binding(get: { route.isCurrent },
+                                         set: { on in if on { interacted(); service.select(route.id) } })) {
+                        Label(route.name, systemImage: route.symbol)
+                    }
+                }
+            }
+            Divider()
+            Button("Sound Settings\u{2026}") {
+                if let url = URL(string: "x-apple.systempreferences:com.apple.Sound-Settings.extension") {
+                    NSWorkspace.shared.open(url)
+                }
+            }
+        } label: {
+            Image(systemName: isLocal ? "airplay.audio" : (current?.symbol ?? "airplay.audio"))
+                .font(.system(size: 19, weight: .regular))
+                .foregroundStyle(isLocal ? Color.white.opacity(0.6) : Color.accentColor)
+                .frame(width: 40, height: 40)
+                .background(Circle().fill(.white.opacity(isHovered ? 0.10 : 0)))
+                .contentShape(Circle())
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .onHover { isHovered = $0 }
+        .simultaneousGesture(TapGesture().onEnded { interacted(); service.refresh() })   // pins a hover-opened island while the menu is open
+        .accessibilityLabel("Audio output")
+        .accessibilityValue(current?.name ?? "")
     }
 }

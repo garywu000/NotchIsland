@@ -132,7 +132,8 @@ struct NowTabView: View {
                         info: info,
                         send: actions.send,
                         openApp: actions.openApp,
-                        interacted: actions.interacted
+                        interacted: actions.interacted,
+                        routes: controller?.hub.audioRoutes
                     )
                 case let .timer(info):
                     TimerRow(
