@@ -10,7 +10,7 @@ final class IslandPanel: NSPanel {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
 
-    static let size = CGSize(width: 760, height: 360)   // room for the blur beside, and the shadow below, a ≤ 330 pt card
+    static let size = CGSize(width: 760, height: 452)   // room for the blur beside, and the shadow below, a ≤ 420 pt card (M7 meeting view)
 
     init(geometry: NotchGeometry) {
         super.init(contentRect: IslandPanel.frame(for: geometry),
@@ -147,6 +147,7 @@ final class IslandController: TrayHost {
         _ = m.send(.fullScreenChanged(fullScreen))
         _ = m.send(.compactStyleChanged(geometry.isFloating ? .wings(leading: 50, trailing: 50) : .chin))   // nothing measured yet: never start with wings (Codex r2 #2)
         _ = m.send(.preferencesChanged(hub.settings.interaction, disabledPopups: hub.settings.disabledPopups))
+        m.notesStayOpen = hub.settings.cameraNotesStayOpen
         self.storedMachine = m
         self.panel = IslandPanel(geometry: geometry)
         let host = NSHostingView(rootView: IslandRootView(controller: self))
@@ -286,13 +287,27 @@ final class IslandController: TrayHost {
     }
 
     func applySettings(_ settings: AppSettings) {
+        machine.notesStayOpen = settings.cameraNotesStayOpen
+        updateSharingType()
+        hub.updateAppVolumeVisibility()
         send(.preferencesChanged(settings.interaction, disabledPopups: settings.disabledPopups))
     }
 
     func close() { send(.collapseTapped) }
     func openTab(_ tab: ExpandedTab) {
+        if tab == .audio {
+            guard hub.settings.perAppVolumeEnabled else { return }
+        }
         send(.selectTab(tab))
         if !presentation.isExpanded { send(.togglePinned) }
+        else if tab == .notes || tab == .audio { send(.backgroundTapped) }
+    }
+    /// Debug only (`notes-capture:on`): lets visual QA screenshot the Camera Notes view.
+    var debugAllowNotesCapture = false { didSet { updateSharingType() } }
+    private func updateSharingType() {
+        if case .expanded(_, .notes) = presentation, hub.settings.cameraNotesConfig.hideFromScreenShare, !debugAllowNotesCapture {
+            panel.sharingType = .none
+        } else { panel.sharingType = .readOnly }
     }
     var clipboardQuery: String {
         get { clipboardSearchQuery }
@@ -338,7 +353,8 @@ final class IslandController: TrayHost {
     /// between 176 and 330 pt (Gemini design review #1, refined after the first integration capture).
     private func updateExpandedHeight() {
         let content = contentHeights[machine.lastTab] ?? 64
-        let h = machine.lastTab == .mirror ? 300 : min(348, max(176, (content + 96).rounded()))   // tighter chrome (QA #3)
+        // 420 fits a meeting: in-use row + event row + Now Playing + controls (319 + 96, M7 QA).
+        let h = machine.lastTab == .mirror ? 300 : min(420, max(176, (content + 96).rounded()))   // tighter chrome (QA #3)
         guard abs(h - machine.expandedHeight) > 0.5 else { return }
         let animation: Animation = reduceMotion ? .easeOut(duration: 0.18)
             : .spring(response: 0.34, dampingFraction: 0.82)
@@ -391,6 +407,8 @@ final class IslandController: TrayHost {
         }
         effects.forEach(apply)
         if before != presentation {
+            updateSharingType()
+            hub.updateAppVolumeVisibility()
             hub.updateCameraVisibility()
             if case .expanded(_, .now) = presentation { hub.quickControls.refresh() }
             if case .expanded(_, .clipboard) = presentation {} else {
@@ -440,7 +458,7 @@ final class IslandController: TrayHost {
     func isOnIsland(_ p: CGPoint) -> Bool {
         guard !machine.isFullScreen else { return false }
         // Passive pop-ups (volume, charging…) never take clicks: they pass through to what's below (review #4).
-        if case let .transient(kind) = presentation, !kind.acceptsClicks { return false }
+        if case let .transient(kind) = presentation, !kind.acceptsClicks && !(kind == .volume && hub.settings.perAppVolumeEnabled) { return false }
         let s = (ProcessInfo.processInfo.systemUptime < transitionHitUntil ? transitionHitSpec : nil) ?? spec
         guard s.frame.insetBy(dx: -s.earRadius - 1, dy: -1).contains(p) else { return false }
         let top = geometry.notchRect.maxY
@@ -554,6 +572,10 @@ final class IslandController: TrayHost {
                     if onIsland, self.presentation.isExpanded { self.send(.backgroundTapped) }
                     return
                 }
+                if onIsland, case let .transient(kind) = self.presentation, kind.hasInteractiveControls {
+                    self.releasePress()
+                    return
+                }
                 if e.type == .leftMouseDown {
                     self.shelfDropSuppressed = false
                     self.send(.pointerMoved(NSEvent.mouseLocation, time: uptime(), buttonsDown: true))
@@ -570,7 +592,8 @@ final class IslandController: TrayHost {
                     // (e.g. pressing the anticipation lip cancels it). Aim at the notch centre, which is always
                     // inside the rest shape (Codex r2 #5).
                     if wasPressed, !self.presentation.isExpanded, onIsland || self.geometry.notchRect.insetBy(dx: -24, dy: -16).contains(NSEvent.mouseLocation) {
-                        self.send(.click(CGPoint(x: self.geometry.notchRect.midX, y: self.geometry.notchRect.midY)))
+                        if self.presentation == .transient(.volume), self.hub.settings.perAppVolumeEnabled { self.openTab(.audio) }
+                        else { self.send(.click(CGPoint(x: self.geometry.notchRect.midX, y: self.geometry.notchRect.midY))) }
                     }
                 }
             }
@@ -584,7 +607,8 @@ final class IslandController: TrayHost {
             let consumed: Bool = MainActor.assumeIsolated {
                 guard let self else { return false }
                 // In the Menu Bar tab two-finger scrolling belongs to the icon list (review decision #1).
-                let listScrolls = self.presentation == .expanded(.pinned, .menuBar) || self.presentation == .expanded(.hover, .menuBar)
+                let listScrolls: Bool
+                if case let .expanded(_, tab) = self.presentation { listScrolls = [.menuBar, .notes, .audio].contains(tab) } else { listScrolls = false }
                 let shelfScrolls: Bool
                 if case .expanded(_, .shelf) = self.presentation,
                    let region = self.shelfScrollRegion, region.window === e.window {

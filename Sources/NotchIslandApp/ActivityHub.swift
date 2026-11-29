@@ -15,10 +15,34 @@ final class ActivityHub {
     let clipboard = ClipboardHistoryService()
     let activityAPI = ActivityAPIService()
     let camera = CameraMirrorService()
+    let cameraNotes = CameraNotesStore()
+    let appVolume = AppVolumeService()
+    let noteEditor = NoteEditorWindow()
+    @ObservationIgnored weak var settingsStore: SettingsStore?
+    private var meetingDetector = MeetingDetector()
+    private(set) var meetingContext = MeetingContext.none
+    var meetingSample: Bool? { didSet { changed() } }
+    private let sampleCall = CaptureApp(pid: 4242, bundleID: "com.example.call", name: "Sample Call")
+    private var sampleMeeting: CalendarEventInfo {
+        .init(id: "m7-sample", title: "Sample Meeting", start: .now.addingTimeInterval(-60),
+              end: .now.addingTimeInterval(1800), calendarColor: RGB(r: 0.4, g: 0.7, b: 1),
+              joinURL: nil, notes: "Review the agenda.\n- Discuss next steps\n- Questions")
+    }
+    var notesPromoted: Bool { settings.cameraNotesAutoPromoteInMeetings && meetingContext.isActive }
+    func updateNotesConfig(_ change: (inout TeleprompterConfig) -> Void) {
+        guard let settingsStore else { return }
+        var config = settingsStore.value.cameraNotesConfig
+        change(&config)
+        settingsStore.value.cameraNotesConfig = config
+    }
     let privacy = PrivacyMonitor()
     var privacyMonitor: PrivacyMonitor { privacy }
     @ObservationIgnored lazy var quickControls = QuickControlsService(privacy: privacy, activityAPI: activityAPI)
-    var privacyUsage: PrivacyUsage { settings.privacyIndicatorEnabled ? privacy.usage : .none }
+    var privacyUsage: PrivacyUsage {
+        guard settings.privacyIndicatorEnabled else { return .none }
+        if meetingSample == true { return .init(microphoneApps: [sampleCall], cameraOn: true, cameraLikelyApp: sampleCall) }
+        return privacy.usage
+    }
     @ObservationIgnored private var controlObservers: [NSObjectProtocol] = []
     @ObservationIgnored private var appActivationObserver: NSObjectProtocol?
     @ObservationIgnored lazy var screenshots = ScreenshotService(shelf: shelf)
@@ -33,6 +57,7 @@ final class ActivityHub {
             if islands.isEmpty { keys.stop() }
             else if oldValue.isEmpty { keys.start() }
             updateCameraVisibility()
+            updateAppVolumeVisibility()
         }
     }
     @ObservationIgnored var checkDisplayVisibility: (() -> Void)?
@@ -87,6 +112,12 @@ final class ActivityHub {
             return island.machine.isFullScreen || island.presentation == .dropTarget || island.isMeasuringAnimation
         }
         started = true
+        // Default to lazy discovery. Opted-in remembered levels can reattach on new playback.
+        appVolume.setMixerVisible(false)
+        appVolume.rememberLevels = settings.rememberAppLevels
+        if settings.perAppVolumeEnabled && settings.rememberAppLevels {
+            appVolume.start(reattachOnNewPlayback: true)
+        }
         clipboard.collapse = { [weak self] in self?.islands.forEach { $0.close() } }
         clipboard.isIslandCollapsed = { [weak self] in
             guard let self else { return false }
@@ -144,7 +175,7 @@ final class ActivityHub {
         }
         power.start(); bluetooth.start(); inputSource.start()
         listen(calendar.updates) { hub, event in
-            if let event { hub.center.update(.upcomingEvent(event), now: .now) } else { hub.center.remove(.upcomingEvent) }
+            if let event = hub.calendar.inProgressMeeting ?? event { hub.center.update(.upcomingEvent(event), now: .now) } else { hub.center.remove(.upcomingEvent) }
             hub.changed()
         }
         if calendarAccess == .granted { startCalendar() }
@@ -170,6 +201,7 @@ final class ActivityHub {
     }
 
     func stop() {
+        appVolume.stop()
         shelf.flush()
         quickControls.stop(); privacy.stop()
         for observer in controlObservers { NSWorkspace.shared.notificationCenter.removeObserver(observer) }
@@ -201,6 +233,10 @@ final class ActivityHub {
     /// Expanded Now tab order: a meeting within 5 min rises above Now Playing (design review #11).
     var ordered: [LiveActivity] {
         var list = center.ordered(now: .now)
+        if meetingSample == true {
+            list.removeAll { $0.kind == .upcomingEvent }
+            list.insert(.upcomingEvent(sampleMeeting), at: 0)
+        }
         if let i = list.firstIndex(where: { $0.kind == .upcomingEvent }),
            case let .upcomingEvent(e) = list[i], abs(e.start.timeIntervalSinceNow) < 300 {
             list.insert(list.remove(at: i), at: 0)
@@ -233,9 +269,24 @@ final class ActivityHub {
         changed()
     }
 
+    func updateAppVolumeVisibility() {
+        let visible = settings.perAppVolumeEnabled && islands.contains { controller in
+            if case .expanded(_, .audio) = controller.presentation { return true }
+            return false
+        }
+        appVolume.setMixerVisible(visible)
+    }
+
     func applySettings(_ value: AppSettings) {
         let previous = settings
         settings = value
+        noteEditor.updateSharing(hideFromScreenShare: value.cameraNotesConfig.hideFromScreenShare)
+        if previous.rememberAppLevels != value.rememberAppLevels { appVolume.rememberLevels = value.rememberAppLevels }
+        if !value.perAppVolumeEnabled { appVolume.stop() }
+        else if started && value.rememberAppLevels && (!previous.rememberAppLevels || !previous.perAppVolumeEnabled) {
+            appVolume.start(reattachOnNewPlayback: true)
+        }
+        updateAppVolumeVisibility()
         quickControls.applySettings(value)
         if started {
             clipboard.applySettings(value)
@@ -258,7 +309,15 @@ final class ActivityHub {
         changed()
     }
 
-    private func changed() { for island in islands { island.activitiesChanged() } }
+    private func changed() {
+        let event: CalendarEventInfo? = calendar.inProgressMeeting ?? calendar.upcomingMeeting ?? {
+            if case let .upcomingEvent(event)? = center.activities[.upcomingEvent] { return event }
+            return nil
+        }()
+        let context = meetingDetector.evaluate(event: event, privacy: privacy.usage, now: .now, uptime: ProcessInfo.processInfo.systemUptime)
+        meetingContext = meetingSample.map { $0 ? .init(source: .calendarAndCall(event: sampleMeeting, app: sampleCall)) : .none } ?? context
+        for island in islands { island.activitiesChanged() }
+    }
 
     // MARK: Actions (from the views)
 

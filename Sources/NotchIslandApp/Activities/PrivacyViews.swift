@@ -161,14 +161,16 @@ struct PrivacyInUseRow: View {
     let usage: PrivacyUsage
     let canMute: Bool
     let onToggleMute: () -> Bool
+    let onNotes: (() -> Void)?
 
     @State private var isMuteHovered = false
     @State private var muteError: String?
 
-    init(usage: PrivacyUsage, canMute: Bool = false, onToggleMute: @escaping () -> Bool = { false }) {
+    init(usage: PrivacyUsage, canMute: Bool = false, onNotes: (() -> Void)? = nil, onToggleMute: @escaping () -> Bool = { false }) {
         self.usage = usage
         self.canMute = canMute
         self.onToggleMute = onToggleMute
+        self.onNotes = onNotes
     }
 
     var body: some View {
@@ -178,6 +180,7 @@ struct PrivacyInUseRow: View {
                     summaryContent
                         .frame(maxWidth: .infinity, alignment: .leading)
 
+                    if let onNotes { NotesChip(action: onNotes) }
                     if usage.microphoneOn {
                         muteButton
                     } else if usage.cameraOn {

@@ -129,3 +129,103 @@ Acceptance for M4: drop a Finder file on the notch → it appears in Shelf with 
 The `.multimodel/` folder records every milestone: request, two independent plans, design + review decisions, contract, tickets/receipts, visual QA, review rounds with responses. The local Codex wrapper `.multimodel/bin/codex` (not committed) pinned: `chatgpt-web/gpt-6.2-sol`, `model_reasoning_effort="high"`, the "Codex Native2" plugin, `--approve-for-me`. If you're Codex working directly, you don't need the wrapper.
 
 Conventions: Swift 6 strict concurrency; tests with Swift Testing; one feature branch + PR per milestone; commits authored with the GitHub no-reply address (already set in this repo's git config); don't commit screenshots of the user's real screen.
+
+## 7. Milestone 7 — Camera Notes and App Volume
+
+Camera Notes is a hidden expanded tab with a separate key editor window, local atomic
+JSON storage, text/Markdown import (256 KiB, UTF-8), paste, and cleaned calendar agendas.
+Pinned Notes stays open on outside clicks by default; the island's panel remains
+non-key and uses `sharingType = .none` while Notes is open unless disabled in Settings.
+Calendar promotion requires a join link; call detection also uses known microphone apps
+or combined camera/microphone activity, with a 30-second call cooldown.
+
+App Volume is implemented behind `AudioProcessBackend`, with a private tap and
+aggregate per adjusted app, C11 Float32 render, gain ramp, watchdog, route/restart/sleep
+recovery and optional remembered levels. **Production tapping is disabled** by
+`HALAudioProcessBackend.liveGateVerified` until the live safety gate passes. The
+mixer and Settings explain this state. No tap is created at launch or at unity
+volume; opted-in remembered levels can attach on new playback after launch.
+Do not enable the production gate based solely on unit tests.
+
+### M7 debug commands
+
+- `SpikeLab island notes-sample` opens a long synthetic reading passage.
+- `SpikeLab island meeting-active:on|off` forces meeting promotion on/off. On shows
+  synthetic call and event rows with a sample agenda; `sample-off` restores live data.
+- `SpikeLab island mixer-sample[:off]` opens the mixer with simulated Music/Safari
+  entries and functional mock sliders. Samples do not start real audio taps.
+- `SpikeLab island audio-diagnostics` records counts and states in
+  `defaults read dev.notchisland.app LastAudioDiagnostics`.
+- `SpikeLab island sample-off` clears M7 samples along with earlier preview modes.
+
+The stand-alone probes intentionally bypass the production gate for an isolated
+experiment. Use a test sound and its PID, not a user's active call:
+
+```bash
+# Terminal 1: play a repeated system sound with afplay and note its PID.
+# Terminal 2: use that PID as SOURCE_PID.
+swift run SpikeLab audio-meter SOURCE_PID 1 3
+swift run SpikeLab tap-probe SOURCE_PID 0.25 25
+# While the probe is running, meter the probe's PID in another terminal.
+swift run SpikeLab audio-meter PROBE_PID 1 3
+swift run SpikeLab audio-privacy 14
+# Only after a healthy probe starts, kill that test probe's PID (SIGKILL)
+# and meter SOURCE_PID again. Never kill coreaudiod or alter the default output.
+```
+
+### Gate 0 receipt — 2026-11-28, this Mac
+
+**Historical result.** Superseded by `b03baa2`, which enabled production tapping after the HAL drift-compensated resampling, gain, mic and kill/recovery checks passed. See [M7 review fix receipt](M7-FIX-RECEIPT.md) for the subsequent review and automated verification.
+
+**FAIL — live attenuation/recovery verification NOT DONE.** The initial sandboxed
+run failed at `afplay` AudioQueueStart (-66680) and PID translation (status 0,
+object 0). Outside the sandbox, a repeating system Glass sound played successfully
+and the unmuted process meter returned these baseline measurements.
+
+| Trial | Source RMS | dBFS |
+| --- | ---: | ---: |
+| 1 | 0.0275469484 | -31.1985 |
+| 2 | 0.0279061578 | -31.0860 |
+| 3 | 0.0276599748 | -31.1630 |
+
+Trial 3 had 280 callback heartbeats and 103 RMS observations. The private aggregate
+was created but its input stream was 48,000 Hz and output stream 44,100 Hz. The
+probe rejected this format before starting the IOProc, including when the tap was
+scoped to the source device UID. No physical-device rate or default output was changed.
+The four privacy observations returned `MIC false degraded false` during baseline
+and the failed attempt. They do not establish privacy behavior with an active muted
+tap. Attenuated RMS, the expected -12.04 dB gain change, SIGKILL recovery RMS, live
+multi-process restore and active-tap mic attribution remain unmeasured.
+The probe and source were cleaned up. Logs are in ignored `.build/m7-live-*.log`.
+
+### Automated verification — 2026-11-28
+
+- `swift build` passed with workspace-local Clang/Swift module caches.
+- `swift test --disable-sandbox` passed all 354 tests: 246 core Swift Testing,
+  107 platform Swift Testing, and the actual loopback CalendarLinkServer XCTest.
+  No tests skipped. The normal host preferences and loopback access required an
+  escalated test run after the sandboxed attempt failed the existing M6 recovery
+  tests and skipped the loopback test.
+- `git diff --check` passed. Final test log: `.build/m7-tests-final.log` (ignored).
+
+### Signed-app/live checklist (pending)
+
+- Verify the original four primary tabs, idle Notes access via the header/Mirror/status
+  menu, and promotion in the header, privacy row, calendar event row and
+  meeting-starting popup. Test a real join-link event and a real call without Calendar.
+- Paste, import, save/edit/delete, agenda selection, size/speed, hover pause and
+  trackpad scrolling; verify another app receives typing while Notes remains pinned.
+  Check explicit collapse, Escape, unpin and fullscreen.
+- Record or share the screen with Notes open and closed. Verify exclusion and restoration
+  on the signed application, including the user setting to opt out.
+- Resolve private aggregate sample-rate compatibility without altering the physical
+  device rate or system default. Repeat Gate 0, measuring linear 0.25 gain on the
+  probe output, SIGKILL recovery on the source, Chrome/Safari/Slack helper grouping
+  and relaunch restoration, and mic attribution during an active tap.
+- After the gate passes, test System Audio Recording Only consent and purple indicator,
+  two simultaneous apps, unity teardown, independent mute/attenuation, no audible
+  pops, output switching, device death, rate change, coreaudiod restart, sleep/wake,
+  Reset App Volumes, remembered/session-only levels and a maximum of eight active taps.
+- Run the signed-app DebugBridge animation benchmark and idle CPU check with no taps.
+  Compare against the pre-M7 baseline before release. No signed-app UI/recording or
+  hardware chaos checks were completed in this run.

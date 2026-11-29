@@ -16,6 +16,9 @@ final class DebugBridge {
     private var idleCheck: Task<Void, Never>?
     private var benchmark: Task<Void, Never>?
     private var observer: NSObjectProtocol?
+    private var previousNotesScratch: String?
+    private var notesSampleActive = false
+    private static let sampleNotes = Array(repeating: "Welcome everyone.\n\nReview the agenda.\n\nDiscuss next steps and questions.", count: 5).joined(separator: "\n\n")
 
     init?(island: IslandController, settings: SettingsStore) {
         guard UserDefaults.standard.bool(forKey: "DebugCommands") else { return nil }
@@ -99,6 +102,8 @@ final class DebugBridge {
             let n = island.geometry.notchRect
             island.send(.pointerMoved(CGPoint(x: n.midX, y: n.midY), time: ProcessInfo.processInfo.systemUptime, buttonsDown: false))
             island.send(.timerFired(.dwellOpen))
+        case "notes-capture":   // notes-capture:on|off — allow screenshots of Camera Notes for QA
+            island.debugAllowNotesCapture = parts.dropFirst().first == "on"
         case "wings-auto":   // clear a wings:/chin preview and go back to the measured layout
             island.compactOverride = nil
         case "wings":        // e.g. wings:38.5 or wings:67.5:0 — preview measured wings without Accessibility
@@ -112,6 +117,18 @@ final class DebugBridge {
             island.hub.sampleNowPlaying = NowPlayingInfo(title: "Midnight City", artist: "Sample Artist", album: "Sample",
                 duration: 243, elapsed: 61, elapsedTimestamp: .now, isPlaying: playing, bundleID: "com.apple.Music",
                 artwork: DebugBridge.sampleArtwork, artworkTint: RGB(r: 0.55, g: 0.35, b: 0.95))
+        case "notes-sample":
+            if !notesSampleActive { previousNotesScratch = island.hub.cameraNotes.scratchText }
+            notesSampleActive = true
+            island.hub.cameraNotes.scratchText = Self.sampleNotes
+            island.openTab(.notes)
+        case "meeting-active":
+            island.hub.meetingSample = parts.last == "on"
+        case "mixer-sample":
+            island.hub.appVolume.injectSample(parts.last != "off")
+            island.openTab(.audio)
+        case "audio-diagnostics":
+            UserDefaults.standard.set(island.hub.appVolume.diagnosticSummary, forKey: "LastAudioDiagnostics")
         case "privacy-sample":
             let app = CaptureApp(pid: 4242, bundleID: "com.example.call", name: "Sample Call")
             let mode = parts.dropFirst().first
@@ -130,6 +147,13 @@ final class DebugBridge {
             UserDefaults.standard.set(text, forKey: "LastControlState")
         case "controls-sample": island.hub.quickControls.injectSample()
         case "sample-off":
+            if notesSampleActive, island.hub.cameraNotes.scratchText == Self.sampleNotes {
+                island.hub.cameraNotes.scratchText = previousNotesScratch
+            }
+            notesSampleActive = false
+            previousNotesScratch = nil
+            island.hub.meetingSample = nil
+            island.hub.appVolume.injectSample(false)
             island.hub.sampleNowPlaying = nil
             island.hub.privacy.injectSample(nil)
             island.hub.quickControls.injectSample(false)

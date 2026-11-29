@@ -80,10 +80,7 @@ enum CaptureMapping {
     static func likelyCameraApp(cameraOn: Bool, microphoneApps: [CaptureApp], frontmost: CaptureApp?) -> CaptureApp? {
         guard cameraOn else { return nil }
         if microphoneApps.count == 1 { return microphoneApps[0] }
-        let known: Set<String> = ["us.zoom.xos", "com.microsoft.teams", "com.microsoft.teams2",
-            "com.cisco.webexmeetingsapp", "com.cisco.webex", "com.apple.facetime", "com.tinyspeck.slackmacgap",
-            "com.hnc.discord", "com.google.chrome", "com.apple.safari", "com.microsoft.edgemac",
-            "company.thebrowser.browser", "com.apple.photobooth", "com.apple.quicktimeplayerx", "com.obsproject.obs-studio"]
+        let known = MeetingDetector.knownCallBundleIDs.union(["com.apple.photobooth", "com.apple.quicktimeplayerx", "com.obsproject.obs-studio"])
         guard let frontmost, let id = frontmost.bundleID?.lowercased(), known.contains(id) else { return nil }
         return frontmost
     }

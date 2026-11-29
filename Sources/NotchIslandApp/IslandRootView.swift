@@ -94,7 +94,7 @@ private struct IslandContent: View {
                 .transition(AnyTransition.opacity.animation(.easeOut(duration: 0.15).delay(0.08)))
         case .transient:
             if let event = controller.machine.currentTransient {
-                TransientView(event: event, controller: event.kind == .privacy ? controller : nil)
+                TransientView(event: event, controller: event.kind.hasInteractiveControls || event.kind == .volume ? controller : nil)
                     .frame(width: target.width, height: target.height)
                     .id(event.kind)   // same kind updates in place; a new kind cross-fades
                     .transition(controller.reduceMotion ? AnyTransition.opacity
@@ -225,7 +225,7 @@ private struct ExpandedView: View {
                     Button { controller.send(.selectTab(t)) } label: {
                         Text(t.title)
                             .font(.system(size: 12, weight: .medium))
-                            .padding(.horizontal, 12).padding(.vertical, 5)
+                            .padding(.horizontal, 7).padding(.vertical, 5)
                             .background(Capsule().fill(.white.opacity(t == tab ? 0.16 : 0)))
                             .foregroundStyle(.white.opacity(t == tab ? 1 : 0.6))
                             .contentShape(Capsule())
@@ -234,53 +234,92 @@ private struct ExpandedView: View {
                     .accessibilityAddTraits(t == tab ? [.isSelected] : [])
                 }
             }
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel("Sections")
-            .frame(maxWidth: .infinity)   // so the banner overlay spans the card, not just the pills (QA #1)
+            .fixedSize(horizontal: true, vertical: false)
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, IslandLayout.tabRowSideReservation)
             .overlay(alignment: .leading) {
-                // Mirror sits opposite the timer button, in the tab row (no extra row in the Now tab).
-                if tab == .now {
-                    Button {
-                        controller.send(.backgroundTapped)
-                        controller.openTab(.mirror)
-                    } label: {
-                        Image(systemName: "camera.fill")
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(Color.white.opacity(0.65))
-                            .frame(width: 30, height: 26)
-                            .background(Capsule().fill(.white.opacity(0.06)))
+                HStack(spacing: IslandLayout.tabUtilitySpacing) {
+                    if tab == .now {
+                        Button {
+                            controller.send(.backgroundTapped)
+                            controller.openTab(.mirror)
+                        } label: {
+                            Image(systemName: "camera.fill")
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundStyle(Color.white.opacity(0.65))
+                                .frame(width: IslandLayout.tabUtilityWidth, height: IslandLayout.tabUtilityHeight)
+                                .background(Capsule().fill(.white.opacity(0.06)))
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(IslandPressButtonStyle())
+                        .help("Mirror (⌥⌘M)")
+                        .accessibilityLabel("Open camera mirror")
+                    }
+                    Button { controller.openTab(.notes) } label: {
+                        // Same size as its neighbours so the tab row stays symmetric; during a meeting it
+                        // turns orange instead of growing a label (the label truncated to "Not…").
+                        let promoted = controller.hub.notesPromoted
+                        Image(systemName: "note.text")
+                            .font(.system(size: 13, weight: promoted ? .semibold : .medium))
+                            .foregroundStyle(promoted ? Color.orange : .white.opacity(tab == .notes ? 1 : 0.55))
+                            .frame(width: IslandLayout.tabUtilityWidth, height: IslandLayout.tabUtilityHeight)
+                            .background(Capsule().fill(promoted ? Color.orange.opacity(tab == .notes ? 0.34 : 0.18)
+                                                                : .white.opacity(tab == .notes ? 0.16 : 0.06)))
                             .contentShape(Rectangle())
+                            .help("Camera Notes")
                     }
                     .buttonStyle(IslandPressButtonStyle())
-                    .help("Mirror (⌥⌘M)")
-                    .accessibilityLabel("Open camera mirror")
-                    .padding(.leading, 22)
+                    .accessibilityLabel("Camera Notes")
+                    .accessibilityAddTraits(tab == .notes ? [.isSelected] : [])
                 }
+                .padding(.leading, IslandLayout.tabUtilityInset)
             }
             .overlay(alignment: .trailing) {
-                if tab == .now && !hasTimer {
-                    Button {
-                        controller.send(.backgroundTapped)
-                        showTimerPresets.toggle()
-                    } label: {
-                        Image(systemName: MediaSymbols.timer)
-                            .font(.system(size: 14, weight: .medium))
-                            .foregroundStyle(showTimerPresets ? Color.orange : Color.white.opacity(0.65))
-                            .frame(width: 30, height: 26)
-                            .background(Capsule().fill(.white.opacity(showTimerPresets ? 0.12 : 0.06)))
-                            .contentShape(Rectangle())
+                HStack(spacing: IslandLayout.tabUtilitySpacing) {
+                    if controller.hub.settings.perAppVolumeEnabled {
+                        Button { controller.openTab(.audio) } label: {
+                            Image(systemName: "speaker.wave.2.fill")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(.white.opacity(tab == .audio ? 1 : 0.55))
+                                .overlay(alignment: .topTrailing) {
+                                    if controller.hub.appVolume.hasAdjustedLevels {
+                                        Circle().fill(.orange).frame(width: 5, height: 5).offset(x: 4, y: -3)
+                                    }
+                                }
+                                .frame(width: IslandLayout.tabUtilityWidth, height: IslandLayout.tabUtilityHeight)
+                                .background(Capsule().fill(.white.opacity(tab == .audio ? 0.16 : 0.06)))
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(IslandPressButtonStyle())
+                        .accessibilityLabel("App Volume")
+                        .accessibilityAddTraits(tab == .audio ? [.isSelected] : [])
                     }
-                    .buttonStyle(IslandPressButtonStyle())
-                    .help(showTimerPresets ? "Hide timer presets" : "Start a timer")
-                    .accessibilityLabel(showTimerPresets ? "Hide timer presets" : "Show timer presets")
-                    .padding(.trailing, 22)
+                    if tab == .now && !hasTimer {
+                        Button {
+                            controller.send(.backgroundTapped)
+                            showTimerPresets.toggle()
+                        } label: {
+                            Image(systemName: MediaSymbols.timer)
+                                .font(.system(size: 14, weight: .medium))
+                                .foregroundStyle(showTimerPresets ? Color.orange : Color.white.opacity(0.65))
+                                .frame(width: IslandLayout.tabUtilityWidth, height: IslandLayout.tabUtilityHeight)
+                                .background(Capsule().fill(.white.opacity(showTimerPresets ? 0.12 : 0.06)))
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(IslandPressButtonStyle())
+                        .help(showTimerPresets ? "Hide timer presets" : "Start a timer")
+                        .accessibilityLabel(showTimerPresets ? "Hide timer presets" : "Show timer presets")
+                    }
                 }
+                .padding(.trailing, IslandLayout.tabUtilityInset)
             }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Sections")
             // Pop-ups while expanded: a banner over the tab row, so nothing below moves (design review #7).
             .opacity(controller.machine.currentTransient == nil || bluetoothShowing ? 1 : 0)
             .overlay {
                 if let event = controller.machine.currentTransient, event.kind != .bluetooth {
-                    TransientBanner(event: event, controller: event.kind == .privacy ? controller : nil).transition(.opacity)
+                    TransientBanner(event: event, controller: event.kind.hasInteractiveControls || event.kind == .volume ? controller : nil).transition(.opacity)
                 }
             }
             .animation(.easeOut(duration: 0.18), value: controller.machine.currentTransient)
@@ -344,12 +383,15 @@ extension ExpandedView {
                 dismissCalendarConnect: { hub.dismissCalendarPrompt() },
                 interacted: { controller.send(.backgroundTapped) },   // using a control pins a hover-opened island
                 togglePrivacyMute: { hub.privacy.setMicrophoneMuted(!hub.privacy.usage.microphoneMuted) },
-                toggleQuickControl: { control in Task { await hub.quickControls.toggle(control) } },
+                toggleQuickControl: { control in
+                    if control == .cameraNotes { controller.openTab(.notes) } else { Task { await hub.quickControls.toggle(control) } }
+                },
                 setKeepAwakeDuration: { minutes in
                     if minutes < 0 { hub.quickControls.stopKeepAwake() } else { hub.quickControls.startKeepAwake(minutes: minutes) }
                 }),
+                controller: controller,
                 privacyUsage: hub.privacyUsage,
-                canMutePrivacy: hub.privacy.canMuteMicrophone,
+                canMutePrivacy: hub.meetingSample != true && hub.privacy.canMuteMicrophone,
                 quickControlStates: hub.quickControls.states)
             .padding(.horizontal, 22)   // one grid with the header (QA #2)
         } else {
@@ -379,6 +421,10 @@ extension ExpandedView {
                 }
             } else if tab == .clipboard {
                 ClipboardTabView(controller: controller)
+            } else if tab == .notes {
+                CameraNotesView(controller: controller)
+            } else if tab == .audio {
+                AppVolumeView(controller: controller)
             } else if tab == .mirror {
                 CameraMirrorView(controller: controller)
             } else {
@@ -437,7 +483,7 @@ private struct EmptyStateView: View {
 
 extension ExpandedTab {
     var title: String {
-        switch self { case .now: "Now"; case .menuBar: "Menu Bar"; case .shelf: "Shelf"; case .clipboard: "Clipboard"; case .mirror: "Mirror" }
+        switch self { case .now: "Now"; case .menuBar: "Menu Bar"; case .shelf: "Shelf"; case .clipboard: "Clipboard"; case .mirror: "Mirror"; case .notes: "Notes"; case .audio: "Audio" }
     }
     /// Milestone 1 placeholders: honest about what isn't built yet (design review #5).
     var emptyState: (symbol: String, title: String, body: String) {
@@ -446,6 +492,8 @@ extension ExpandedTab {
         case .menuBar: ("menubar.rectangle", "Menu Bar", "Icons macOS hides beside the notch will appear here in a later update.")
         case .clipboard: ("clipboard", "Clipboard", "")
         case .mirror: ("camera", "Mirror", "")
+        case .notes: ("note.text", "Notes", "")
+        case .audio: ("speaker.wave.2", "App Volume", "")
         case .shelf: ("tray.and.arrow.down", "File Shelf", "Drag-and-drop file holding arrives in a later update.")
         }
     }

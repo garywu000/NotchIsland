@@ -49,6 +49,7 @@ struct CameraMirrorView: View {
                 }
             }
         }
+        .overlay(alignment: .bottomTrailing) { NotesChip { controller.openTab(.notes) }.padding(10) }
         .padding(.horizontal, 22)
         .frame(maxWidth: .infinity)
     }

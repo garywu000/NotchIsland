@@ -41,7 +41,7 @@ public struct PrivacyUsage: Hashable, Sendable {
 // MARK: Quick controls (M6 #2)
 
 public enum QuickControl: String, Hashable, Sendable, Codable, CaseIterable {
-    case focus, keepAwake, muteMicrophone, darkMode, wifi, hideDesktopIcons, lockScreen
+    case focus, keepAwake, muteMicrophone, darkMode, wifi, hideDesktopIcons, lockScreen, cameraNotes
 }
 
 public struct QuickControlState: Hashable, Sendable {

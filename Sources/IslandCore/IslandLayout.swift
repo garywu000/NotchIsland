@@ -2,7 +2,7 @@ import CoreGraphics
 
 public enum OpenMode: Sendable, Equatable { case hover, pinned }
 
-public enum ExpandedTab: String, Sendable, CaseIterable { case now, menuBar, shelf, clipboard, mirror
+public enum ExpandedTab: String, Sendable, CaseIterable { case now, menuBar, shelf, clipboard, mirror, notes, audio
     public static let visibleTabs: [Self] = [.now, .clipboard, .shelf, .menuBar]
 }
 
@@ -33,6 +33,16 @@ public struct IslandShapeSpec: Sendable, Equatable {
 }
 
 public enum IslandLayout {
+    // Reserve equal space for the two utility groups even when only one is visible.
+    public static let tabUtilityWidth: CGFloat = 30
+    public static let tabUtilityHeight: CGFloat = 26
+    public static let promotedNotesWidth: CGFloat = 30   // icon-only, same as its neighbours (M7 QA)
+    public static let tabUtilitySpacing: CGFloat = 4
+    public static let tabUtilityInset: CGFloat = 12
+    public static var tabRowSideReservation: CGFloat {
+        tabUtilityInset + tabUtilityWidth + tabUtilitySpacing + promotedNotesWidth
+    }
+
     /// Target shape in screen coordinates, with its top edge at the screen top.
     public static func spec(for p: IslandPresentation, geometry: NotchGeometry,
                             compactStyle: CompactStyle, stretch: CGFloat = 0,

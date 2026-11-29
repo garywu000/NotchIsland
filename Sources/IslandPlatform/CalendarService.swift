@@ -7,6 +7,8 @@ public final class CalendarService {
     private let store = EKEventStore()
     private let stream = AsyncStream<CalendarEventInfo?>.makeStream(bufferingPolicy: .bufferingNewest(1))
     public var updates: AsyncStream<CalendarEventInfo?> { stream.stream }
+    public private(set) var inProgressMeeting: CalendarEventInfo?
+    public private(set) var upcomingMeeting: CalendarEventInfo?
     private var observer: NSObjectProtocol?
     private var timer: Timer?
     public var watchedCalendarIDs: Set<String>? { didSet { refresh() } }
@@ -56,12 +58,16 @@ public final class CalendarService {
         timer = nil
         if let observer { NotificationCenter.default.removeObserver(observer) }
         observer = nil
+        inProgressMeeting = nil
+        upcomingMeeting = nil
     }
 
     isolated deinit { stop(); stream.continuation.finish() }
 
     private func refresh() {
         guard observer != nil else { return }
+        inProgressMeeting = nil
+        upcomingMeeting = nil
         guard EKEventStore.authorizationStatus(for: .event) == .fullAccess else {
             stream.continuation.yield(nil)
             return
@@ -71,11 +77,11 @@ public final class CalendarService {
         let calendars = watchedCalendarIDs.map { ids in store.calendars(for: .event).filter { ids.contains($0.calendarIdentifier) } }
         guard calendars?.isEmpty != true else { stream.continuation.yield(nil); return }
         let end = max(endOfToday, now.addingTimeInterval(Double(max(0, meetingAlertMinutes)) * 60 + 1))
-        let window = store.predicateForEvents(withStart: now.addingTimeInterval(-300), end: end, calendars: calendars)
+        let window = store.predicateForEvents(withStart: Calendar.current.startOfDay(for: now).addingTimeInterval(-86400), end: end, calendars: calendars)
         let eligible = store.events(matching: window).filter {
             Self.isEligible(isAllDay: $0.isAllDay, status: $0.status,
                             attendees: ($0.attendees ?? []).map { ($0.isCurrentUser, $0.participantStatus) }) &&
-            ($0.endDate > now && $0.startDate > now.addingTimeInterval(-300) && $0.startDate < end)
+            ($0.endDate > now && $0.startDate < end)
         }.sorted { $0.startDate < $1.startDate }
 
         let infos = eligible.map { event in
@@ -85,9 +91,11 @@ public final class CalendarService {
             return CalendarEventInfo(id: event.eventIdentifier ?? event.calendarItemIdentifier, title: event.title ?? "",
                                      start: event.startDate, end: event.endDate,
                                      calendarColor: color,
-                                     joinURL: Self.joinURL(url: event.url, location: event.location, notes: event.notes))
+                                     joinURL: Self.joinURL(url: event.url, location: event.location, notes: event.notes), notes: event.notes)
         }
-        stream.continuation.yield(infos.first { $0.start < endOfToday })
+        inProgressMeeting = infos.first { $0.start <= now && $0.end > now && $0.joinURL != nil }
+        upcomingMeeting = infos.first { $0.start > now && $0.joinURL != nil }
+        stream.continuation.yield(infos.first { $0.start < endOfToday && $0.start > now.addingTimeInterval(-300) })
         for info in alerts.due(infos, minutes: meetingAlertMinutes, now: now) { eventStream.continuation.yield(.meetingStarting(info)) }
     }
 

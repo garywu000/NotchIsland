@@ -194,7 +194,8 @@ public final class QuickControlsService {
                   availability: interface == nil ? .unavailable("No Wi-Fi interface") : failures[.wifi] ?? .available),
             .init(control: .hideDesktopIcons, isOn: Self.desktopPreference() == false,
                   availability: failures[.hideDesktopIcons] ?? .available),
-            .init(control: .lockScreen, isOn: false, availability: failures[.lockScreen] ?? .available)
+            .init(control: .lockScreen, isOn: false, availability: failures[.lockScreen] ?? .available),
+            .init(control: .cameraNotes, isOn: false)
         ]
         let ordered = settings.quickControls.compactMap { control in
             actual.first { $0.control == control }.map { state in
@@ -294,6 +295,7 @@ public final class QuickControlsService {
             }
             let result = await Self.run("/usr/bin/killall", ["Finder"])
             if !result.succeeded { recordError(control, "Could not relaunch Finder") }
+        case .cameraNotes: break
         case .lockScreen:
             if !Self.lockImmediately() {
                 let result = await Self.run("/usr/bin/pmset", ["displaysleepnow"])

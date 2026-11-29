@@ -15,16 +15,18 @@ let package = Package(
         // Pure logic: geometry, state machine, intent, settings. No AppKit/SwiftUI.
         .target(name: "IslandCore"),
         // macOS integrations behind protocols.
-        .target(name: "IslandPlatform", dependencies: ["IslandCore"]),
+        .target(name: "AudioTapIO", linkerSettings: [.linkedFramework("CoreAudio")]),
+        .target(name: "IslandPlatform", dependencies: ["IslandCore", "AudioTapIO"]),
         // The agent app (LSUIElement), bundled by scripts/bundle.sh.
         .executableTarget(name: "NotchIslandApp", dependencies: ["IslandCore", "IslandPlatform"]),
         .target(name: "MediaRemoteHelper",
                 cSettings: [.unsafeFlags(["-fobjc-arc"])],   // explicit ARC (Codex review M2 #3)
                 linkerSettings: [.linkedFramework("AppKit")]),
         // Milestone 0 spikes: throwaway probes, each writes a verdict.
-        .executableTarget(name: "SpikeLab", dependencies: ["IslandCore"]),
+        .executableTarget(name: "SpikeLab", dependencies: ["IslandCore", "IslandPlatform", "AudioTapIO"]),
         .testTarget(name: "IslandCoreTests", dependencies: ["IslandCore"]),
-        .testTarget(name: "IslandPlatformTests", dependencies: ["IslandPlatform"]),
+        .testTarget(name: "IslandPlatformTests", dependencies: ["IslandPlatform", "IslandCore", "AudioTapIO"]),
     ],
-    swiftLanguageModes: [.v6]
+    swiftLanguageModes: [.v6],
+    cLanguageStandard: .c11
 )

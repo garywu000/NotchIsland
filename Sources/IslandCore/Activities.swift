@@ -33,7 +33,7 @@ public struct NowPlayingInfo: Sendable, Equatable {
     }
 }
 
-public struct RGB: Sendable, Equatable { public var r, g, b: Double; public init(r: Double, g: Double, b: Double) { self.r = r; self.g = g; self.b = b } }
+public struct RGB: Sendable, Hashable { public var r, g, b: Double; public init(r: Double, g: Double, b: Double) { self.r = r; self.g = g; self.b = b } }
 
 public enum MediaCommand: Sendable, Equatable { case play, pause, togglePlayPause, next, previous, seek(TimeInterval) }
 
@@ -57,16 +57,17 @@ public struct TimerInfo: Sendable, Equatable {
     }
 }
 
-public struct CalendarEventInfo: Sendable, Equatable {
+public struct CalendarEventInfo: Sendable, Hashable {
     public var id: String
     public var title: String
     public var start: Date
     public var end: Date
     public var calendarColor: RGB
+    public var notes: String? = nil
     public var joinURL: URL?                    // Zoom / Meet / Teams / Webex link if found
-    public init(id: String, title: String, start: Date, end: Date, calendarColor: RGB, joinURL: URL? = nil) {
+    public init(id: String, title: String, start: Date, end: Date, calendarColor: RGB, joinURL: URL? = nil, notes: String? = nil) {
         self.id = id; self.title = title; self.start = start; self.end = end
-        self.calendarColor = calendarColor; self.joinURL = joinURL
+        self.calendarColor = calendarColor; self.joinURL = joinURL; self.notes = notes
     }
 }
 
@@ -126,7 +127,8 @@ public extension TransientKind {
     var islandWidth: CGFloat {
         switch self {
         case .volume, .brightness, .inputSource: 224
-        case .bluetooth, .meeting: 305                     // notch + 60 pt each side: iPhone-style AirPods bloom
+        case .meeting: 360
+        case .bluetooth: 305                     // notch + 60 pt each side: iPhone-style AirPods bloom
         case .privacy: 340                                 // app + "Microphone · Camera (likely …)" without truncation (M6 QA)
         default: 272
         }
@@ -140,6 +142,7 @@ public extension TransientKind {
     var bottomRadius: CGFloat { self == .bluetooth ? 14 : 22 }
     /// Only Timer Done takes clicks (to dismiss); every other pop-up lets clicks through to what's below.
     var acceptsClicks: Bool { [.timerFinished, .screenshot, .meeting, .activity, .privacy].contains(self) }
+    var hasInteractiveControls: Bool { [.meeting, .privacy, .screenshot, .activity].contains(self) }
     /// Higher tiers are never cut short by lower ones while still showing.
     var tier: Int {
         switch self { case .timerFinished, .lowBattery, .meeting: 3; case .volume, .brightness, .inputSource, .screenshot, .activity, .privacy: 2; case .charging, .bluetooth: 1 }

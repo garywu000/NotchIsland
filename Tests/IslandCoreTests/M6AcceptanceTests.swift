@@ -174,6 +174,7 @@ struct M6AcceptanceTests {
             .wifi,
             .hideDesktopIcons,
             .lockScreen,
+            .cameraNotes,
         ]
         #expect(QuickControl.allCases == expectedCases)
 

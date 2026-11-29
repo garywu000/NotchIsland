@@ -55,7 +55,8 @@ import Testing
     let meeting = CalendarEventInfo(id: "meeting", title: "Meeting", start: .now, end: .now.addingTimeInterval(600), calendarColor: RGB(r: 1, g: 1, b: 1))
     let cases: [(TransientEvent, CGFloat, CGFloat, TimeInterval)] = [
         (.screenshotTaken(url: URL(fileURLWithPath: "/tmp/sample.png")), 272, 88, 6),
-        (.meetingStarting(meeting), 305, 32, 10),
+        // M7 adds a Notes control beside Join, so the meeting popup needs more room.
+        (.meetingStarting(meeting), 360, 32, 10),
         (.activityFinished(ExternalActivity(id: "build", title: "Build", state: .succeeded)), 272, 32, 4)
     ]
     for (event, width, height, duration) in cases {

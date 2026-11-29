@@ -11,6 +11,7 @@ extension QuickControl {
         case .darkMode: "Dark Mode"
         case .wifi: "Wi‑Fi"
         case .hideDesktopIcons: "Hide Desktop Icons"
+        case .cameraNotes: "Camera Notes"
         case .lockScreen: "Lock Screen"
         }
     }
@@ -23,6 +24,7 @@ extension QuickControl {
         case .darkMode: "Dark Mode"
         case .wifi: "Wi‑Fi"
         case .hideDesktopIcons: "Desktop"
+        case .cameraNotes: "Notes"
         case .lockScreen: "Lock"
         }
     }
@@ -35,6 +37,7 @@ extension QuickControl {
         case .darkMode: "circle.lefthalf.filled"
         case .wifi: isOn ? "wifi" : "wifi.slash"
         case .hideDesktopIcons: isOn ? "eye.slash.fill" : "square.grid.2x2"
+        case .cameraNotes: "note.text"
         case .lockScreen: "lock.fill"
         }
     }

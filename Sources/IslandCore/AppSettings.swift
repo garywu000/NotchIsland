@@ -36,9 +36,16 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public var focusShortcutName: String? = nil
     public var keepAwakeDefaultMinutes = 60
 
+    public var cameraNotesConfig = TeleprompterConfig()
+    public var cameraNotesAutoPromoteInMeetings = true
+    public var cameraNotesStayOpen = true
+    public var perAppVolumeEnabled = true
+    public var rememberAppLevels = false
+
     public init() {}
 
     private enum CodingKeys: String, CodingKey {
+        case cameraNotesConfig, cameraNotesAutoPromoteInMeetings, cameraNotesStayOpen, perAppVolumeEnabled, rememberAppLevels
         case privacyIndicatorEnabled, quickControls, focusShortcutName, keepAwakeDefaultMinutes
         case version, hoverDelay, disabledPopups, nowPlayingEnabled, onboardingCompleted, externalPillEnabled
         case clipboardEnabled, clipboardLimit, clipboardPersistHistory, clipboardPasteDirectly, clipboardExcludedBundleIDs, activityAPIEnabled, screenshotsEnabled, screenshotTidyDays, screenshotsManaged, screenshotPreviousDefaults, meetingAlertMinutes, watchedCalendarIDs
@@ -68,6 +75,11 @@ public struct AppSettings: Codable, Sendable, Equatable {
         quickControls = try c.decodeIfPresent([QuickControl].self, forKey: .quickControls) ?? quickControls
         focusShortcutName = try c.decodeIfPresent(String.self, forKey: .focusShortcutName)
         keepAwakeDefaultMinutes = max(0, try c.decodeIfPresent(Int.self, forKey: .keepAwakeDefaultMinutes) ?? keepAwakeDefaultMinutes)
+        cameraNotesConfig = try c.decodeIfPresent(TeleprompterConfig.self, forKey: .cameraNotesConfig) ?? cameraNotesConfig
+        cameraNotesAutoPromoteInMeetings = try c.decodeIfPresent(Bool.self, forKey: .cameraNotesAutoPromoteInMeetings) ?? cameraNotesAutoPromoteInMeetings
+        cameraNotesStayOpen = try c.decodeIfPresent(Bool.self, forKey: .cameraNotesStayOpen) ?? cameraNotesStayOpen
+        perAppVolumeEnabled = try c.decodeIfPresent(Bool.self, forKey: .perAppVolumeEnabled) ?? perAppVolumeEnabled
+        rememberAppLevels = try c.decodeIfPresent(Bool.self, forKey: .rememberAppLevels) ?? rememberAppLevels
         clipboardLimit = min(100, max(10, clipboardLimit))
     }
 

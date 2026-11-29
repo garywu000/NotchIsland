@@ -107,6 +107,20 @@ struct SettingsView: View {
                 }
                 .id(SettingsSection.interaction)
 
+                Section("Camera Notes") {
+                    Toggle("Promote Notes during meetings", isOn: $store.value.cameraNotesAutoPromoteInMeetings)
+                    Toggle("Keep pinned Notes open on outside clicks", isOn: $store.value.cameraNotesStayOpen)
+                    Toggle("Hide Notes from screen sharing", isOn: $store.value.cameraNotesConfig.hideFromScreenShare)
+                    Toggle("Pause scrolling on hover", isOn: $store.value.cameraNotesConfig.pauseOnHover)
+                }
+                Section("App Volume") {
+                    Toggle("Enable per-app volume", isOn: $store.value.perAppVolumeEnabled)
+                    Toggle("Remember app levels", isOn: $store.value.rememberAppLevels)
+                    if let reason = hub.appVolume.liveAvailabilityError {
+                        Text(reason).font(.caption).foregroundStyle(.secondary)
+                    }
+                    Button("Reset App Volumes") { hub.appVolume.resetAll() }
+                }
                 Section("Pop-ups") {
                     ForEach(TransientKind.allCases, id: \.self) { kind in
                         Toggle(label(kind), isOn: Binding(

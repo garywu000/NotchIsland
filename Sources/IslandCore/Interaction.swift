@@ -73,6 +73,7 @@ public struct IslandStateMachine: Sendable {
     public private(set) var isFullScreen = false
     public private(set) var compactStyle: CompactStyle = .wings(leading: 67.5, trailing: 67.5)
     public var lastTab: ExpandedTab = .now
+    public var notesStayOpen = true
     /// Height of the expanded card; set by the app from its content (M2).
     public var expandedHeight: CGFloat = 170
 
@@ -194,6 +195,7 @@ public struct IslandStateMachine: Sendable {
         case let .pointerMoved(point, time, buttonsDown):
             return movePointer(to: point, time: time, buttonsDown: buttonsDown)
         case let .click(point):
+            if presentation == .expanded(.pinned, .notes), notesStayOpen, !currentSpec.frame.contains(point) { return [] }
             if isExpanded { return close() }
             // A5 (visual QA #9): Timer Done shows an ✕, so a click on it dismisses rather than opens.
             if case .transient(.timerFinished) = presentation, currentSpec.frame.contains(point) { return close() }
@@ -211,7 +213,7 @@ public struct IslandStateMachine: Sendable {
         case let .scroll(dx, dy, phase):
             return scroll(dx: dx, dy: dy, phase: phase)
         case let .selectTab(tab):
-            guard tab == .mirror || geometry.tabs.contains(tab) else { return [] }
+            guard [.mirror, .notes, .audio].contains(tab) || geometry.tabs.contains(tab) else { return [] }
             lastTab = tab
             if case let .expanded(mode, _) = presentation {
                 presentation = .expanded(mode, tab)
@@ -286,7 +288,7 @@ public struct IslandStateMachine: Sendable {
         currentTransient = nil
         pendingBluetooth = nil
         presentation = rest
-        if lastTab == .mirror { lastTab = .now }
+        if [.mirror, .notes, .audio].contains(lastTab) { lastTab = .now }
         stretch = 0
         return cancelAll()
     }

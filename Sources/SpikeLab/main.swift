@@ -5,7 +5,7 @@ import IslandCore
 import Synchronization
 
 // Milestone 0 spikes. Each command prints a verdict line starting with "VERDICT:".
-// Usage: SpikeLab <geometry|nowplaying|menubar|menubar-press <owner>|keys|keys-swallow|focus>
+// Usage: SpikeLab <geometry|nowplaying|menubar|menubar-press <owner>|keys|keys-swallow|focus|tap-probe|audio-meter|audio-privacy>
 
 @MainActor func notchedScreen() -> (NSScreen, NotchGeometry)? {
     for s in NSScreen.screens {
@@ -179,9 +179,12 @@ MainActor.assumeIsolated {
     case "keys": keys(swallowing: false)
     case "keys-swallow": keys(swallowing: true)
     case "focus": focus()
+    case "tap-probe": audioProbe(Array(args.dropFirst()), meter: false)
+    case "audio-meter": audioProbe(Array(args.dropFirst()), meter: true)
+    case "audio-privacy": audioPrivacyProbe(Array(args.dropFirst()))
     case "island":   // debug channel to a running NotchIsland (needs DebugCommands enabled)
         DistributedNotificationCenter.default().postNotificationName(
             Notification.Name("dev.notchisland.debug"), object: args.dropFirst().first ?? "", userInfo: nil, deliverImmediately: true)
-    default: print("usage: SpikeLab <geometry|nowplaying|menubar|menubar-press <owner>|keys|keys-swallow|focus>")
+    default: print("usage: SpikeLab <geometry|nowplaying|menubar|menubar-press <owner>|keys|keys-swallow|focus|tap-probe|audio-meter|audio-privacy>")
     }
 }

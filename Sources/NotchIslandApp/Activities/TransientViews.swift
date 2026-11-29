@@ -68,7 +68,8 @@ struct TransientBanner: View {
     private var bannerWidth: CGFloat {
         switch event.kind {
         case .volume, .brightness: 240
-        case .meeting, .privacy: 288
+        case .meeting: 360
+        case .privacy: 288
         case .screenshot, .activity: 268
         default: 244
         }
@@ -290,7 +291,9 @@ private struct TransientContentRow: View {
         Group {
             switch event {
             case let .volume(level, muted):
-                volumeRow(level: level, muted: muted)
+                if let controller, controller.hub.settings.perAppVolumeEnabled, compactBanner {
+                    Button { controller.openTab(.audio) } label: { volumeRow(level: level, muted: muted) }.buttonStyle(.plain)
+                } else { volumeRow(level: level, muted: muted) }
             case let .brightness(level):
                 brightnessRow(level: level)
             case let .charging(isCharging, percent):
@@ -666,6 +669,12 @@ private struct TransientContentRow: View {
 
                 Spacer(minLength: 4)
 
+                if let controller, controller.hub.settings.cameraNotesAutoPromoteInMeetings, info.joinURL != nil {
+                    NotesChip {
+                        if let agenda = AgendaCleaner.clean(info.notes) { controller.hub.cameraNotes.selectScratch(agenda, title: "Calendar Agenda") }
+                        controller.openTab(.notes)
+                    }
+                }
                 if let joinURL = info.joinURL {
                     Button {
                         if let controller {

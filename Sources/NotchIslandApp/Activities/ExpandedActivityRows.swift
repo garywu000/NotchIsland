@@ -84,6 +84,11 @@ struct NowTabView: View {
         return controller?.hub.quickControls.states ?? []
     }
 
+    private var notesAction: (() -> Void)? {
+        guard let controller, controller.hub.notesPromoted else { return nil }
+        return { controller.openTab(.notes) }
+    }
+
     var body: some View {
         let hasNowPlaying = activities.contains { $0.kind == .nowPlaying }
         let hasTimer = activities.contains { $0.kind == .timer }
@@ -105,7 +110,7 @@ struct NowTabView: View {
             }
 
             if !privacy.isEmpty {
-                PrivacyInUseRow(usage: privacy, canMute: canMutePrivacy ?? (controller?.hub.privacy.canMuteMicrophone == true)) {
+                PrivacyInUseRow(usage: privacy, canMute: canMutePrivacy ?? (controller?.hub.privacy.canMuteMicrophone == true), onNotes: notesAction) {
                     actions.interacted()
                     if let toggle = actions.togglePrivacyMute {
                         return toggle()
@@ -151,7 +156,7 @@ struct NowTabView: View {
                         onOpenCalendar: {
                             actions.interacted()
                             actions.openCalendar()
-                        }
+                        }, onNotes: notesAction
                     )
                 case let .external(info):
                     ExternalActivityRow(info: info) { url in
@@ -617,14 +622,16 @@ struct EventRow: View {
     let info: CalendarEventInfo
     let onJoin: (URL) -> Void
     let onOpenCalendar: () -> Void
+    let onNotes: (() -> Void)?
 
     @State private var isRowHovered = false
     @State private var isJoinHovered = false
 
-    init(info: CalendarEventInfo, onJoin: @escaping (URL) -> Void, onOpenCalendar: @escaping () -> Void) {
+    init(info: CalendarEventInfo, onJoin: @escaping (URL) -> Void, onOpenCalendar: @escaping () -> Void, onNotes: (() -> Void)? = nil) {
         self.info = info
         self.onJoin = onJoin
         self.onOpenCalendar = onOpenCalendar
+        self.onNotes = onNotes
     }
 
     var body: some View {
@@ -659,6 +666,7 @@ struct EventRow: View {
             .accessibilityLabel("\(title), \(rangeText)")
             .accessibilityHint("Opens in Calendar")
 
+            if let onNotes { NotesChip(action: onNotes) }
             if let joinURL = info.joinURL {
                 Button {
                     onJoin(joinURL)

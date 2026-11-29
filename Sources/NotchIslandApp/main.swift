@@ -19,6 +19,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var debug: DebugBridge?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        hub.settingsStore = settings
         hub.screenshots.settingsStore = settings
         observeSettingsRequests()
         hub.applySettings(settings.value)
@@ -131,6 +132,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             ?? "No notched display connected"
         menu.addItem(withTitle: info, action: nil, keyEquivalent: "")
         menu.addItem(.separator())
+        add(menu, "Camera Notes", #selector(openCameraNotes), "", enabled: hasNotch)
+        add(menu, "Reset App Volumes", #selector(resetAppVolumes), "", enabled: true)
         add(menu, "Settings…", #selector(openSettings), ",", enabled: true)
         add(menu, "Permission Guide…", #selector(openOnboarding), "", enabled: true)
         let live = island?.machine.hasLiveActivity ?? false
@@ -156,6 +159,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit Notch Island", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
     }
+
+    @objc private func openCameraNotes() { island?.openTab(.notes) }
+    @objc private func resetAppVolumes() { hub.appVolume.resetAll() }
 
     @discardableResult
     private func add(_ menu: NSMenu, _ title: String, _ action: Selector, _ key: String, enabled: Bool) -> NSMenuItem {

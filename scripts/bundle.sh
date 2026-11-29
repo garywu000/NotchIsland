@@ -56,6 +56,7 @@ plutil -insert NSAppleEventsUsageDescription -string "Reads what Spotify, Music 
 plutil -insert NSBluetoothAlwaysUsageDescription -string "Shows a pop-up when your AirPods or headphones connect." "$P"
 plutil -insert NSCalendarsFullAccessUsageDescription -string "Shows your next event in the notch." "$P"
 plutil -insert NSFocusStatusUsageDescription -string "NotchIsland shows whether a Focus is on so the Focus button is accurate." "$P"
+plutil -insert NSAudioCaptureUsageDescription -string "NotchIsland adjusts individual app audio locally when you choose a lower volume or mute. Audio is never stored." "$P"
 plutil -insert NSCameraUsageDescription -string "NotchIsland shows a mirror of your camera when you ask for it. Video never leaves your Mac and is never recorded." "$P"
 plutil -insert CFBundleURLTypes -json '[{"CFBundleURLName":"dev.notchisland.activity","CFBundleURLSchemes":["notchisland"]}]' "$P"
 plutil -lint "$P" >/dev/null
