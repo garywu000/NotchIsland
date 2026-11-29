@@ -351,10 +351,13 @@ final class IslandController: TrayHost {
 
     /// Card height follows its measured content: header + tabs + grabber chrome (112 pt) + content,
     /// between 176 and 330 pt (Gemini design review #1, refined after the first integration capture).
+    /// Card cap 420 minus 96 pt of chrome: the Now tab scrolls beyond this instead of clipping (M8).
+    static let expandedContentBudget: CGFloat = 324
+
     private func updateExpandedHeight() {
         let content = contentHeights[machine.lastTab] ?? 64
         // 420 fits a meeting: in-use row + event row + Now Playing + controls (319 + 96, M7 QA).
-        let h = machine.lastTab == .mirror ? 300 : min(420, max(176, (content + 96).rounded()))   // tighter chrome (QA #3)
+        let h = machine.lastTab == .mirror ? 300 : min(96 + Self.expandedContentBudget, max(176, (content + 96).rounded()))   // tighter chrome (QA #3)
         guard abs(h - machine.expandedHeight) > 0.5 else { return }
         let animation: Animation = reduceMotion ? .easeOut(duration: 0.18)
             : .spring(response: 0.34, dampingFraction: 0.82)

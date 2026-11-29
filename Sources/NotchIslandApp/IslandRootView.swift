@@ -394,6 +394,7 @@ extension ExpandedView {
                 canMutePrivacy: hub.meetingSample != true && hub.privacy.canMuteMicrophone,
                 quickControlStates: hub.quickControls.states)
             .padding(.horizontal, 22)   // one grid with the header (QA #2)
+            .modifier(BoundedScroll(budget: IslandController.expandedContentBudget))
         } else {
             if tab == .menuBar {
                 let tray = controller.tray
@@ -446,6 +447,7 @@ private struct CompactActivity: View {
         case let .nowPlaying(info)?: NowPlayingCompactView(info: info, style: style, notchWidth: notchWidth) { dots(usage) }
         case let .timer(info)?: TimerCompactView(info: info, style: style, notchWidth: notchWidth) { dots(usage) }
         case let .upcomingEvent(info)?: EventCompactView(info: info, style: style, notchWidth: notchWidth) { dots(usage) }
+        case let .agent(session)?: AgentCompactView(session: session, style: style, notchWidth: notchWidth) { dots(usage) }
         case let .external(info)?: ExternalActivityCompactView(info: info, style: style, notchWidth: notchWidth) { dots(usage) }
         case nil:
             if usage.isEmpty { Color.clear } else { PrivacyCompactView(usage: usage, style: style, notchWidth: notchWidth) }
@@ -539,5 +541,38 @@ private struct CompactView: View {
     private func dot(size: CGFloat) -> some View {
         Circle().fill(.green).frame(width: size, height: size)
             .scaleEffect(pulse ? 1 : 0.6).opacity(pulse ? 1 : 0.5)
+    }
+}
+
+/// The Now tab grows with its content up to the card's cap; beyond that (player + agents + controls +
+/// stats) it scrolls instead of clipping, with a soft fade hinting at more below.
+private struct BoundedScroll: ViewModifier {
+    let budget: CGFloat
+    @State private var natural: CGFloat = 0
+    @State private var atBottom = false
+
+    func body(content: Content) -> some View {
+        let overflow = natural > budget + 0.5
+        ScrollView(.vertical) {
+            content
+                .fixedSize(horizontal: false, vertical: true)
+                .background(GeometryReader { g in
+                    Color.clear
+                        .onAppear { natural = g.size.height }
+                        .onChange(of: g.size.height) { _, h in natural = h }
+                })
+        }
+        .scrollIndicators(.never)
+        .scrollDisabled(!overflow)
+        .onScrollGeometryChange(for: Bool.self) { g in
+            g.contentOffset.y + g.containerSize.height >= g.contentSize.height - 2
+        } action: { _, value in atBottom = value }
+        .frame(height: natural > 0 ? min(natural, budget) : nil)
+        .mask {
+            LinearGradient(stops: [.init(color: .black, location: 0),
+                                   .init(color: .black, location: overflow && !atBottom ? 0.9 : 1),
+                                   .init(color: overflow && !atBottom ? .clear : .black, location: 1)],
+                           startPoint: .top, endPoint: .bottom)
+        }
     }
 }

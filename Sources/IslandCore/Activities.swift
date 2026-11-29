@@ -76,14 +76,15 @@ public enum LiveActivity: Sendable, Equatable {
     case nowPlaying(NowPlayingInfo)
     case timer(TimerInfo)
     case upcomingEvent(CalendarEventInfo)
+    case agent(AgentSession)
     case external(ExternalActivity)
 
     public var kind: LiveActivityKind {
-        switch self { case .nowPlaying: .nowPlaying; case .timer: .timer; case .upcomingEvent: .upcomingEvent; case .external: .external }
+        switch self { case .nowPlaying: .nowPlaying; case .timer: .timer; case .upcomingEvent: .upcomingEvent; case .external: .external; case .agent: .agent }
     }
 }
 
-public enum LiveActivityKind: String, Sendable, CaseIterable { case nowPlaying, timer, upcomingEvent, external }
+public enum LiveActivityKind: String, Sendable, CaseIterable { case nowPlaying, timer, upcomingEvent, external, agent }
 
 /// Something brief that blooms out of the notch and goes away by itself.
 public enum TransientEvent: Sendable, Equatable {
@@ -99,6 +100,7 @@ public enum TransientEvent: Sendable, Equatable {
     case timerFinished(label: String)
     case screenshotTaken(url: URL)
     case meetingStarting(CalendarEventInfo)
+    case agentFinished(AgentSession)
     case activityFinished(ExternalActivity)
     case captureStarted(PrivacyStart)
 
@@ -112,7 +114,7 @@ public enum TransientEvent: Sendable, Equatable {
         case .fullyCharged, .notCharging, .notice: .charging   // 272 pt, 2.5 s, passive tier
         case .lowBattery: .lowBattery; case .bluetoothConnected: .bluetooth
         case .inputSource: .inputSource; case .timerFinished: .timerFinished
-        case .screenshotTaken: .screenshot; case .meetingStarting: .meeting; case .activityFinished: .activity; case .captureStarted: .privacy
+        case .screenshotTaken: .screenshot; case .meetingStarting: .meeting; case .activityFinished, .agentFinished: .activity; case .captureStarted: .privacy
         }
     }
 }

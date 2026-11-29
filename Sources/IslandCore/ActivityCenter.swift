@@ -29,7 +29,12 @@ public struct ActivityCenter: Sendable, Equatable {
         activities[.external] = externalActivities.first.map(LiveActivity.external)
     }
 
+    public mutating func setAgentHeadline(_ s: AgentSession?) {
+        activities[.agent] = s.map(LiveActivity.agent)
+    }
+
     public func primary(now: Date) -> LiveActivity? {
+        if case let .agent(session) = activities[.agent], session.state == .needsInput { return .agent(session) }
         if case let .timer(timer) = activities[.timer], !timer.isPaused, timer.remaining(at: now) > 0 {
             return .timer(timer)
         }
@@ -39,6 +44,9 @@ public struct ActivityCenter: Sendable, Equatable {
             return $0.isInternal == true || age >= 0 && age < ($0.state == .running ? 600 : 8)
         }) { return .external(external) }
 
+        if case let .agent(session) = activities[.agent], session.state == .working || session.recentlyFinished(at: now) {
+            return .agent(session)
+        }
         if case let .upcomingEvent(event) = activities[.upcomingEvent] {
             let sinceStart = now.timeIntervalSince(event.start)
             if (-300..<300).contains(sinceStart) { return .upcomingEvent(event) }

@@ -36,6 +36,7 @@ private struct IdentifiedActivity: Identifiable {
             self.id = "timer:\(info.id.uuidString)"
         case let .upcomingEvent(info):
             self.id = "event:\(info.id)"
+        case let .agent(s): self.id = "agent:\(s.id)" // M8 view: Claude
         case let .external(info):
             self.id = "external:\(info.id)"
         }
@@ -159,12 +160,32 @@ struct NowTabView: View {
                             actions.openCalendar()
                         }, onNotes: notesAction
                     )
+                case .agent: EmptyView()   // every session is listed in the Agents block below
                 case let .external(info):
                     ExternalActivityRow(info: info) { url in
                         actions.interacted()
                         actions.openExternalURL(url)
                     }
                 }
+            }
+
+            if let agents = controller?.hub.agents, !agents.board.sessions.isEmpty {
+                let ordered = agents.board.sessions.listOrdered
+                VStack(spacing: 8) {
+                    ForEach(ordered.prefix(AgentListLimit.visible)) { session in
+                        AgentRow(session: session,
+                                 onOpen: { actions.interacted(); agents.open(session) },
+                                 onDismiss: { actions.interacted(); agents.dismiss(id: session.id) })
+                        .transition(.opacity.combined(with: .move(edge: .top)))
+                    }
+                    if ordered.count > AgentListLimit.visible {
+                        Text("\(ordered.count - AgentListLimit.visible) more \(ordered.count - AgentListLimit.visible == 1 ? "agent" : "agents")")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.5))
+                            .frame(maxWidth: .infinity)
+                    }
+                }
+                .animation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.86), value: agents.board.sessions)
             }
 
             if !hasNowPlaying && urgentEventFirst {
@@ -223,6 +244,11 @@ struct NowTabView: View {
                     }
                 )
                 .padding(.top, 2)
+            }
+
+            if let controller, controller.hub.settings.systemStatsEnabled {
+                SystemStatsStrip(service: controller.hub.systemStats)
+                    .padding(.top, 2)
             }
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)

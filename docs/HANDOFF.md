@@ -105,7 +105,7 @@ open dist/NotchIsland.app
 ```bash
 swift run SpikeLab island <command>
 ```
-`pin` · `close` · `hover` · `anticipate` · `tab:now|menuBar|shelf` · `backdrop-on|backdrop-dark|backdrop-off` · `sample-track[:paused]` · `sample-off` · `timer:300` · `timer-pause` · `timer-cancel` · `transient:volume|brightness|charging|battery|low|bluetooth|input|done|full|hold` · `wings:L:R` · `chin-on|chin-off` · `diagnostics` (→ `defaults read dev.notchisland.app LastDiagnostics`) · `tray-scan` (→ `LastTrayScan`) · `routes-sample:on|off` (sample outputs for the player's AirPlay menu).
+`pin` · `close` · `hover` · `anticipate` · `tab:now|menuBar|shelf` · `backdrop-on|backdrop-dark|backdrop-off` · `sample-track[:paused]` · `sample-off` · `timer:300` · `timer-pause` · `timer-cancel` · `transient:volume|brightness|charging|battery|low|bluetooth|input|done|full|hold` · `wings:L:R` · `chin-on|chin-off` · `diagnostics` (→ `defaults read dev.notchisland.app LastDiagnostics`) · `tray-scan` (→ `LastTrayScan`) · `routes-sample:on|off` (sample outputs for the player's AirPlay menu) · `agents-sample:on|off` · `stats-sample:on|off` · `render-m8` (off-screen render of the M8 views to `~/Library/Caches/NotchIsland/render-m8.png`; works with the display asleep).
 
 M6 preview commands: `wings:<l>[:<r>]` / `wings-auto` preview or clear a forced compact layout; `privacy-sample:mic|camera|both|anon|off` (anon = unattributed mic), `controls-sample`, and `sample-off` to return to live state. Controls in sample mode do not execute system actions.
 Screenshots: `screencapture -x -R 416,0,680,360 out.png` (pt region around the notch).
@@ -229,3 +229,8 @@ The probe and source were cleaned up. Logs are in ignored `.build/m7-live-*.log`
 - Run the signed-app DebugBridge animation benchmark and idle CPU check with no taps.
   Compare against the pre-M7 baseline before release. No signed-app UI/recording or
   hardware chaos checks were completed in this run.
+
+## M8 — Agents and system stats
+- Agents post `notchisland://agent?kind=&session=&state=working|needsInput|done|failed&project=&detail=&host=` (detail is a fixed vocabulary; prompts and code never leave the hook). `AgentBoard` (IslandCore) holds sessions; a needs-input agent outranks everything in the compact island.
+- Settings → Activities → Connect adds `notchisland hook claude` to `~/.claude/settings.json` (UserPromptSubmit, PreToolUse, Notification, Stop, SessionEnd) or a `notify` line to `~/.codex/config.toml`, with a timestamped backup. Codex's notify hook only reports turn completion.
+- The system stats strip samples once a second only while the Now tab is on screen (measured ~0.09% of one core).

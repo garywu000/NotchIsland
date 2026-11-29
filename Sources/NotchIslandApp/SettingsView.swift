@@ -75,6 +75,9 @@ struct SettingsView: View {
     @State private var cliStatusMessage: String?
     @State private var cliShowPathHint = false
     @State private var cliError: String?
+    @State private var claudeHookStatus: HookStatus = .notInstalled
+    @State private var codexHookStatus: HookStatus = .notInstalled
+    private let hooks = AgentHookInstaller()
     @State private var availableShortcuts: [String] = []
     @State private var showShortcutGuide = false
 
@@ -413,6 +416,16 @@ struct SettingsView: View {
                 Section("Activity API") {
                     Toggle("Allow scripts and agents to post activities", isOn: $store.value.activityAPIEnabled)
 
+                    Toggle("Show agent activities", isOn: $store.value.agentsEnabled)
+                    Toggle("Show system stats", isOn: $store.value.systemStatsEnabled)
+                    hookRow("Claude Code", status: claudeHookStatus) {
+                        claudeHookStatus = claudeHookStatus == .installed ? hooks.uninstallClaude() : hooks.installClaude()
+                    }
+                    hookRow("Codex", status: codexHookStatus) {
+                        codexHookStatus = codexHookStatus == .installed ? hooks.uninstallCodex() : hooks.installCodex()
+                    }
+                    Text("Connect adds a small hook to Claude Code or Codex settings (a backup is kept). Only the agent, the project folder name and its state reach the island, never prompts or code. Codex asks you to trust new hooks once: run /hooks in Codex after connecting.")
+                        .font(.caption).foregroundStyle(.secondary)
                     LabeledContent("Command-line tool") {
                         Button("Install Command-Line Tool…") {
                             installCLI()
@@ -634,7 +647,23 @@ struct SettingsView: View {
 
     // MARK: System Status & Existing Helpers
 
+    private func hookRow(_ title: String, status: HookStatus, action: @escaping () -> Void) -> some View {
+        LabeledContent(title) {
+            switch status {
+            case .conflict(let message):
+                Text(message).font(.caption)
+            case .error(let message):
+                Text(message).font(.caption).foregroundStyle(.red)
+                Button("Retry", action: action)
+            case .installed, .notInstalled:
+                Button(status == .installed ? "Disconnect" : "Connect", action: action)
+            }
+        }
+    }
+
     private func refreshSystemStatus() {
+        claudeHookStatus = hooks.claudeStatus()
+        codexHookStatus = hooks.codexStatus()
         loginStatus = SMAppService.mainApp.status
         axTrusted = AXIsProcessTrusted()
         cameraAuth = AVCaptureDevice.authorizationStatus(for: .video)
@@ -676,24 +705,9 @@ struct SettingsView: View {
 
     private func installCLI() {
         cliError = nil
-        let fm = FileManager.default
-        let source = Bundle.main.url(forResource: "notchisland", withExtension: nil)
-            ?? Bundle.main.resourceURL?.appendingPathComponent("notchisland")
-        guard let source, fm.fileExists(atPath: source.path) else {
-            cliError = "Bundled command-line tool not found."
-            return
-        }
-        let binDir = fm.homeDirectoryForCurrentUser
-            .appendingPathComponent(".local", isDirectory: true)
-            .appendingPathComponent("bin", isDirectory: true)
-        let destination = binDir.appendingPathComponent("notchisland")
         do {
-            try fm.createDirectory(at: binDir, withIntermediateDirectories: true)
-            if fm.fileExists(atPath: destination.path) {
-                try fm.removeItem(at: destination)
-            }
-            try fm.copyItem(at: source, to: destination)
-            try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: destination.path)
+            let destination = try hub.activityAPI.installCommandLineTool()
+            let binDir = destination.deletingLastPathComponent()
             cliStatusMessage = "Installed to ~/.local/bin/notchisland."
             let pathEnv = ProcessInfo.processInfo.environment["PATH"] ?? ""
             let entries = pathEnv.split(separator: ":").map(String.init)

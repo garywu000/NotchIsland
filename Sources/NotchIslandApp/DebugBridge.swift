@@ -1,5 +1,6 @@
 import ServiceManagement
 import AppKit
+import SwiftUI
 import IslandCore
 import IslandPlatform
 import os.signpost
@@ -122,6 +123,10 @@ final class DebugBridge {
             notesSampleActive = true
             island.hub.cameraNotes.scratchText = Self.sampleNotes
             island.openTab(.notes)
+        case "agents-sample": island.hub.agents.injectSample(parts.last == "on")
+        case "stats-sample": island.hub.systemStats.injectSample(parts.last == "on")
+        case "render-m8":   // off-screen QA render (works with the display asleep): ~/Library/Caches/NotchIsland/render-m8.png
+            renderM8()
         case "routes-sample":   // routes-sample:on|off — sample outputs for the player's AirPlay menu
             island.hub.audioRoutes.stop()
             island.hub.audioRoutes = parts.last == "on" ? .sample() : AudioRouteService()
@@ -267,6 +272,52 @@ final class DebugBridge {
 
     /// A plain window just under the menu bar, so screenshots show the island but none of the user's windows.
     /// A generated gradient "album cover" (no real artwork leaves the machine).
+    /// Renders the M8 views with sample data through ImageRenderer, so QA does not need a lit screen.
+    private func renderM8() {
+        // Isolated fixtures: never reads or changes the live agent board (it may hold real projects).
+        let now = Date()
+        let sessions = [
+            AgentSession(id: "claude:qa1", kind: .claude, project: "notch-island", state: .needsInput, detail: "Needs permission",
+                         startedAt: now.addingTimeInterval(-95), updatedAt: now),
+            AgentSession(id: "codex:qa2", kind: .codex, project: "api", state: .working,
+                         startedAt: now.addingTimeInterval(-720), updatedAt: now.addingTimeInterval(-5)),
+            AgentSession(id: "claude:qa3", kind: .claude, project: "site", state: .done,
+                         startedAt: now.addingTimeInterval(-300), updatedAt: now.addingTimeInterval(-48), finishedAt: now.addingTimeInterval(-48)),
+        ]
+        let finished = sessions[2]
+        let stats = SystemStatsService()
+        stats.injectSample(true)
+        let notch = island.geometry.notchRect.width
+        let view = VStack(alignment: .leading, spacing: 18) {
+            ForEach(sessions) { s in
+                HStack(spacing: 0) {
+                    AgentCompactView(session: s, style: .wings(leading: 38.5, trailing: 38.5), notchWidth: notch) { EmptyView() }
+                        .frame(width: notch + 77, height: 32)
+                        .background(Capsule().fill(.black))
+                }
+                .frame(maxWidth: .infinity)
+            }
+            VStack(spacing: 8) {
+                ForEach(sessions.listOrdered) { s in AgentRow(session: s, onOpen: {}, onDismiss: {}) }
+            }
+            SystemStatsStrip(service: stats)
+            AgentFinishedRow(session: finished, compact: false, iconSlotWidth: 26)
+        }
+        .padding(22)
+        .frame(width: 480)
+        .background(RoundedRectangle(cornerRadius: 28, style: .continuous).fill(.black))
+        .padding(20)
+        .background(Color(white: 0.16))
+        .environment(\.colorScheme, .dark)
+        let renderer = ImageRenderer(content: view)
+        renderer.scale = 2
+        guard let image = renderer.nsImage, let tiff = image.tiffRepresentation,
+              let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) else { return }
+        let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("NotchIsland")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? png.write(to: dir.appendingPathComponent("render-m8.png"))
+    }
+
     static let sampleArtwork: Data? = {
         let img = NSImage(size: NSSize(width: 120, height: 120), flipped: false) { r in
             NSGradient(colors: [NSColor(calibratedRed: 0.95, green: 0.35, blue: 0.55, alpha: 1),

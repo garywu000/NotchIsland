@@ -146,6 +146,7 @@ enum TransientAnnouncement {
             let title = info.title.isEmpty ? "Meeting" : info.title
             return "\(title) starting soon"
 
+        case let .agentFinished(s): return "\(s.displayName) \(AgentFormat.finished(s))"
         case let .activityFinished(activity):
             let status = activity.state == .failed ? "failed" : "finished"
             if let subtitle = activity.subtitle, !subtitle.isEmpty {
@@ -320,6 +321,8 @@ private struct TransientContentRow: View {
                 screenshotBannerRow(url: url)
             case let .meetingStarting(info):
                 meetingStartingRow(info: info)
+            case let .agentFinished(session):
+                AgentFinishedRow(session: session, compact: compactBanner, iconSlotWidth: iconSlotWidth)
             case let .activityFinished(activity):
                 activityFinishedRow(activity: activity)
             case let .captureStarted(start):

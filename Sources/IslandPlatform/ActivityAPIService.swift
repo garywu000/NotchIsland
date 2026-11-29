@@ -4,6 +4,7 @@ import IslandCore
 @MainActor @Observable
 public final class ActivityAPIService: NSObject {
     public private(set) var activities: [ExternalActivity] = []
+    @ObservationIgnored public var agentHandler: ((URL) -> Void)?
     public var enabled = true {
         didSet {
             if !enabled && oldValue {
@@ -47,6 +48,11 @@ public final class ActivityAPIService: NSObject {
         if remaining != activities { activities = remaining; changes.continuation.yield(activities) }
     }
     public func handle(_ url: URL) {
+        // The "Allow scripts and agents to post activities" opt-out covers agent URLs too.
+        if url.scheme?.lowercased() == "notchisland", url.host?.lowercased() == "agent" {
+            if enabled { agentHandler?(url) }
+            return
+        }
         guard enabled, case let .success(request) = ExternalActivityRequest.parse(url),
               request.id != "keep-awake", !activities.contains(where: { $0.id == request.id && $0.isInternal == true }) else { return }
         let time = now()
@@ -107,9 +113,10 @@ public final class ActivityAPIService: NSObject {
         boundaryTimer = timer
         RunLoop.main.add(timer, forMode: .common)
     }
-    public func installCommandLineTool() throws -> URL {
-        guard let source = Bundle.main.resourceURL?.appendingPathComponent("notchisland") else { throw CocoaError(.fileNoSuchFile) }
-        let directory = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/bin")
+    public func installCommandLineTool(homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser,
+                                       source: URL? = Bundle.main.resourceURL?.appendingPathComponent("notchisland")) throws -> URL {
+        guard let source else { throw CocoaError(.fileNoSuchFile) }
+        let directory = homeDirectory.appendingPathComponent(".local/bin")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let destination = directory.appendingPathComponent("notchisland")
         try Data(contentsOf: source).write(to: destination, options: .atomic)

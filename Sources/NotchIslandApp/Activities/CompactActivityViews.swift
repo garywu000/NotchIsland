@@ -354,7 +354,7 @@ extension ExternalActivityCompactView where TrailingAccessory == EmptyView {
 
 /// Extends `CompactSlotLayout` with an optional far-trailing accessory slot (such as privacy dots)
 /// that never covers activity content and leaves layouts untouched when empty.
-private struct CompactAccessorySlotLayout<
+struct CompactAccessorySlotLayout<
     Leading: View,
     Trailing: View,
     SingleWing: View,

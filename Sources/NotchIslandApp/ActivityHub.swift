@@ -13,6 +13,8 @@ final class ActivityHub {
 
     let shelf = ShelfService()
     let clipboard = ClipboardHistoryService()
+    let agents = AgentService()
+    let systemStats = SystemStatsService()
     let activityAPI = ActivityAPIService()
     let camera = CameraMirrorService()
     let cameraNotes = CameraNotesStore()
@@ -131,6 +133,14 @@ final class ActivityHub {
         }
         clipboard.start(settings: settings)
         activityAPI.enabled = settings.activityAPIEnabled
+        agents.enabled = settings.agentsEnabled
+        agents.onHeadlineChange = { [weak self] session in
+            guard let self else { return }
+            self.center.setAgentHeadline(session)
+            self.changed()
+        }
+        activityAPI.agentHandler = { [weak agents] url in agents?.handle(url) }
+        agents.expire()
         activityAPI.start()
         privacy.onChange = { [weak self] in
             guard let self else { return }
@@ -157,7 +167,7 @@ final class ActivityHub {
             hub.center.setExternalActivities(activities)
             hub.changed()
         }
-        for events in [activityAPI.events, screenshots.events, calendar.events] {
+        for events in [activityAPI.events, agents.events, screenshots.events, calendar.events] {
             listen(events) { hub, event in hub.island?.showTransient(event) }
         }
         if island != nil { keys.start() }
@@ -182,7 +192,7 @@ final class ActivityHub {
         }
         if calendarAccess == .granted { startCalendar() }
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.reconcileTimer(); self?.changed() }
+            MainActor.assumeIsolated { self?.reconcileTimer(); self?.agents.expire(); self?.changed() }
         }
         reconcileCalendarAccess()
         // Priority windows depend on the clock (paused > 30 s, meetings approaching): re-evaluate gently.
@@ -203,6 +213,8 @@ final class ActivityHub {
     }
 
     func stop() {
+        agents.stop()
+        systemStats.stop()
         appVolume.stop()
         audioRoutes.stop()
         shelf.flush()
@@ -283,6 +295,8 @@ final class ActivityHub {
     func applySettings(_ value: AppSettings) {
         let previous = settings
         settings = value
+        agents.enabled = value.agentsEnabled
+        if !value.systemStatsEnabled { systemStats.stop() }
         noteEditor.updateSharing(hideFromScreenShare: value.cameraNotesConfig.hideFromScreenShare)
         if previous.rememberAppLevels != value.rememberAppLevels { appVolume.rememberLevels = value.rememberAppLevels }
         if !value.perAppVolumeEnabled { appVolume.stop() }

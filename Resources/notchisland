@@ -1,4 +1,6 @@
 #!/bin/sh
+# Never trace: an inherited SHELLOPTS=xtrace would echo hook payloads to stderr.
+set +x 2>/dev/null
 set -eu
 encode() {
     printf '%s' "$1" | od -An -v -tx1 | while read -r line; do
@@ -6,7 +8,7 @@ encode() {
     done
 }
 usage() {
-    printf '%s\n' 'Usage: notchisland notify --id ID --title TITLE [--subtitle TEXT] [--symbol NAME] [--progress N] [--state STATE] [--open URL]' '       notchisland end --id ID' '       notchisland run --id ID --title TITLE -- command [args...]' >&2
+    printf '%s\n' 'Usage: notchisland notify --id ID --title TITLE [--subtitle TEXT] [--symbol NAME] [--progress N] [--state STATE] [--open URL]' '       notchisland agent --kind KIND --session ID (--state STATE | --end) [--project NAME] [--detail LABEL]' '       notchisland hook claude|codex' '       notchisland end --id ID' '       notchisland run --id ID --title TITLE -- command [args...]' >&2
     exit 2
 }
 post() {
@@ -15,6 +17,143 @@ post() {
 [ "$#" -gt 0 ] || usage
 action=$1
 shift
+valid_session() {
+    case "$1" in ''|*[!A-Za-z0-9._-]*) return 1 ;; esac
+    [ "${#1}" -le 80 ]
+}
+
+agent_post() {
+    case "$kind" in claude|codex|other) ;; *) return 1 ;; esac
+    valid_session "$session" || return 1
+    query="kind=$kind&session=$session"
+    case "$state" in
+        end) query="$query&action=end" ;;
+        working|needsInput|done|failed) query="$query&state=$state" ;;
+        *) return 1 ;;
+    esac
+    if [ -n "$project" ]; then
+        # Drop the parent path, controls and excess graphemes before crossing the URL boundary.
+        name=$(printf '%s' "$project" | /usr/bin/perl -CSDA -0777 -ne '
+            s{\p{Cc}}{}g; s{/+\z}{}; s{.*/}{}s; s/^\s+|\s+$//g;
+            print $1 if /\A((?:\X){1,40})/s')
+        [ -z "$name" ] || query="$query&project=$(encode "$name")"
+    fi
+    case "$detail" in
+        'Needs permission'|'Waiting for you'|Working|Done|Failed) query="$query&detail=$(encode "$detail")" ;;
+    esac
+    host=${__CFBundleIdentifier:-}
+    case "$host" in
+        ''|*[!A-Za-z0-9.-]*) ;;
+        *) [ "${#host}" -gt 120 ] || query="$query&host=$host" ;;
+    esac
+    if [ "${NOTCHISLAND_DRY_RUN:-0}" = 1 ]; then
+        printf '%s\n' "notchisland://agent?$query" >&2
+    else
+        /usr/bin/open -g "notchisland://agent?$query"
+    fi
+}
+
+# Hook worker (M8). Returns to Claude Code / Codex at once: a detached child drains stdin to EOF
+# (bounded memory, hard deadline), keeps only allow-listed metadata and posts one URL.
+# Never prints to stdout, never forwards prompt, tool, message or transcript fields.
+HOOK_PERL='
+use strict; use warnings; use POSIX (); use Fcntl qw(:flock); use Time::HiRes qw(time);
+my $kind = shift @ARGV // ""; exit 0 unless $kind =~ /\A(?:claude|codex)\z/;
+my $dry = ($ENV{NOTCHISLAND_DRY_RUN} // "") eq "1";
+unless ($dry) {
+    my $pid = fork(); exit 0 unless defined $pid; exit 0 if $pid;   # parent returns immediately
+    POSIX::setsid();
+    open(STDOUT, ">", "/dev/null"); open(STDERR, ">", "/dev/null");
+}
+local $SIG{ALRM} = sub { kill "KILL", -$$ unless $dry; POSIX::_exit(0) }; alarm(10);
+umask 077;
+my $limit = 32 << 20; my ($head, $truncated) = ("", 0);
+binmode STDIN;
+while (1) {
+    my $n = sysread(STDIN, my $chunk, 65536);
+    last unless $n;
+    if (length($head) < $limit) { $head .= substr($chunk, 0, $limit - length($head)); }
+    else { $truncated = 1 }
+}
+close STDIN;
+my %f;
+if (!$truncated) {
+    require JSON::PP;
+    my $o = eval { JSON::PP->new->utf8->decode($head) };
+    if (ref $o eq "HASH") { for my $k (qw(hook_event_name session_id cwd notification_type)) { $f{$k} = $o->{$k} if defined $o->{$k} && !ref $o->{$k} } }
+}
+# Payloads over 32 MB are drained but ignored: only a full parse can tell top-level fields from
+# look-alikes nested in tool input, so there is deliberately no pattern-matching fallback.
+undef $head;
+my $event = $f{hook_event_name} // ""; my $session = $f{session_id} // "";
+exit 0 unless $session =~ /\A[A-Za-z0-9._-]{1,80}\z/;
+my ($state, $detail) = ("", "");
+if ($event eq "UserPromptSubmit" || $event eq "PreToolUse") { $state = "working" }
+elsif ($event eq "Stop") { $state = "done" }
+elsif ($event eq "SessionEnd") { $state = "end" }
+elsif ($event eq "PermissionRequest") { ($state, $detail) = ("needsInput", "Needs permission") }
+elsif ($event eq "Notification") {
+    my $t = $f{notification_type} // "";
+    if ($t eq "permission_prompt") { ($state, $detail) = ("needsInput", "Needs permission") }
+    elsif ($t =~ /\A(?:idle_prompt|elicitation_dialog|elicitation_url_dialog|agent_needs_input)\z/) { ($state, $detail) = ("needsInput", "Waiting for you") }
+}
+exit 0 unless $state;
+# De-duplicate tool calls, with a 5-minute heartbeat so a restarted island recovers live sessions.
+my $tmp = $ENV{TMPDIR} // ""; $tmp = "/tmp" unless length $tmp && $tmp =~ m{\A/};
+$tmp =~ s{/+\z}{}; my $dir = "$tmp/notchisland-agents-$<";
+mkdir $dir, 0700; my @st = lstat $dir;
+my $cache = (@st && -d _ && ($st[2] & 07777) == 0700 && $st[4] == $<) ? "$dir/$kind-$session" : undef;
+my $lock;
+if ($cache && open($lock, ">>", "$dir/.lock")) { flock($lock, LOCK_EX) }
+if ($cache && $event eq "PreToolUse" && open(my $c, "<", $cache)) {
+    my $line = <$c> // ""; close $c; chomp $line; my ($s, $t) = split / /, $line;
+    exit 0 if ($s // "") eq "working" && defined $t && $t =~ /\A\d+\z/ && time - $t >= 0 && time - $t < 300;
+}
+my $enc = sub { my $v = shift; utf8::encode($v); $v =~ s/([^A-Za-z0-9._~-])/sprintf("%%%02X", ord $1)/ge; $v };
+my $q = "kind=$kind&session=$session" . ($state eq "end" ? "&action=end" : "&state=$state");
+my $cwd = $f{cwd} // "";
+if (length $cwd) {
+    $cwd =~ s{\p{Cc}}{}g; $cwd =~ s{/+\z}{}; $cwd =~ s{.*/}{}s; $cwd =~ s/^\s+|\s+$//g;
+    my @g = $cwd =~ /(\X)/g; $cwd = join "", @g[0 .. ($#g < 39 ? $#g : 39)];
+    $q .= "&project=" . $enc->($cwd) if length $cwd;
+}
+$q .= "&detail=" . $enc->($detail) if length $detail;
+my $host = $ENV{__CFBundleIdentifier} // "";
+$q .= "&host=$host" if $host =~ /\A[A-Za-z0-9.-]{1,120}\z/;
+my $url = "notchisland://agent?$q";
+my $posted = 1;
+if ($dry) { print STDERR "$url\n" } else { $posted = system("/usr/bin/open", "-g", $url) == 0 }
+if ($cache && $posted) {
+    if ($state eq "end") { unlink $cache }
+    elsif (open(my $c, ">", $cache)) { print $c "$state " . int(time) . "\n"; close $c }
+}
+exit 0;
+'
+
+case "$action" in
+    agent)
+        kind= session= state= detail= project=
+        while [ "$#" -gt 0 ]; do
+            case "$1" in
+                --end) [ -z "$state" ] || usage; state=end; shift; continue ;;
+                --kind|--session|--state|--detail|--project) [ "$#" -ge 2 ] || usage ;;
+                *) usage ;;
+            esac
+            case "$1" in
+                --kind) kind=$2 ;; --session) session=$2 ;;
+                --state) [ -z "$state" ] && [ "$2" != end ] || usage; state=$2 ;;
+                --detail) detail=$2 ;; --project) project=$2 ;;
+            esac
+            shift 2
+        done
+        agent_post
+        exit ;;
+    hook)
+        # The payload never touches the shell: perl reads it from stdin directly.
+        case "${1:-}" in claude|codex) ;; *) exit 0 ;; esac
+        [ "${NOTCHISLAND_DRY_RUN:-0}" = 1 ] && exec /usr/bin/perl -e "$HOOK_PERL" -- "$1"
+        exec /usr/bin/perl -e "$HOOK_PERL" -- "$1" 2>/dev/null ;;
+esac
 query=
 id=
 title=
