@@ -101,8 +101,31 @@ final class ActivityHub {
             else if oldValue.isEmpty { keys.start() }
             updateCameraVisibility()
             updateAppVolumeVisibility()
+            deliverPendingCapture()
         }
     }
+    /// Capture starts no display could show yet (full screen, another pop-up). Only recent ones whose device is
+    /// still in use are shown later, and only a few: a stale "camera started" after an hour helps nobody.
+    @ObservationIgnored private var pendingCaptures: [(start: PrivacyStart, at: TimeInterval)] = []
+    static let pendingCaptureLifetime: TimeInterval = 30
+    static let pendingCaptureLimit = 3
+
+    func deliverPendingCapture() {
+        let now = ProcessInfo.processInfo.systemUptime
+        let live = privacy.usage
+        pendingCaptures.removeAll { item in
+            now - item.at > Self.pendingCaptureLifetime
+                || (!item.start.newlyStarted.contains(.camera) || !live.cameraOn)
+                && (!item.start.newlyStarted.contains(.microphone) || !live.microphoneOn)
+        }
+        guard !pendingCaptures.isEmpty else { return }
+        let ready = islands.filter { $0.panel.isVisible && !$0.isMeasuringAnimation && $0.machine.canPresentCaptureStart }
+        guard let target = ready.first(where: { $0.geometry.screenFrame.contains(NSEvent.mouseLocation) })
+            ?? ready.first(where: { !$0.geometry.isFloating }) ?? ready.first else { return }
+        let next = pendingCaptures.removeFirst()
+        target.showTransient(.captureStarted(next.start))
+    }
+
     @ObservationIgnored var checkDisplayVisibility: (() -> Void)?
     var shortcutAvailable = false
     var notchedIsland: IslandController? { islands.first { !$0.geometry.isFloating } }
@@ -126,6 +149,7 @@ final class ActivityHub {
     func availableCalendars() -> [(id: String, title: String, sourceTitle: String, color: RGB)] { calendar.availableCalendars() }
     @ObservationIgnored private var tasks: [Task<Void, Never>] = []
     @ObservationIgnored private var timerFinish: DispatchWorkItem?
+    private let clockObserver = WallClockObserver()
     @ObservationIgnored private var tick: Timer?
     /// True while our event tap owns the volume/brightness keys (system HUD suppressed).
     var keysActive: Bool { keys.isActive }
@@ -142,6 +166,7 @@ final class ActivityHub {
     /// Starts the services once for the app's lifetime (timers survive display changes — Codex review M2 #8).
     /// The island attaches itself via `island` and may come and go with the notched display.
     func start() {
+        guard !started else { return }
         if let helper = Bundle.main.resourceURL?.appendingPathComponent("libMediaRemoteHelper.dylib") {
             let service = NowPlayingService(helperURL: helper)
             nowPlaying = service
@@ -190,10 +215,14 @@ final class ActivityHub {
         }
         camera.onCaptureStateChanged = { [weak self] running, uid in self?.privacy.setMirrorRunning(running, deviceUID: uid) }
         listen(privacy.events) { hub, event in
-            guard hub.settings.privacyIndicatorEnabled else { return }
-            hub.island?.showTransient(event)   // CaptureStartGate already left Siri out
+            guard hub.settings.privacyIndicatorEnabled, hub.settings.shows(.privacy),
+                  case let .captureStarted(start) = event else { return }
+            hub.pendingCaptures.append((start, ProcessInfo.processInfo.systemUptime))
+            if hub.pendingCaptures.count > Self.pendingCaptureLimit { hub.pendingCaptures.removeFirst() }
+            hub.deliverPendingCapture()
         }
         privacy.start()
+        quickControls.startObservingAppearance()
         quickControls.refresh()
         for name in [NSWorkspace.didActivateApplicationNotification, NSWorkspace.didWakeNotification] {
             controlObservers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
@@ -232,8 +261,9 @@ final class ActivityHub {
             hub.changed()
         }
         if calendarAccess == .granted { startCalendar() }
-        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.reconcileTimer(); self?.agents.expire(); self?.changed() }
+        clockObserver.start { [weak self] in
+            self?.reconcileTimer()
+            self?.agents.expire()
         }
         reconcileCalendarAccess()
         // Priority windows depend on the clock (paused > 30 s, meetings approaching): re-evaluate gently.
@@ -254,6 +284,11 @@ final class ActivityHub {
     }
 
     func stop() {
+        started = false
+        clockObserver.stop()
+        siriRecheck?.cancel()
+        siriRecheck = nil
+        pendingCaptures.removeAll()
         agents.stop()
         systemStats.stop()
         appVolume.stop()
@@ -336,6 +371,7 @@ final class ActivityHub {
     func applySettings(_ value: AppSettings) {
         let previous = settings
         settings = value
+        if !value.privacyIndicatorEnabled || !value.shows(.privacy) { pendingCaptures.removeAll() }
         if previous.siriGlowEnabled != value.siriGlowEnabled { changed() }
         agents.enabled = value.agentsEnabled
         if !value.systemStatsEnabled { systemStats.stop() }

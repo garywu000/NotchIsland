@@ -106,7 +106,9 @@ public final class QuickControlsService {
     init(privacy: PrivacyMonitor, activityAPI: ActivityAPIService, now: @escaping () -> Date,
          acquire: @escaping () -> IOPMAssertionID?, release: @escaping (IOPMAssertionID) -> IOReturn, defaults: UserDefaults = .standard,
          automationAllowed: (@Sendable () -> Bool)? = nil, toggleAppearance: (() -> Int?)? = nil,
-         openPermissionSettings: ((QuickControl) -> Void)? = nil) {
+         openPermissionSettings: ((QuickControl) -> Void)? = nil,
+         themeCenter: NotificationCenter = DistributedNotificationCenter.default()) {
+        self.themeCenter = themeCenter
         self.defaults = defaults
         self.privacy = privacy
         self.activityAPI = activityAPI
@@ -115,12 +117,17 @@ public final class QuickControlsService {
         self.automationAllowed = automationAllowed ?? Self.hasAutomationPermission
         self.toggleAppearance = toggleAppearance ?? Self.changeAppearance
         self.openPermissionSettings = openPermissionSettings ?? Self.showPermissionSettings
+    }
+
+    public func startObservingAppearance() {
+        guard themeObserver == nil else { return }
         // Appearance can change from Control Center, System Settings, Auto (sunset) or our own toggle.
-        themeObserver = DistributedNotificationCenter.default().addObserver(
+        themeObserver = themeCenter.addObserver(
             forName: Notification.Name("AppleInterfaceThemeChangedNotification"), object: nil, queue: .main
         ) { [weak self] _ in MainActor.assumeIsolated { self?.refresh() } }
     }
 
+    @ObservationIgnored private let themeCenter: NotificationCenter
     @ObservationIgnored private var themeObserver: NSObjectProtocol?
     @ObservationIgnored private var pendingAppearance: (dark: Bool, until: Date)?
 
@@ -172,6 +179,11 @@ public final class QuickControlsService {
         if let releaseAt = releaseRetryAt ?? awake.deadline, now() >= releaseAt {
             releaseKeepAwake()
         }
+        if sample {
+            let displayed = sampleStates
+            if states != displayed { states = displayed }
+            return
+        }
         recheckAutomationPermission()
         let focus = INFocusStatusCenter.default
         if focus.authorizationStatus == .authorized, case .needsPermission = failures[.focus] {
@@ -204,8 +216,7 @@ public final class QuickControlsService {
                 return state
             }
         }
-        let displayed = sample ? sampleStates : ordered
-        if states != displayed { states = displayed }
+        if states != ordered { states = ordered }
     }
 
     private var sampleStates: [QuickControlState] {
@@ -373,9 +384,23 @@ public final class QuickControlsService {
         RunLoop.main.add(timer, forMode: .common)
     }
 
-    public func stop() {
+    private func stopObserving() {
+        if let themeObserver { themeCenter.removeObserver(themeObserver) }
+        themeObserver = nil
+        for task in errorTimers.values { task.cancel() }
+        errorTimers.removeAll()
         permissionCheck?.cancel()
         permissionCheck = nil
+    }
+
+    isolated deinit {
+        stopObserving()
+        expiryTimer?.invalidate()
+        awake.stop()
+    }
+
+    public func stop() {
+        stopObserving()
         releaseKeepAwake()
     }
 

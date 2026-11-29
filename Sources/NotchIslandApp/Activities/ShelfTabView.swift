@@ -105,7 +105,7 @@ struct ShelfView: View {
 
             moreMenu(items: items, selection: selection)
         }
-        .frame(height: 22)
+        .frame(minHeight: ActivityMetrics.controlSize)
         .animation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.86), value: confirmingClear)
     }
 
@@ -167,7 +167,7 @@ struct ShelfView: View {
             Image(systemName: "ellipsis")
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(.white.opacity(0.72))
-                .frame(width: 24, height: 20)
+                .frame(width: ActivityMetrics.controlSize, height: ActivityMetrics.controlSize)
                 .background(Capsule().fill(.white.opacity(0.08)))
                 .contentShape(Capsule())
         }
@@ -236,7 +236,7 @@ struct ShelfView: View {
         .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: scrollEdges)
         .frame(maxWidth: .infinity)
         .frame(height: 90)
-        .background(ShelfScrollRegion(controller: controller))
+        .background(TabScrollRegion(regions: controller.scrollRegions, tab: .shelf))
     }
 
     private func handleTileClick(item: ShelfItem, modifiers: NSEvent.ModifierFlags) {
@@ -470,6 +470,7 @@ private struct ShelfTile: View {
         .frame(width: 18, height: 18)
         .scaleEffect(isRemovePressed && !reduceMotion ? 0.86 : 1.0)
         .animation(reduceMotion ? nil : .spring(response: 0.18, dampingFraction: 0.7), value: isRemovePressed)
+        .frame(width: ActivityMetrics.controlSize, height: ActivityMetrics.controlSize)
         .overlay {
             RemoveHitOverlay(
                 onHoverChanged: { isRemoveHovered = $0 },
@@ -506,55 +507,6 @@ private struct ShelfEmptyState: View {
                 )
         )
         .accessibilityElement(children: .combine)
-    }
-}
-
-private struct HeaderTextButton: View {
-    let title: String
-    let action: () -> Void
-
-    @State private var isHovered = false
-
-    var body: some View {
-        Button(action: action) {
-            Text(title)
-                .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(.white.opacity(isHovered ? 0.90 : 0.58))
-                .padding(.horizontal, 6)
-                .frame(height: 20)
-                .background(Capsule().fill(.white.opacity(isHovered ? 0.10 : 0)))
-                .contentShape(Capsule())
-        }
-        .buttonStyle(IslandPressButtonStyle())
-        .onHover { isHovered = $0 }
-    }
-}
-
-private struct HeaderPillButton: View {
-    let title: String
-    let isDestructive: Bool
-    let action: () -> Void
-
-    @State private var isHovered = false
-
-    var body: some View {
-        Button(action: action) {
-            Text(title)
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(isDestructive ? Color.red : Color.white.opacity(0.82))
-                .padding(.horizontal, 8)
-                .frame(height: 20)
-                .background(
-                    Capsule().fill(
-                        isDestructive
-                            ? Color.red.opacity(isHovered ? 0.30 : 0.20)
-                            : Color.white.opacity(isHovered ? 0.16 : 0.10)
-                    )
-                )
-                .contentShape(Capsule())
-        }
-        .buttonStyle(IslandPressButtonStyle())
-        .onHover { isHovered = $0 }
     }
 }
 
@@ -658,16 +610,24 @@ private final class RemoveHitNSView: NSView {
 }
 
 /// Reports the actual tile viewport in window coordinates without intercepting input.
-private struct ShelfScrollRegion: NSViewRepresentable {
-    let controller: IslandController
+@MainActor
+final class TabScrollRegions {
+    private let views = NSMapTable<NSString, NSView>.strongToWeakObjects()
 
-    func makeNSView(context: Context) -> NSView {
-        let view = PassThroughAnchorView()
-        controller.shelfScrollRegion = view
-        return view
-    }
+    func register(_ view: NSView, tab: ExpandedTab) { views.setObject(view, forKey: tab.rawValue as NSString) }
 
-    func updateNSView(_ nsView: NSView, context: Context) {
-        controller.shelfScrollRegion = nsView
+    func handles(_ presentation: IslandPresentation, location: CGPoint, window: NSWindow?) -> Bool {
+        guard case let .expanded(_, tab) = presentation else { return false }
+        if [.menuBar, .notes, .audio].contains(tab) { return true }
+        guard let window, let view = views.object(forKey: tab.rawValue as NSString), view.window === window else { return false }
+        return view.bounds.contains(view.convert(location, from: nil))
     }
+}
+
+struct TabScrollRegion: NSViewRepresentable {
+    let regions: TabScrollRegions
+    let tab: ExpandedTab
+
+    func makeNSView(context: Context) -> NSView { PassThroughAnchorView() }
+    func updateNSView(_ view: NSView, context: Context) { regions.register(view, tab: tab) }
 }

@@ -98,7 +98,7 @@ struct SiriGlowLayer<S: Shape>: View {
         .animation(hidden ? nil : .easeOut(duration: 0.3).delay(0.35), value: hidden)
         .onAppear { if active { arrive() } }
         .onChange(of: active) { _, now in
-            if now { arrive() } else { withAnimation(SiriGlowStyle.leave) { reveal = 0 } }
+            if now { arrive() } else { withAnimation(reduceMotion ? nil : SiriGlowStyle.leave) { reveal = 0 } }
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)

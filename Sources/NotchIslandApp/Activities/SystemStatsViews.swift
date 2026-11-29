@@ -66,6 +66,8 @@ struct SystemStatsStrip: View {
 }
 
 private struct StatColumn: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var contrast
     var fraction: Double? = nil
     var tint: Color = .white
     var symbol: String? = nil
@@ -86,7 +88,7 @@ private struct StatColumn: View {
                         .trim(from: 0, to: min(1, max(0, fraction)))
                         .stroke(tint.opacity(0.9), style: StrokeStyle(lineWidth: 2, lineCap: .round))
                         .rotationEffect(.degrees(-90))
-                        .animation(.easeOut(duration: 0.6), value: fraction)
+                        .animation(reduceMotion ? nil : .easeOut(duration: 0.6), value: fraction)
                 }
                 if let symbol {
                     Image(systemName: symbol)
@@ -101,12 +103,12 @@ private struct StatColumn: View {
                     .font(.system(size: 12, weight: .semibold))
                     .monospacedDigit()
                     .foregroundStyle(.white)
-                    .contentTransition(.numericText())
-                    .animation(.easeOut(duration: 0.3), value: value)
+                    .contentTransition(reduceMotion ? .identity : .numericText())
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.3), value: value)
                 Text(label)
                     .font(.system(size: 10.5, weight: .medium))
                     .monospacedDigit()
-                    .foregroundStyle(.white.opacity(0.6))
+                    .foregroundStyle(.white.opacity(contrast == .increased ? 0.9 : 0.6))
             }
             .lineLimit(1)
             .fixedSize()

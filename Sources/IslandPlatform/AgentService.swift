@@ -17,16 +17,23 @@ public final class AgentService {
     public var events: AsyncStream<TransientEvent> { notices.stream }
     @ObservationIgnored private let now: () -> Date
     @ObservationIgnored private var timer: Timer?
-    @ObservationIgnored private var recent: [Date] = []
+    @ObservationIgnored private var recent: [TimeInterval] = []
 
-    public init(now: @escaping () -> Date = Date.init) { self.now = now }
+    @ObservationIgnored private let uptime: () -> TimeInterval
+
+    public init(uptime: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+                now: @escaping () -> Date = Date.init) {
+        self.uptime = uptime
+        self.now = now
+    }
 
     public func handle(_ url: URL) {
         guard enabled else { return }
         let date = now()
-        recent.removeAll { date.timeIntervalSince($0) >= 1 }
+        let elapsed = uptime()
+        recent.removeAll { elapsed - $0 >= 1 }
         guard recent.count < 30 else { return }
-        recent.append(date)
+        recent.append(elapsed)
         guard case let .success(event) = AgentEvent.parse(url) else { return }
         board.expire(now: date)
         if let finished = board.apply(event, now: date) { notices.continuation.yield(.agentFinished(finished)) }

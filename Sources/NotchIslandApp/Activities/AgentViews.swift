@@ -62,23 +62,25 @@ struct AgentTrailingIndicator: View {
     let session: AgentSession
     let size: CGFloat
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var breathe = false
+    private var dot: some View {
+        ZStack {
+            Circle().fill(Color.orange.opacity(0.22)).frame(width: size, height: size)
+            Circle().fill(Color.orange).frame(width: size * 0.56, height: size * 0.56)
+        }
+    }
 
     var body: some View {
         switch session.state {
         case .working:
             AgentElapsedLabel(since: session.startedAt, size: size - 1.5)
         case .needsInput:
-            ZStack {
-                Circle().fill(Color.orange.opacity(0.22)).frame(width: size, height: size)
-                Circle().fill(Color.orange).frame(width: size * 0.56, height: size * 0.56)
+            if reduceMotion {
+                dot
+            } else {
+                dot.phaseAnimator([false, true]) { content, bright in
+                    content.scaleEffect(bright ? 1 : 0.88).opacity(bright ? 1 : 0.75)
+                } animation: { _ in .easeInOut(duration: 1.1) }
             }
-            .scaleEffect(breathe ? 1 : 0.88)
-            .opacity(breathe ? 1 : 0.75)
-                .onAppear {
-                    guard !reduceMotion else { breathe = true; return }
-                    withAnimation(.easeInOut(duration: 1.1).repeatForever(autoreverses: true)) { breathe = true }
-                }
         case .done, .failed:
             Image(systemName: session.state == .done ? "checkmark.circle.fill" : "xmark.circle.fill")
                 .font(.system(size: size, weight: .semibold))
@@ -89,6 +91,7 @@ struct AgentTrailingIndicator: View {
 }
 
 struct AgentCompactView<TrailingAccessory: View>: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let session: AgentSession
     let style: CompactStyle
     let notchWidth: CGFloat
@@ -118,7 +121,7 @@ struct AgentCompactView<TrailingAccessory: View>: View {
         } trailingAccessory: {
             trailingAccessory()
         }
-        .animation(.spring(response: 0.35, dampingFraction: 0.85), value: session.state)
+        .animation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.85), value: session.state)
     }
 
     private var chinText: String {
@@ -192,6 +195,8 @@ struct AgentRow: View {
     let onDismiss: () -> Void
     @State private var hovered = false
 
+    @FocusState private var dismissFocused: Bool
+
     static func statusText(_ s: AgentSession, now: Date) -> String {
         switch s.state {
         case .working: "\(s.displayName) · Working · \(AgentFormat.elapsed(max(0, now.timeIntervalSince(s.startedAt))))"
@@ -208,6 +213,30 @@ struct AgentRow: View {
     }
 
     var body: some View {
+        HStack(spacing: 4) {
+            openButton
+            if session.state.isFinishedState {
+                Button(action: onDismiss) {
+                    Image(systemName: hovered || dismissFocused ? "xmark.circle.fill" :
+                          session.state == .done ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(hovered || dismissFocused ? .white : session.state.tint)
+                        .frame(width: ActivityMetrics.controlSize, height: ActivityMetrics.controlSize)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(IslandPressButtonStyle())
+                .focused($dismissFocused)
+                .accessibilityLabel("Dismiss \(title)")
+                .help("Dismiss \(title)")
+            }
+        }
+        .padding(.horizontal, 8)
+        .frame(height: 36)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.white.opacity(hovered ? 0.06 : 0)))
+        .onHover { hovered = $0 }
+    }
+
+    private var openButton: some View {
         Button(action: onOpen) {
             HStack(spacing: 8) {
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
@@ -234,13 +263,10 @@ struct AgentRow: View {
                 trailing
             }
             .lineLimit(1)
-            .padding(.horizontal, 8)
             .frame(height: 36)
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.white.opacity(hovered ? 0.06 : 0)))
             .contentShape(Rectangle())
         }
         .buttonStyle(IslandPressButtonStyle())
-        .onHover { h in withAnimation(.easeOut(duration: 0.15)) { hovered = h } }
         .accessibilityLabel(session.project.isEmpty ? session.displayName : "\(session.project), \(session.displayName)")
         .accessibilityValue(accessibilityState)
         .accessibilityHint(urgent ? "Opens \(session.displayName) to respond" : "Opens \(session.displayName)")
@@ -271,34 +297,15 @@ struct AgentRow: View {
                 .font(.system(size: 11.5, weight: .semibold))
                 .foregroundStyle(Color.orange)
                 .padding(.horizontal, 10)
-                .frame(height: 22)
+                .frame(minHeight: ActivityMetrics.controlSize)
                 .background(Capsule().fill(Color.orange.opacity(hovered ? 0.32 : 0.22)))
                 .fixedSize()
         case .done, .failed:
-            HStack(spacing: 6) {
-                Text(resultText)
-                    .font(.system(size: 12))
-                    .monospacedDigit()
-                    .foregroundStyle(.white.opacity(0.5))
-                if hovered {
-                    Button(action: onDismiss) {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 8.5, weight: .bold))
-                            .foregroundStyle(.white.opacity(0.6))
-                            .frame(width: 18, height: 18)
-                            .background(Circle().fill(.white.opacity(0.12)))
-                    }
-                    .buttonStyle(IslandPressButtonStyle())
-                    .accessibilityLabel("Dismiss")
-                } else {
-                    Image(systemName: session.state == .done ? "checkmark.circle.fill" : "xmark.circle.fill")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(session.state.tint)
-                        .frame(width: 18, height: 18)
-                        .accessibilityHidden(true)
-                }
-            }
-            .fixedSize()
+            Text(resultText)
+                .font(.system(size: 12))
+                .monospacedDigit()
+                .foregroundStyle(.white.opacity(0.5))
+                .fixedSize()
         }
     }
 }
@@ -350,7 +357,7 @@ struct AgentFinishedSummaryRow: View {
                     .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(.white.opacity(0.85))
                     .padding(.horizontal, 10)
-                    .frame(height: 22)
+                    .frame(minHeight: ActivityMetrics.controlSize)
                     .background(Capsule().fill(.white.opacity(hovered ? 0.18 : 0.12)))
                     .contentShape(Capsule())
             }
@@ -360,12 +367,13 @@ struct AgentFinishedSummaryRow: View {
         .padding(.horizontal, 8)
         .frame(height: 36)
         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.white.opacity(hovered ? 0.06 : 0)))
-        .onHover { h in withAnimation(.easeOut(duration: 0.15)) { hovered = h } }
+        .onHover { hovered = $0 }
     }
 }
 
 /// The pop-up when an agent finishes: project first, like the rows; one line in the compact banner.
 struct AgentFinishedRow: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let session: AgentSession
     let compact: Bool
     let iconSlotWidth: CGFloat
@@ -405,7 +413,7 @@ struct AgentFinishedRow: View {
             Image(systemName: failed ? "xmark.circle.fill" : "checkmark.circle.fill")
                 .font(.system(size: compact ? 14 : 16, weight: .semibold))
                 .foregroundStyle(failed ? Color.red : .green)
-                .symbolEffect(.bounce, value: session.finishedAt)
+                .symbolEffect(.bounce, value: reduceMotion ? nil : session.finishedAt)
                 .accessibilityHidden(true)
         }
     }

@@ -16,6 +16,11 @@ public enum VoiceAssistant {
         usage.microphoneApps.contains(where: isAssistant)
     }
 
+    /// A verified camera, microphone or screen recording keeps its indicator during the glow.
+    public static func showsCompactActivity(privacy: PrivacyUsage, hasActivity: Bool, glow: Bool) -> Bool {
+        !privacy.isEmpty || (hasActivity && !glow)
+    }
+
     public static func withoutAssistant(_ usage: PrivacyUsage) -> PrivacyUsage {
         var filtered = usage
         filtered.microphoneApps.removeAll(where: isAssistant)
@@ -149,6 +154,7 @@ public struct CaptureStartGate: Sendable {
 
     private var previous = PrivacyUsage.none          // as last seen, without Siri
     private var lastShown: [PrivacyPresentation.Device: TimeInterval] = [:]
+    private var suppressedAnonymousMic = false
     private var siriActive = false
     private var siriEndedAt: TimeInterval?
     private struct Pending: Sendable { var since: TimeInterval; var usage: PrivacyUsage; var devices: Set<PrivacyPresentation.Device> }
@@ -164,22 +170,29 @@ public struct CaptureStartGate: Sendable {
         let heard = VoiceAssistant.isListening(observed)
         if heard { siriActive = true } else if siriActive { siriActive = false; siriEndedAt = time }
         let usage = VoiceAssistant.withoutAssistant(observed)
-        let micEdge = usage.microphoneOn && !previous.microphoneOn
+        let namedAfterExemption = suppressedAnonymousMic && !usage.microphoneApps.isEmpty
+        let micEdge = usage.microphoneOn && (!previous.microphoneOn || namedAfterExemption)
+        if !usage.microphoneOn || namedAfterExemption { suppressedAnonymousMic = false }
         let cameraEdge = usage.cameraOn && !previous.cameraOn
         previous = usage
 
         if var waiting = pending {
-            // Learn the name if macOS finds one; keep any named app seen even if it has since stopped.
-            var apps = waiting.usage.microphoneApps
-            for app in usage.microphoneApps where !apps.contains(where: { $0.pid == app.pid }) { apps.append(app) }
-            waiting.usage = usage
-            waiting.usage.microphoneApps = apps
+            // Deliver the devices that started, even if they stop before the settle deadline.
+            if usage.cameraOn {
+                waiting.usage.cameraOn = true
+                waiting.usage.cameraLikelyApp = usage.cameraLikelyApp
+                waiting.usage.cameraSharedWithMirror = usage.cameraSharedWithMirror
+            }
             if cameraEdge, cooled(.camera, time) { waiting.devices.insert(.camera) }
-            if !apps.isEmpty {                       // a real app: announce it now, by name
+            if !usage.microphoneApps.isEmpty {
+                waiting.usage.microphoneApps = usage.microphoneApps
+                waiting.usage.microphoneInUseUnattributed = usage.microphoneInUseUnattributed
+                waiting.usage.microphoneMuteState = usage.microphoneMuteState
                 pending = nil
                 return show(waiting.usage, waiting.devices, at: time)
             }
             if heard || siriExplains(waiting.since) {  // it was Siri
+                suppressedAnonymousMic = usage.microphoneInUseUnattributed
                 waiting.devices.remove(.microphone)
                 waiting.usage.microphoneInUseUnattributed = false
                 pending = nil
@@ -195,6 +208,7 @@ public struct CaptureStartGate: Sendable {
         guard !devices.isEmpty else { return nil }
         if devices.contains(.microphone), usage.microphoneApps.isEmpty {
             if siriExplains(time) {
+                suppressedAnonymousMic = true
                 devices.remove(.microphone)
                 var shown = usage
                 shown.microphoneInUseUnattributed = false

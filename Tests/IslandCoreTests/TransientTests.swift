@@ -195,3 +195,23 @@ private let done = TransientEvent.timerFinished(label: "Focus")
     _ = m.send(.timerFired(.transientExpire))
     #expect(m.presentation == .compact)
 }
+
+@Test func captureWaitsForAnEligibleSurface() throws {
+    var m = IslandStateMachine(geometry: try milestoneGeometry())
+    _ = m.send(.fullScreenChanged(true))
+    #expect(!m.canPresentCaptureStart)
+    _ = m.send(.fullScreenChanged(false))
+    _ = m.send(.fileDragApproached)
+    #expect(!m.canPresentCaptureStart)
+    _ = m.send(.fileDragExited)
+    _ = m.send(.transient(done))
+    #expect(!m.canPresentCaptureStart)
+    _ = m.send(.timerFired(.transientExpire))
+    #expect(m.canPresentCaptureStart)
+    _ = m.send(.transient(.captureStarted(PrivacyUsage(cameraOn: true))))
+    #expect(!m.canPresentCaptureStart)
+    _ = m.send(.timerFired(.transientExpire))
+    #expect(m.canPresentCaptureStart)
+    _ = m.send(.preferencesChanged(.init(), disabledPopups: ["privacy"]))
+    #expect(!m.canPresentCaptureStart)
+}

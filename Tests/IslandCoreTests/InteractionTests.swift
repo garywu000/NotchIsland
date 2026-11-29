@@ -412,3 +412,16 @@ private func hoverOpen(_ m: inout IslandStateMachine) {
     _ = m.send(.timerFired(.exitGrace))
     #expect(m.presentation == .expanded(.hover, .now))
 }
+
+@Test func escapeDuringSwipeCannotReopenTheDismissedIsland() throws {
+    var m = try machine()
+    _ = m.send(.togglePinned)
+    _ = m.send(.scroll(dx: 0, dy: 20, phase: .began))
+    _ = m.send(.escape)
+    _ = m.send(.scroll(dx: 0, dy: 30, phase: .changed))
+    _ = m.send(.scroll(dx: 0, dy: 5, phase: .ended))
+    #expect(m.presentation == .idle)
+    #expect(m.stretch == 0)
+    _ = m.send(.scroll(dx: 0, dy: 45, phase: .began))
+    #expect(m.presentation == .expanded(.pinned, .now))
+}

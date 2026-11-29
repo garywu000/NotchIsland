@@ -89,7 +89,7 @@ import Testing
     let recovery = MicrophoneVolumeRecovery(defaults: defaults)
     var volume: Float = 0.7
     let muted = recovery.mute(uid: "usb", volume: volume) {
-        #expect(recovery.saved.isEmpty)
+        #expect(recovery.saved["usb"] == volume)
         volume = $0
         return true
     }
@@ -104,7 +104,11 @@ import Testing
     #expect(reopened.saved["usb"] == 0.7)
     #expect(reopened.restore(uid: "usb", currentVolume: volume) { volume = $0; return true })
     #expect(volume == 0.7 && reopened.saved.isEmpty)
-    #expect(!reopened.mute(uid: "usb", volume: volume) { _ in false })
+    // HAL accepts the write, then readback fails (for example, USB disconnects).
+    #expect(!reopened.mute(uid: "usb", volume: volume) { volume = $0; return false })
+    #expect(reopened.saved["usb"] == 0.7)
+    #expect(reopened.restore(uid: "usb", currentVolume: volume) { volume = $0; return true })
+    #expect(volume == 0.7)
     #expect(reopened.saved.isEmpty)
 
     #expect(reopened.mute(uid: "usb", volume: volume) { volume = $0; return true })
@@ -327,4 +331,56 @@ import Testing
     let zoom = CaptureApp(pid: 2, bundleID: "us.zoom.xos", name: "Zoom")
     #expect(CaptureMapping.likelyCameraApp(cameraOn: true, microphoneApps: [siri], frontmost: nil) == nil)
     #expect(CaptureMapping.likelyCameraApp(cameraOn: true, microphoneApps: [siri, zoom], frontmost: nil) == zoom)
+}
+
+@Test func privacyOnlyScansPhysicalDevicesOnceForAmbiguousInput() {
+    var scans = 0
+    func scan() -> Bool? { scans += 1; return true }
+    let named = CaptureProcess(pid: 12, bundleID: nil, runningInput: true, inputTransports: [kAudioDeviceTransportTypeUSB])
+    let unknown = CaptureProcess(pid: 13, bundleID: nil, runningInput: true, inputTransports: [])
+    let idle = CaptureMapping.hasUnattributedInput([], ownPID: 1, physicalInputRunning: scan())
+    #expect(!idle)
+    let attributed = CaptureMapping.hasUnattributedInput([named], ownPID: 1, physicalInputRunning: scan())
+    #expect(!attributed)
+    #expect(scans == 0)
+    let ambiguous = CaptureMapping.hasUnattributedInput([unknown, unknown], ownPID: 1, physicalInputRunning: scan())
+    #expect(ambiguous)
+    #expect(scans == 1)
+}
+
+@Test @MainActor func stoppingPrivacyMonitorDiscardsItsPendingCaptureDeadline() async throws {
+    let suite = "CaptureStop-" + UUID().uuidString
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let monitor = PrivacyMonitor(defaults: defaults)
+    var events = monitor.events.makeAsyncIterator()
+    monitor.injectSample(.init(microphoneInUseUnattributed: true))
+    monitor.stop()
+    #expect(monitor.usage.isEmpty)
+    try await Task.sleep(for: .seconds(CaptureStartGate.settle + 0.05))
+    monitor.injectSample(.init(cameraOn: true))
+    let next = await events.next()
+    #expect(next == .captureStarted(PrivacyUsage(cameraOn: true)))
+}
+
+@Test @MainActor func appearanceChangesStopRefreshingQuickControlsAfterShutdown() {
+    let notifications = NotificationCenter()
+    var now = Date(timeIntervalSince1970: 100)
+    let service = QuickControlsService(privacy: PrivacyMonitor(), activityAPI: ActivityAPIService(),
+        now: { now }, acquire: { nil }, release: { _ in kIOReturnSuccess }, themeCenter: notifications)
+    service.injectSample()
+    var settings = AppSettings()
+    settings.quickControls = [.keepAwake]
+    service.applySettings(settings)
+    service.startObservingAppearance()
+    let first = service.states.first?.endsAt
+    now.addTimeInterval(10)
+    let themeChanged = Notification.Name("AppleInterfaceThemeChangedNotification")
+    notifications.post(name: themeChanged, object: nil)
+    #expect(service.states.first?.endsAt != first)
+    service.stop()
+    let stopped = service.states
+    now.addTimeInterval(10)
+    notifications.post(name: themeChanged, object: nil)
+    #expect(service.states == stopped)
 }
