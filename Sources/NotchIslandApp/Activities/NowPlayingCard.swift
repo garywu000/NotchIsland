@@ -9,6 +9,9 @@ struct NowPlayingCard: View {
     let openApp: (String) -> Void
     let interacted: () -> Void
     let routes: AudioRouteService?
+    /// One-line layout for a busy Now tab: artwork, title and the transport on one row, then a
+    /// thin scrub bar. Same controls, about half the height.
+    let condensed: Bool
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var dragFraction: Double?
@@ -20,8 +23,10 @@ struct NowPlayingCard: View {
          send: @escaping (MediaCommand) -> Void,
          openApp: @escaping (String) -> Void,
          interacted: @escaping () -> Void,
-         routes: AudioRouteService? = nil) {
+         routes: AudioRouteService? = nil,
+         condensed: Bool = false) {
         self.routes = routes
+        self.condensed = condensed
         self.info = info
         self.send = send
         self.openApp = openApp
@@ -53,12 +58,18 @@ struct NowPlayingCard: View {
         // tinted waveform, an inline time row, and a transport row centred on play/pause with
         // the output picker as the fourth evenly spaced slot.
         VStack(alignment: .leading, spacing: 0) {
-            headerRow
-                .padding(.top, 4)
-            scrubSection
-                .padding(.top, 12)
-            transportRow
-                .padding(.top, 6)
+            if condensed {
+                condensedHeader
+                scrubSection
+                    .padding(.top, 6)
+            } else {
+                headerRow
+                    .padding(.top, 4)
+                scrubSection
+                    .padding(.top, 12)
+                transportRow
+                    .padding(.top, 6)
+            }
         }
         .onChange(of: info.title) { _, _ in
             dragFraction = nil
@@ -68,11 +79,81 @@ struct NowPlayingCard: View {
             dragFraction = nil
             pendingSeek = nil
         }
+        // The scrub bar is rebuilt when the density flips; a drag in flight would never end.
+        .onChange(of: condensed) { _, _ in
+            dragFraction = nil
+            isHoveringScrub = false
+        }
     }
 
     // MARK: Header (Artwork + Metadata + Waveform)
 
     private static let artworkSize: CGFloat = 52
+    private static let condensedArtworkSize: CGFloat = 40
+
+    /// Artwork + title/artist; opens the source app.
+    private func sourceButton(artwork: CGFloat, radius: CGFloat, font: CGFloat, spacing: CGFloat) -> some View {
+        Button {
+            if let bundleID = info.bundleID, !bundleID.isEmpty {
+                openApp(bundleID)
+            }
+        } label: {
+            HStack(spacing: spacing) {
+                ArtworkView(artwork: info.artwork, bundleID: info.bundleID,
+                            size: artwork, cornerRadius: radius)
+                VStack(alignment: .leading, spacing: font >= 14 ? 2 : 1) {
+                    Text(displayTitle)
+                        .font(.system(size: font, weight: .semibold))
+                        .foregroundStyle(.white)
+                    if let artist = displayArtist {
+                        Text(artist)
+                            .font(.system(size: font - (font >= 14 ? 0 : 1)))
+                            .foregroundStyle(.white.opacity(0.55))
+                    }
+                }
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .contentShape(Rectangle())
+            .opacity(isHoveringHeader && canOpenSourceApp ? 0.85 : 1.0)
+        }
+        .buttonStyle(.plain)
+        .disabled(!canOpenSourceApp)
+        .onHover { isHoveringHeader = $0 }
+        .accessibilityLabel(displayArtist.map { "\(displayTitle), \($0)" } ?? displayTitle)
+        .accessibilityHint(canOpenSourceApp ? "Opens source app" : "")
+    }
+
+    /// Busy layout: the transport sits on the artwork row, right-aligned, smaller but the same set.
+    private var condensedHeader: some View {
+        HStack(alignment: .center, spacing: 10) {
+            sourceButton(artwork: Self.condensedArtworkSize, radius: 8, font: 13, spacing: 10)
+            HStack(spacing: 2) {
+                TransportButton(symbol: MediaSymbols.previous, symbolSize: 15, hoverDiameter: 30, width: 32,
+                                label: "Previous Track", reduceMotion: reduceMotion) {
+                    interacted()
+                    send(.previous)
+                }
+                TransportButton(symbol: info.isPlaying ? MediaSymbols.pause : MediaSymbols.play,
+                                symbolSize: 20, hoverDiameter: 34, width: 36,
+                                label: info.isPlaying ? "Pause" : "Play", reduceMotion: reduceMotion) {
+                    interacted()
+                    send(.togglePlayPause)
+                }
+                TransportButton(symbol: MediaSymbols.next, symbolSize: 15, hoverDiameter: 30, width: 32,
+                                label: "Next Track", reduceMotion: reduceMotion) {
+                    interacted()
+                    send(.next)
+                }
+                if let routes {
+                    OutputRouteButton(service: routes, interacted: interacted, size: 32, symbolSize: 15)
+                }
+            }
+            .fixedSize()
+        }
+        .frame(height: Self.condensedArtworkSize)
+    }
 
     private var headerRow: some View {
         HStack(alignment: .center, spacing: 12) {
@@ -123,7 +204,7 @@ struct NowPlayingCard: View {
                 let currentElapsed = resolvedElapsed(at: ctx.date, duration: duration)
                 let fraction = min(max(0, currentElapsed / duration), 1)
                 let active = isHoveringScrub || dragFraction != nil
-                let barHeight: CGFloat = active ? 7 : 5
+                let barHeight: CGFloat = condensed ? (active ? 6 : 4) : (active ? 7 : 5)
 
                 HStack(spacing: 9) {
                     Text(ActivityFormat.mediaTime(currentElapsed))
@@ -155,7 +236,7 @@ struct NowPlayingCard: View {
                                 }
                         )
                     }
-                    .frame(height: 20)
+                    .frame(height: condensed ? 16 : 20)
                     .onHover { isHoveringScrub = $0 }
                     .animation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.8), value: active)
                     .accessibilityElement()
@@ -171,7 +252,7 @@ struct NowPlayingCard: View {
                     Text(ActivityFormat.mediaRemaining(max(0, duration - currentElapsed)))
                         .frame(minWidth: 28, alignment: .trailing)
                 }
-                .font(.system(size: 11, weight: .medium))
+                .font(.system(size: condensed ? 10.5 : 11, weight: .medium))
                 .monospacedDigit()
                 .foregroundStyle(.white.opacity(0.55))
             }
@@ -184,7 +265,7 @@ struct NowPlayingCard: View {
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.white.opacity(0.70))
             }
-            .frame(height: 20)
+            .frame(height: condensed ? 16 : 20)
             .accessibilityElement(children: .combine)
             .accessibilityLabel("Live broadcast")
         }
@@ -245,6 +326,7 @@ private struct TransportButton: View {
     let symbol: String
     let symbolSize: CGFloat
     let hoverDiameter: CGFloat
+    var width: CGFloat = 48
     let label: String
     let reduceMotion: Bool
     let action: () -> Void
@@ -257,7 +339,7 @@ private struct TransportButton: View {
                 .font(.system(size: symbolSize, weight: .semibold))
                 .foregroundStyle(.white)
                 .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
-                .frame(width: 48, height: 40)
+                .frame(width: width, height: 40)
                 .background {
                     Circle()
                         .fill(.white.opacity(isHovered ? 0.10 : 0))
@@ -275,6 +357,8 @@ private struct TransportButton: View {
 private struct OutputRouteButton: View {
     let service: AudioRouteService
     let interacted: () -> Void
+    var size: CGFloat = 40
+    var symbolSize: CGFloat = 19
     @State private var isHovered = false
 
     private var current: AudioRoute? { service.routes.first(where: \.isCurrent) }
@@ -298,9 +382,9 @@ private struct OutputRouteButton: View {
             }
         } label: {
             Image(systemName: isLocal ? "airplay.audio" : (current?.symbol ?? "airplay.audio"))
-                .font(.system(size: 19, weight: .regular))
+                .font(.system(size: symbolSize, weight: .regular))
                 .foregroundStyle(isLocal ? Color.white.opacity(0.6) : Color.accentColor)
-                .frame(width: 40, height: 40)
+                .frame(width: size, height: size)
                 .background(Circle().fill(.white.opacity(isHovered ? 0.10 : 0)))
                 .contentShape(Circle())
         }

@@ -335,6 +335,24 @@ struct M8HookTests {
         service.handle(done)
         #expect(service.board.sessions.first?.state == .done)
     }
+
+    @Test func clearSkipsASessionThatRestartedSinceShown() throws {
+        var now = Date.now
+        let service = AgentService(now: { now })
+        defer { service.stop() }
+        let base = "notchisland://agent?kind=claude&state="
+        for id in ["a", "b"] {
+            service.handle(try #require(URL(string: base + "working&session=" + id)))
+            now.addTimeInterval(2)
+            service.handle(try #require(URL(string: base + "done&session=" + id)))
+        }
+        let shown = service.board.sessions
+        now.addTimeInterval(2)
+        service.handle(try #require(URL(string: base + "working&session=a")))   // a restarts before the click
+        service.dismissFinished(shown)
+        #expect(service.board.sessions.map(\.id) == ["claude:a"] || service.board.sessions.map(\.id) == ["a"])
+        #expect(service.board.sessions.first?.state == .working)
+    }
 }
 
 // Probe host APIs independently so a regression producing a nil snapshot still fails on capable hosts.

@@ -127,6 +127,8 @@ final class DebugBridge {
         case "stats-sample": island.hub.systemStats.injectSample(parts.last == "on")
         case "render-m8":   // off-screen QA render (works with the display asleep): ~/Library/Caches/NotchIsland/render-m8.png
             renderM8()
+        case "render-busy":   // busy Now tab scenarios with sample data: ~/Library/Caches/NotchIsland/render-busy-<n>.png
+            renderBusy()
         case "routes-sample":   // routes-sample:on|off — sample outputs for the player's AirPlay menu
             island.hub.audioRoutes.stop()
             island.hub.audioRoutes = parts.last == "on" ? .sample() : AudioRouteService()
@@ -297,9 +299,7 @@ final class DebugBridge {
                 }
                 .frame(maxWidth: .infinity)
             }
-            VStack(spacing: 8) {
-                ForEach(sessions.listOrdered) { s in AgentRow(session: s, onOpen: {}, onDismiss: {}) }
-            }
+            AgentGroupCard(sessions: sessions, expandFinished: .constant(false), onOpen: { _ in }, onDismiss: { _ in })
             SystemStatsStrip(service: stats)
             AgentFinishedRow(session: finished, compact: false, iconSlotWidth: 26)
         }
@@ -316,6 +316,75 @@ final class DebugBridge {
         let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("NotchIsland")
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         try? png.write(to: dir.appendingPathComponent("render-m8.png"))
+    }
+
+    /// The Now tab as it lays out when several things happen at once, from sample data only (no
+    /// real media, agents or apps). One PNG per scenario; the dashed line marks the scroll budget.
+    private func renderBusy() {
+        let now = Date()
+        let track = NowPlayingInfo(title: "Midnight City", artist: "Sample Artist", album: "Sample",
+            duration: 243, elapsed: 61, elapsedTimestamp: now, isPlaying: true, bundleID: "com.apple.Music",
+            artwork: DebugBridge.sampleArtwork, artworkTint: RGB(r: 0.55, g: 0.35, b: 0.95))
+        let mic = PrivacyUsage(microphoneApps: [CaptureApp(pid: 4242, bundleID: "com.example.call", name: "Sample Call")])
+        func agent(_ id: String, _ kind: AgentKind, _ project: String, _ state: AgentState, started: TimeInterval,
+                   finished: TimeInterval? = nil, detail: String? = nil) -> AgentSession {
+            AgentSession(id: id, kind: kind, project: project, state: state, detail: detail,
+                         startedAt: now.addingTimeInterval(-started), updatedAt: now.addingTimeInterval(-(finished ?? 1)),
+                         finishedAt: finished.map { now.addingTimeInterval(-$0) })
+        }
+        let scenarios: [(PrivacyUsage, [AgentSession])] = [
+            (.none, []),   // music alone: the full player
+            (mic, [agent("c:1", .claude, "notch-island", .working, started: 190),
+                   agent("c:2", .claude, "notch-island", .done, started: 300, finished: 208)]),   // the reported case
+            (.none, [agent("c:3", .claude, "notch-island", .needsInput, started: 95, detail: "Needs permission"),
+                     agent("x:1", .codex, "api", .working, started: 720),
+                     agent("c:4", .claude, "site", .done, started: 400, finished: 48),
+                     agent("x:2", .codex, "docs", .failed, started: 200, finished: 30)]),
+            (mic, [agent("c:5", .claude, "notch-island", .needsInput, started: 95, detail: "Needs permission"),
+                   agent("x:3", .codex, "api", .working, started: 720),
+                   agent("c:6", .claude, "site", .working, started: 40),
+                   agent("x:4", .codex, "docs", .working, started: 300)]),
+            (.none, [agent("c:7", .claude, "notch-island", .working, started: 75)]),   // one other line: full player
+            (.none, [agent("x:5", .codex, "api", .working, started: 260),
+                     agent("c:8", .claude, "site", .failed, started: 140, finished: 12)]),   // a failed row
+        ]
+        let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("NotchIsland")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        var heights: [String] = []
+        // Fixed controls and stats, so renders never show live state and always include the strip.
+        let controls = [QuickControl.focus, .keepAwake, .muteMicrophone, .darkMode, .lockScreen]
+            .map { QuickControlState(control: $0, isOn: false) }
+        let stats = SystemStatsService()
+        stats.injectSample(true)
+        for (index, scenario) in scenarios.enumerated() {
+            let tab = NowTabView(activities: [.nowPlaying(track)], showCalendarConnect: false, showTimerPresets: false,
+                                 actions: NowTabActions(send: { _ in }, openApp: { _ in }, startTimer: { _ in }, cancelTimer: {}, join: { _ in },
+                                                        openCalendar: {}, connectCalendar: {}, dismissCalendarConnect: {},
+                                                        interacted: {}),
+                                 controller: island, privacyUsage: scenario.0, canMutePrivacy: true,
+                                 quickControlStates: controls, agentSessions: scenario.1, systemStats: stats)
+                .frame(width: 436)
+                .fixedSize(horizontal: false, vertical: true)
+            let measure = ImageRenderer(content: tab)
+            heights.append("\(index + 1):\(Int(measure.nsImage?.size.height ?? 0))")
+            let view = tab
+                .overlay(alignment: .topLeading) {
+                    Rectangle().stroke(style: StrokeStyle(lineWidth: 1, dash: [4, 3])).foregroundStyle(.red.opacity(0.7))
+                        .frame(width: 436, height: 1).offset(y: IslandController.expandedContentBudget)
+                }
+                .frame(minHeight: IslandController.expandedContentBudget + 1, alignment: .top)   // keeps the marker in frame
+                .padding(22)
+                .background(RoundedRectangle(cornerRadius: 28, style: .continuous).fill(.black))
+                .padding(20)
+                .background(Color(white: 0.16))
+                .environment(\.colorScheme, ColorScheme.dark)
+            let renderer = ImageRenderer(content: view)
+            renderer.scale = 2
+            guard let image = renderer.nsImage, let tiff = image.tiffRepresentation,
+                  let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) else { continue }
+            try? png.write(to: dir.appendingPathComponent("render-busy-\(index + 1).png"))
+        }
+        UserDefaults.standard.set(heights.joined(separator: " "), forKey: "LastBusyRenderHeights")
     }
 
     static let sampleArtwork: Data? = {

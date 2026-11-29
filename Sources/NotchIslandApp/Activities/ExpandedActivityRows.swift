@@ -45,6 +45,7 @@ private struct IdentifiedActivity: Identifiable {
 
 struct NowTabView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var expandFinishedAgents = false
     let activities: [LiveActivity]
     let showCalendarConnect: Bool
     let showTimerPresets: Bool
@@ -53,6 +54,8 @@ struct NowTabView: View {
     let privacyUsage: PrivacyUsage?
     let canMutePrivacy: Bool?
     let quickControlStates: [QuickControlState]?
+    let agentSessions: [AgentSession]?
+    let systemStats: SystemStatsService?
 
     init(
         activities: [LiveActivity],
@@ -62,7 +65,9 @@ struct NowTabView: View {
         controller: IslandController? = nil,
         privacyUsage: PrivacyUsage? = nil,
         canMutePrivacy: Bool? = nil,
-        quickControlStates: [QuickControlState]? = nil
+        quickControlStates: [QuickControlState]? = nil,
+        agentSessions: [AgentSession]? = nil,
+        systemStats: SystemStatsService? = nil
     ) {
         self.activities = activities
         self.showCalendarConnect = showCalendarConnect
@@ -72,12 +77,19 @@ struct NowTabView: View {
         self.privacyUsage = privacyUsage
         self.canMutePrivacy = canMutePrivacy
         self.quickControlStates = quickControlStates
+        self.agentSessions = agentSessions
+        self.systemStats = systemStats
     }
 
     private var resolvedPrivacyUsage: PrivacyUsage {
         if let privacyUsage { return privacyUsage }
         guard let controller, controller.hub.settings.privacyIndicatorEnabled else { return .none }
         return controller.hub.privacy.usage
+    }
+
+    private var resolvedAgentSessions: [AgentSession] {
+        if let agentSessions { return agentSessions }
+        return controller?.hub.agents.board.sessions ?? []
     }
 
     private var resolvedQuickControls: [QuickControlState] {
@@ -97,6 +109,12 @@ struct NowTabView: View {
         let urgentEventFirst = activities.first?.kind == .upcomingEvent
         let privacy = resolvedPrivacyUsage
         let controls = resolvedQuickControls
+        let agentSessions = resolvedAgentSessions
+        // Busy: the player trades its tall layout for one line so the card fits without scrolling.
+        let otherLines = (privacy.isEmpty ? 0 : 1)
+            + activities.filter { [.timer, .upcomingEvent, .external].contains($0.kind) }.count
+            + (agentSessions.isEmpty ? 0 : AgentGroupLayout(sessions: agentSessions, expandFinished: expandFinishedAgents).lineCount)
+        let condensePlayer = NowTabDensity.condensePlayer(otherLines: otherLines)
 
         VStack(alignment: .leading, spacing: 8) {
             if let openMirror = actions.openMirror {
@@ -134,7 +152,8 @@ struct NowTabView: View {
                         send: actions.send,
                         openApp: actions.openApp,
                         interacted: actions.interacted,
-                        routes: controller?.hub.audioRoutes
+                        routes: controller?.hub.audioRoutes,
+                        condensed: condensePlayer
                     )
                 case let .timer(info):
                     TimerRow(
@@ -169,23 +188,12 @@ struct NowTabView: View {
                 }
             }
 
-            if let agents = controller?.hub.agents, !agents.board.sessions.isEmpty {
-                let ordered = agents.board.sessions.listOrdered
-                VStack(spacing: 8) {
-                    ForEach(ordered.prefix(AgentListLimit.visible)) { session in
-                        AgentRow(session: session,
-                                 onOpen: { actions.interacted(); agents.open(session) },
-                                 onDismiss: { actions.interacted(); agents.dismiss(id: session.id) })
-                        .transition(.opacity.combined(with: .move(edge: .top)))
-                    }
-                    if ordered.count > AgentListLimit.visible {
-                        Text("\(ordered.count - AgentListLimit.visible) more \(ordered.count - AgentListLimit.visible == 1 ? "agent" : "agents")")
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(.white.opacity(0.5))
-                            .frame(maxWidth: .infinity)
-                    }
-                }
-                .animation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.86), value: agents.board.sessions)
+            if !agentSessions.isEmpty {
+                AgentGroupCard(sessions: agentSessions, expandFinished: $expandFinishedAgents,
+                               onOpen: { session in actions.interacted(); controller?.hub.agents.open(session) },
+                               onDismiss: { shown in actions.interacted(); controller?.hub.agents.dismissFinished(shown) },
+                               onInteract: actions.interacted)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
             }
 
             if !hasNowPlaying && urgentEventFirst {
@@ -246,14 +254,15 @@ struct NowTabView: View {
                 .padding(.top, 2)
             }
 
-            if let controller, controller.hub.settings.systemStatsEnabled {
-                SystemStatsStrip(service: controller.hub.systemStats)
+            if let stats = systemStats ?? controller.flatMap({ $0.hub.settings.systemStatsEnabled ? $0.hub.systemStats : nil }) {
+                SystemStatsStrip(service: stats)
                     .padding(.top, 2)
             }
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
         // The in-use row slides in from the top; the card's own spring grows the island to match.
         .animation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.86), value: resolvedPrivacyUsage.isEmpty)
+        .animation(reduceMotion ? nil : .spring(response: 0.38, dampingFraction: 0.86), value: condensePlayer)
         .onAppear {
             controller?.hub.quickControls.refresh()
         }

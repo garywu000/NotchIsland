@@ -7,10 +7,7 @@ import SwiftUI
 // island stays monochrome until something actually wants attention.
 
 extension AgentState {
-    /// Row order in the Now tab: what wants you first, then what is running, then results.
-    var listRank: Int {
-        switch self { case .needsInput: 0; case .working: 1; case .failed: 2; case .done: 3 }
-    }
+    var isFinishedState: Bool { self == .done || self == .failed }
 
     var tint: Color {
         switch self {
@@ -131,13 +128,69 @@ struct AgentCompactView<TrailingAccessory: View>: View {
     private var accessibilityText: String { AgentRow.statusText(session, now: Date()) }
 }
 
-/// One agent in the Now tab, styled like the other activity rows (26 pt badge, 13.5 pt title).
+/// The Now tab's agents: one grouped card (like an inset list) with a 36 pt line per agent and
+/// hairline separators, so several agents cost little height next to the player. Two or more
+/// finished agents fold into one summary line that expands on tap.
+struct AgentGroupCard: View {
+    let sessions: [AgentSession]
+    /// Owned by the Now tab, which also counts the card's lines to decide the player's density.
+    @Binding var expandFinished: Bool
+    let onOpen: (AgentSession) -> Void
+    /// Dismisses finished sessions as shown (the service skips any that restarted since).
+    let onDismiss: ([AgentSession]) -> Void
+    var onInteract: () -> Void = {}
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let layout = AgentGroupLayout(sessions: sessions, expandFinished: expandFinished)
+        VStack(spacing: 0) {
+            ForEach(Array(layout.rows.enumerated()), id: \.element.id) { index, session in
+                if index > 0 { AgentSeparator() }
+                AgentRow(session: session, onOpen: { onOpen(session) }, onDismiss: { onDismiss([session]) })
+                    .transition(.opacity)
+            }
+            if !layout.folded.isEmpty {
+                if !layout.rows.isEmpty { AgentSeparator() }
+                AgentFinishedSummaryRow(sessions: layout.folded,
+                                        onExpand: { onInteract(); expandFinished = true },   // pins a hover-opened island
+                                        onClear: { onDismiss(layout.folded) })
+                    .transition(.opacity)
+            }
+            if layout.hiddenCount > 0 {
+                AgentSeparator(centered: true)
+                Text("\(layout.hiddenCount) more \(layout.hiddenCount == 1 ? "agent" : "agents")")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.5))
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 26)
+            }
+        }
+        .padding(.horizontal, 4)
+        .padding(.vertical, 4)
+        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(.white.opacity(0.06)))
+        .animation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.86), value: layout)
+        .onChange(of: sessions.contains { $0.state.isFinishedState }) { _, anyFinished in
+            if !anyFinished { expandFinished = false }   // fold again once the results are gone
+        }
+    }
+}
+
+private struct AgentSeparator: View {
+    /// Above the centred "more" footer the hairline is symmetric; between rows it starts past the badge.
+    var centered = false
+    var body: some View {
+        Rectangle().fill(.white.opacity(0.08)).frame(height: 0.5)
+            .padding(.leading, centered ? 8 : 42).padding(.trailing, 8)
+    }
+}
+
+/// One agent line: glyph badge, project, the agent's name (or what it needs), then elapsed time,
+/// a result mark or the Respond button. The whole line opens the agent's terminal or app.
 struct AgentRow: View {
     let session: AgentSession
     let onOpen: () -> Void
     let onDismiss: () -> Void
     @State private var hovered = false
-    @State private var openHovered = false
 
     static func statusText(_ s: AgentSession, now: Date) -> String {
         switch s.state {
@@ -147,75 +200,167 @@ struct AgentRow: View {
         }
     }
 
+    private var urgent: Bool { session.state == .needsInput }
+    private var title: String { session.project.isEmpty ? session.displayName : session.project }
+    private var secondary: String {
+        if urgent { return session.detail ?? "Waiting for you" }
+        return session.project.isEmpty ? "" : session.displayName
+    }
+
     var body: some View {
-        HStack(spacing: 10) {
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(session.state == .working ? Color.white.opacity(0.10) : session.state.tint.opacity(0.18))
-                .frame(width: 26, height: 26)
-                .overlay {
-                    Image(systemName: session.symbol)
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(session.state == .working ? Color.white.opacity(0.9) : session.state.tint)
-                }
-                .accessibilityHidden(true)
-
-            VStack(alignment: .leading, spacing: 1) {
-                Text(session.project.isEmpty ? session.displayName : session.project)
-                    .font(.system(size: 13.5, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                Group {
-                    if session.state == .working {
-                        TimelineView(AgentElapsedSchedule(since: session.startedAt)) { context in
-                            Text(Self.statusText(session, now: context.date))
-                        }
-                    } else {
-                        Text(Self.statusText(session, now: .now))   // static: nothing counts
+        Button(action: onOpen) {
+            HStack(spacing: 8) {
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(session.state == .working ? Color.white.opacity(0.10) : session.state.tint.opacity(0.18))
+                    .frame(width: 22, height: 22)
+                    .overlay {
+                        Image(systemName: session.symbol)
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(session.state == .working ? Color.white.opacity(0.9) : session.state.tint)
                     }
+                    .padding(.trailing, 2)
+                Text(title)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .truncationMode(.middle)
+                    .layoutPriority(1)
+                if !secondary.isEmpty {
+                    Text(secondary)
+                        .font(.system(size: 12))
+                        .foregroundStyle(urgent ? Color.orange.opacity(0.9) : .white.opacity(0.5))
+                        .truncationMode(.tail)
                 }
-                .font(.system(size: 11.5))
-                .monospacedDigit()
-                .foregroundStyle(.white.opacity(0.62))
-                .lineLimit(1)
-                .contentTransition(.numericText())
+                Spacer(minLength: 6)
+                trailing
             }
-            Spacer(minLength: 8)
+            .lineLimit(1)
+            .padding(.horizontal, 8)
+            .frame(height: 36)
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.white.opacity(hovered ? 0.06 : 0)))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(IslandPressButtonStyle())
+        .onHover { h in withAnimation(.easeOut(duration: 0.15)) { hovered = h } }
+        .accessibilityLabel(session.project.isEmpty ? session.displayName : "\(session.project), \(session.displayName)")
+        .accessibilityValue(accessibilityState)
+        .accessibilityHint(urgent ? "Opens \(session.displayName) to respond" : "Opens \(session.displayName)")
+    }
 
-            if hovered && (session.state == .done || session.state == .failed) {
-                Button(action: onDismiss) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 9, weight: .bold))
-                        .foregroundStyle(.white.opacity(0.55))
-                        .frame(width: 22, height: 22)
-                        .background(Circle().fill(.white.opacity(0.08)))
+    private var accessibilityState: String {
+        switch session.state {
+        case .working: "Working, \(AgentFormat.elapsed(max(0, Date().timeIntervalSince(session.startedAt))))"
+        case .needsInput: session.detail ?? "Waiting for you"
+        case .done, .failed: AgentFormat.finished(session)
+        }
+    }
+
+    /// "1m 32s" for a success (the green check says done), "Failed · 2m" for a failure.
+    private var resultText: String {
+        let text = AgentFormat.finished(session)
+        if session.state == .done, text.hasPrefix("Done \u{00B7} ") { return String(text.dropFirst(7)) }
+        return text
+    }
+
+    @ViewBuilder private var trailing: some View {
+        switch session.state {
+        case .working:
+            AgentElapsedLabel(since: session.startedAt, size: 12, opacity: 0.62)
+                .fixedSize()
+        case .needsInput:
+            Text("Respond")
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(Color.orange)
+                .padding(.horizontal, 10)
+                .frame(height: 22)
+                .background(Capsule().fill(Color.orange.opacity(hovered ? 0.32 : 0.22)))
+                .fixedSize()
+        case .done, .failed:
+            HStack(spacing: 6) {
+                Text(resultText)
+                    .font(.system(size: 12))
+                    .monospacedDigit()
+                    .foregroundStyle(.white.opacity(0.5))
+                if hovered {
+                    Button(action: onDismiss) {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 8.5, weight: .bold))
+                            .foregroundStyle(.white.opacity(0.6))
+                            .frame(width: 18, height: 18)
+                            .background(Circle().fill(.white.opacity(0.12)))
+                    }
+                    .buttonStyle(IslandPressButtonStyle())
+                    .accessibilityLabel("Dismiss")
+                } else {
+                    Image(systemName: session.state == .done ? "checkmark.circle.fill" : "xmark.circle.fill")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(session.state.tint)
+                        .frame(width: 18, height: 18)
+                        .accessibilityHidden(true)
                 }
-                .buttonStyle(IslandPressButtonStyle())
-                .transition(.opacity)
-                .accessibilityLabel("Dismiss")
             }
-            Button(action: onOpen) {
-                let urgent = session.state == .needsInput
-                Text(urgent ? "Respond" : "Open")
+            .fixedSize()
+        }
+    }
+}
+
+/// Two or more finished agents as one line: "2 finished" with their projects; tap to list them.
+struct AgentFinishedSummaryRow: View {
+    let sessions: [AgentSession]
+    let onExpand: () -> Void
+    let onClear: () -> Void
+    @State private var hovered = false
+
+    private var failedCount: Int { sessions.filter { $0.state == .failed }.count }
+    private var names: String {
+        sessions.map { $0.project.isEmpty ? $0.displayName : $0.project }.joined(separator: ", ")
+    }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Button(action: onExpand) {
+                HStack(spacing: 8) {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill((failedCount > 0 ? Color.red : .green).opacity(0.18))
+                        .frame(width: 22, height: 22)
+                        .overlay {
+                            Image(systemName: failedCount > 0 ? "exclamationmark" : "checkmark")
+                                .font(.system(size: 10.5, weight: .bold))
+                                .foregroundStyle(failedCount > 0 ? Color.red : .green)
+                        }
+                        .padding(.trailing, 2)
+                    Text("\(sessions.count) finished")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .layoutPriority(1)
+                    Text(failedCount > 0 ? "\(failedCount) failed · \(names)" : names)
+                        .font(.system(size: 12))
+                        .foregroundStyle(.white.opacity(0.5))
+                        .truncationMode(.tail)
+                    Spacer(minLength: 6)
+                }
+                .lineLimit(1)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(sessions.count) agents finished: \(names)")
+            .accessibilityHint("Shows each agent")
+
+            Button(action: onClear) {
+                Text("Clear")
                     .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(urgent ? Color.orange : .white)
+                    .foregroundStyle(.white.opacity(0.85))
                     .padding(.horizontal, 10)
-                    .frame(minWidth: 66)
-                    .frame(height: 24)
-                    .background(Capsule().fill(urgent ? Color.orange.opacity(openHovered ? 0.32 : 0.22)
-                                                      : Color.white.opacity(openHovered ? 0.22 : 0.14)))
+                    .frame(height: 22)
+                    .background(Capsule().fill(.white.opacity(hovered ? 0.18 : 0.12)))
                     .contentShape(Capsule())
             }
             .buttonStyle(IslandPressButtonStyle())
-            .onHover { openHovered = $0 }
-            .accessibilityLabel(session.state == .needsInput ? "Respond to \(session.displayName)" : "Open \(session.displayName)")
+            .accessibilityLabel("Clear finished agents")
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 9)
-        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(.white.opacity(0.06)))
-        .contentShape(Rectangle())
+        .padding(.horizontal, 8)
+        .frame(height: 36)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.white.opacity(hovered ? 0.06 : 0)))
         .onHover { h in withAnimation(.easeOut(duration: 0.15)) { hovered = h } }
-        .accessibilityElement(children: .contain)
     }
 }
 
@@ -266,12 +411,6 @@ struct AgentFinishedRow: View {
     }
 }
 
-extension Array where Element == AgentSession {
-    var listOrdered: [AgentSession] {
-        sorted { ($0.state.listRank, $1.updatedAt) < ($1.state.listRank, $0.updatedAt) }
-    }
-}
-
 /// Ticks only when the elapsed label can change: every second for the first minute, then on each
 /// minute boundary measured from the start.
 struct AgentElapsedSchedule: TimelineSchedule {
@@ -291,7 +430,3 @@ struct AgentElapsedSchedule: TimelineSchedule {
         }
     }
 }
-
-/// The Now tab lists at most this many agents (most urgent first), then a quiet "N more" line,
-/// so Quick Controls and the stats strip are never pushed out of the capped card.
-enum AgentListLimit { static let visible = 3 }

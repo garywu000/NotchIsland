@@ -38,6 +38,20 @@ public final class AgentService {
         publish()
     }
 
+    /// Dismisses finished agents as they were shown. A session that started a new run (or finished
+    /// again) since the user saw it is left alone, so a quick Clear never removes live work.
+    public func dismissFinished(_ shown: [AgentSession]) {
+        var changed = false
+        for seen in shown {
+            guard let current = board.sessions.first(where: { $0.id == seen.id }),
+                  current.state == .done || current.state == .failed,
+                  current.state == seen.state, current.finishedAt == seen.finishedAt else { continue }
+            board.remove(id: seen.id)
+            changed = true
+        }
+        if changed { publish() }
+    }
+
     public func expire() {
         board.expire(now: now())
         publish()
