@@ -286,18 +286,27 @@ struct ExternalActivityCompactView<TrailingAccessory: View>: View {
                 .font(.system(size: 13.5, weight: .semibold))
                 .foregroundStyle(.white.opacity(0.92))
         } trailing: { hasAccessory in
-            ExternalCompactIndicator(
-                state: info.state,
-                progress: info.progress,
-                size: hasAccessory ? 13 : 15,
-                lineWidth: hasAccessory ? 1.75 : 2
-            )
+            // Timed activities mirror the glyph on the left: same size, weight and colour (user request).
+            if info.state == .running, info.endsAt != nil {
+                RemainingLabel(endsAt: info.endsAt, size: hasAccessory ? 11.5 : 13)
+            } else {
+                ExternalCompactIndicator(
+                    state: info.state,
+                    progress: info.progress,
+                    size: hasAccessory ? 13 : 15,
+                    lineWidth: hasAccessory ? 1.75 : 2
+                )
+            }
         } singleWing: {
             HStack(spacing: 4) {
                 Image(systemName: resolvedSymbol)
                     .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(.white.opacity(0.92))
-                ExternalCompactIndicator(state: info.state, progress: info.progress, size: 12, lineWidth: 1.75)
+                if info.state == .running, info.endsAt != nil {
+                    RemainingLabel(endsAt: info.endsAt, size: 11.5)
+                } else {
+                    ExternalCompactIndicator(state: info.state, progress: info.progress, size: 12, lineWidth: 1.75)
+                }
             }
         } chin: {
             HStack(spacing: 5) {
@@ -309,7 +318,11 @@ struct ExternalActivityCompactView<TrailingAccessory: View>: View {
                     .foregroundStyle(.white)
                     .lineLimit(1)
                     .truncationMode(.tail)
-                ExternalCompactIndicator(state: info.state, progress: info.progress, size: 12, lineWidth: 1.75)
+                if info.state == .running, info.endsAt != nil {
+                    RemainingLabel(endsAt: info.endsAt, size: 11.5, opacity: 0.6)
+                } else {
+                    ExternalCompactIndicator(state: info.state, progress: info.progress, size: 12, lineWidth: 1.75)
+                }
             }
             .padding(.horizontal, 6)
         } trailingAccessory: {
@@ -495,23 +508,38 @@ private struct ExternalCompactIndicator: View {
                 }
                 .frame(width: size, height: size)
             } else {
-                ZStack {
-                    Circle()
-                        .stroke(.white.opacity(0.18), lineWidth: lineWidth)
-                    Circle()
-                        .trim(from: 0, to: 0.30)
-                        .stroke(.white.opacity(0.92), style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
-                        .rotationEffect(.degrees(spinning ? 360 : 0))
-                }
-                .frame(width: size, height: size)
-                .onAppear {
-                    guard !reduceMotion else { return }
-                    spinning = false
-                    withAnimation(.linear(duration: 0.95).repeatForever(autoreverses: false)) {
-                        spinning = true
+                // Indeterminate: a small dot that slowly breathes, instead of an endless spinner (user:
+                // "the forever looping circle is distracting"). Static under Reduce Motion.
+                Circle()
+                    .fill(.white)
+                    .frame(width: size * 0.42, height: size * 0.42)
+                    .opacity(reduceMotion ? 0.8 : (spinning ? 0.85 : 0.35))
+                    .frame(width: size, height: size)
+                    .onAppear {
+                        guard !reduceMotion else { return }
+                        spinning = false
+                        withAnimation(.easeInOut(duration: 1.6).repeatForever(autoreverses: true)) { spinning = true }
                     }
-                }
             }
+        }
+    }
+}
+
+/// Time left for a timed activity ("42m"), refreshed every 15 s, in the glyph's own style.
+private struct RemainingLabel: View {
+    let endsAt: Date?
+    let size: CGFloat
+    var opacity: Double = 0.92
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 15)) { context in
+            Text(ExternalActivity.compactRemaining(until: endsAt, now: context.date) ?? "")
+                .font(.system(size: size, weight: .semibold))
+                .monospacedDigit()
+                .foregroundStyle(.white.opacity(opacity))
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+                .contentTransition(.numericText(countsDown: true))
         }
     }
 }

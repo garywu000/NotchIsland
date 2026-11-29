@@ -311,7 +311,8 @@ public final class QuickControlsService {
         releaseRetryAt = nil
         releaseRetryCount = 0
         if awake.start(minutes: max(0, minutes)) {
-            activityAPI.postInternal(.init(id: "keep-awake", title: "Keep Awake", subtitle: awakeDetail, symbol: "cup.and.saucer.fill"))
+            activityAPI.postInternal(.init(id: "keep-awake", title: "Keep Awake", subtitle: awakeDetail, symbol: "cup.and.saucer.fill",
+                                           endsAt: awake.deadline))
             scheduleExpiry()
         } else { recordError(.keepAwake, "Could not prevent display sleep") }
         refresh()

@@ -34,10 +34,23 @@ public struct ExternalActivity: Identifiable, Hashable, Sendable, Codable {
     public var updated: Date
     /// Local activities remain visible until their owning service removes them.
     public var isInternal: Bool?
+    /// Timed local activities (Keep Awake): the compact island shows the time left instead of a spinner.
+    public var endsAt: Date?
     public init(id: String, title: String, subtitle: String? = nil, symbol: String = "bolt.fill", progress: Double? = nil,
-                state: State = .running, openURL: URL? = nil, updated: Date = Date(), isInternal: Bool? = nil) {
+                state: State = .running, openURL: URL? = nil, updated: Date = Date(), isInternal: Bool? = nil,
+                endsAt: Date? = nil) {
         self.id = id; self.title = title; self.subtitle = subtitle; self.symbol = symbol; self.progress = progress
         self.state = state; self.openURL = openURL; self.updated = updated; self.isInternal = isInternal
+        self.endsAt = endsAt
+    }
+
+    /// Compact time left: "42m", "1:05", "2h"; nil when not timed. Rounds up so "1m" shows until the end.
+    public static func compactRemaining(until end: Date?, now: Date) -> String? {
+        guard let end else { return nil }
+        let minutes = max(0, Int((end.timeIntervalSince(now) / 60).rounded(.up)))
+        if minutes < 60 { return "\(minutes)m" }
+        let h = minutes / 60, m = minutes % 60
+        return m == 0 ? "\(h)h" : "\(h):" + (m < 10 ? "0\(m)" : "\(m)")
     }
 }
 

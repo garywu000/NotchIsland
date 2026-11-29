@@ -115,3 +115,12 @@ import Testing
     let normal = IslandLayout.spec(for: .compact, geometry: g, compactStyle: .wings(leading: 44, trailing: 44))
     #expect(normal.earRadius == 8)
 }
+
+@Test func compactRemainingMirrorsKeepAwakeTime() {
+    let now = Date(timeIntervalSince1970: 0)
+    #expect(ExternalActivity.compactRemaining(until: nil, now: now) == nil)
+    #expect(ExternalActivity.compactRemaining(until: now.addingTimeInterval(42 * 60 - 10), now: now) == "42m")
+    #expect(ExternalActivity.compactRemaining(until: now.addingTimeInterval(65 * 60), now: now) == "1:05")
+    #expect(ExternalActivity.compactRemaining(until: now.addingTimeInterval(120 * 60), now: now) == "2h")
+    #expect(ExternalActivity.compactRemaining(until: now.addingTimeInterval(-5), now: now) == "0m")
+}
