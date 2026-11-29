@@ -33,14 +33,12 @@ When nothing is happening, NotchIsland is invisible. When something is, it grows
 
 ### Live in the notch
 
-| | |
-|---|---|
-| 🎵 **Now Playing** | Artwork and a live waveform for any browser or music app. Expand it for an Apple-style player with scrubbing and AirPlay. |
-| ⏱️ **Timers** | Start one from the island or by voice: *"Hey Siri, set a 5 minute Notch Island timer."* The notch glows while Siri listens. |
-| 📅 **Next meeting** | *"Starts in 2 min · Join"*, one click into Zoom, Meet, Teams, Webex or a Slack huddle. |
-| 🤖 **Coding agents** | Claude Code and Codex show *working 12m*, *waiting for approval* or *Tests passed ✓*, so you can look away. |
-| 🎙️ **Privacy indicator** | Names the app using your mic, camera or screen recording. |
-| ☕ **Keep Awake** | Stops your Mac from sleeping, with the time left in view. |
+- 🎵 **Now Playing** — Artwork and a live waveform for any browser or music app. Expand it for an Apple-style player with scrubbing and AirPlay.
+- ⏱️ **Timers** — Start one from the island or by voice: *"Hey Siri, set a 5 minute Notch Island timer."* The notch glows while Siri listens.
+- 📅 **Next meeting** — *"Starts in 2 min · Join"*, one click into Zoom, Meet, Teams, Webex or a Slack huddle.
+- 🤖 **Coding agents** — Claude Code and Codex show *working 12m*, *waiting for approval* or *Tests passed ✓*, so you can look away.
+- 🎙️ **Privacy indicator** — Names the app using your mic, camera or screen recording.
+- ☕ **Keep Awake** — Stops your Mac from sleeping, with the time left in view.
 
 ### Pop-ups that bloom and settle back
 
@@ -48,15 +46,13 @@ Volume and brightness (replacing the system HUD) · charging and low battery · 
 
 ### Tools, one hover away
 
-| | |
-|---|---|
-| 🗂️ **Menu bar tray** | Every status icon hidden behind the notch, back within reach. Tuck away the ones you don't need; they all return on quit. |
-| 📥 **Shelf** | Drop files, images, text or links on the notch. Drag them out later, several at once, or AirDrop them. |
-| 📋 **Clipboard history** | Your last 30 copies, with pins. Password-manager items are never saved. |
-| 📸 **Screenshot inbox** | New screenshots are ready to drag. The ones you don't keep go to the Trash after a week. |
-| 🪞 **Camera mirror + Notes** | Check how you look, or read a teleprompter right under the lens. Hidden from screen recordings. |
-| 🔊 **Per-app volume** | Turn down one app without touching the rest. |
-| 🌗 **Quick controls** | Focus, Dark Mode, Mute Mic. Plus CPU, memory, network and battery stats on hover. |
+- 🗂️ **Menu bar tray** — Every status icon hidden behind the notch, back within reach. Tuck away the ones you don't need; they all return on quit.
+- 📥 **Shelf** — Drop files, images, text or links on the notch. Drag them out later, several at once, or AirDrop them.
+- 📋 **Clipboard history** — Your last 30 copies, with pins. Password-manager items are never saved.
+- 📸 **Screenshot inbox** — New screenshots are ready to drag. The ones you don't keep go to the Trash after a week.
+- 🪞 **Camera mirror + Notes** — Check how you look, or read a teleprompter right under the lens. Hidden from screen recordings.
+- 🔊 **Per-app volume** — Turn down one app without touching the rest.
+- 🌗 **Quick controls** — Focus, Dark Mode, Mute Mic. Plus CPU, memory, network and battery stats on hover.
 
 Press **⌥⌘N** to toggle the island from anywhere and **⌥⌘M** for the mirror. Hover to peek, click to pin it open.
 
