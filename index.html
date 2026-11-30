@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>NotchIsland · A live island for the MacBook Pro notch</title>
+<meta name="description" content="NotchIsland turns the MacBook Pro camera notch into a live island for music, timers, meetings, system pop-ups and the menu bar icons macOS hides. Native, open source, on-device.">
+<meta name="theme-color" content="#000000">
+<meta property="og:title" content="NotchIsland · A live island for the MacBook Pro notch">
+<meta property="og:description" content="Music, timers, meetings and hidden menu bar icons, built into the notch. Native Swift, open source.">
+<meta property="og:type" content="website">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23000'/%3E%3Crect x='8' y='12' width='48' height='40' rx='9' fill='none' stroke='%23fff' stroke-width='4'/%3E%3Cpath d='M22 12h20v5a5 5 0 0 1-5 5H27a5 5 0 0 1-5-5z' fill='%23fff'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#get">Skip to install</a>
+<div class="scrim" aria-hidden="true"></div>
+
+<!-- The page's own island: navigation, install link, and live reactions to what you do on this page. -->
+<nav id="page-island" class="island pill" aria-label="NotchIsland"></nav>
+
+<main>
+  <section class="hero" id="top">
+    <div class="hero-copy">
+      <p class="eyebrow">MacBook Pro · macOS 27 · Open source</p>
+      <h1>Put the notch<br><span class="quiet">to work.</span></h1>
+      <p class="lede">Now Playing, timers, meetings, system HUDs and hidden menu bar icons, built into the notch. Invisible when idle.</p>
+      <div class="cta-row">
+        <a class="btn primary" href="https://github.com/garywu000/NotchIsland">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.33c-2.23.48-2.7-1.07-2.7-1.07-.36-.92-.89-1.17-.89-1.17-.73-.5.06-.49.06-.49.8.06 1.23.83 1.23.83.72 1.22 1.88.87 2.34.66.07-.52.28-.87.5-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.07-1.87 3.75-3.66 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8 8 0 0 0 8 0Z"/></svg>
+          Get on GitHub
+        </a>
+        <div class="cmd" data-copy="git clone https://github.com/garywu000/NotchIsland && cd NotchIsland && make install">
+          <span class="prompt" aria-hidden="true">$</span><code>git clone https://github.com/garywu000/NotchIsland &amp;&amp; cd NotchIsland &amp;&amp; make install</code><button type="button" class="copy-label" aria-label="Copy the install command">Copy</button>
+        </div>
+      </div>
+      <p class="fine">Free · GPL-3.0 · Builds from source with Xcode 27 · No notarized download yet</p>
+    </div>
+
+    <div class="laptop-wrap">
+      <div class="laptop" id="laptop">
+        <div class="lid">
+          <div class="screen">
+            <div class="wall" aria-hidden="true"></div>
+            <div class="menubar" aria-hidden="true">
+              <div class="mb-left"><strong>Finder</strong><span>File</span><span>Edit</span><span>View</span><span>Go</span></div>
+              <div class="mb-right"><svg class="mb-svg" viewBox="0 0 24 16"><path d="M2 6a14 14 0 0 1 20 0M5.5 9.2a9 9 0 0 1 13 0M9 12.3a4 4 0 0 1 6 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><svg class="mb-svg bat" viewBox="0 0 30 16"><rect x="1" y="2" width="24" height="12" rx="3.5" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="3.5" y="4.5" width="15" height="7" rx="1.6" fill="currentColor"/><path d="M27 6v4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><span id="mb-clock">9:41</span></div>
+            </div>
+            <div class="island notch" id="hero-island" aria-hidden="true"></div>
+          </div>
+        </div>
+        <div class="base" aria-hidden="true"><span></span></div>
+      </div>
+      <div class="chips" role="group" aria-label="Show a live activity in the notch">
+        <button type="button" data-demo="music" class="on">Music</button>
+        <button type="button" data-demo="airpods">AirPods</button>
+        <button type="button" data-demo="meeting">Meeting</button>
+        <button type="button" data-demo="agent">Agent</button>
+        <button type="button" data-demo="timer">Timer</button>
+        <button type="button" data-demo="copied">⌘C</button>
+      </div>
+    </div>
+  </section>
+
+  <section class="story" id="story" aria-label="How it behaves">
+    <div class="story-stage">
+      <div class="strip" aria-hidden="true">
+        <div class="strip-bar">
+          <div class="strip-menu"><span><strong>Finder</strong>File&nbsp;&nbsp;Edit&nbsp;&nbsp;View</span><span class="strip-clock" id="strip-clock">9:41</span></div>
+        </div>
+        <div class="island notch" id="story-island"></div>
+      </div>
+      <div class="story-text">
+        <article class="step"><p class="kicker">Idle</p><h2>Invisible when nothing is happening.</h2><p>When your Mac is quiet, it's just the notch.</p></article>
+        <article class="step"><p class="kicker">Now Playing</p><h2>Wrapped around the camera.</h2><p>Artwork on the left, a live waveform on the right. Music apps and browsers.</p></article>
+        <article class="step"><p class="kicker">Expanded</p><h2>Hover to open the full player.</h2><p>Scrub, skip and switch AirPlay output. Every transition can be interrupted mid-motion.</p></article>
+        <article class="step"><p class="kicker">System pop-ups</p><h2>Volume, brightness and AirPods, redone.</h2><p>They grow out of the notch and tuck back in, instead of covering the middle of your screen.</p></article>
+        <article class="step"><p class="kicker">Calendar</p><h2>Your next meeting, one click to join.</h2><p>Shows up an hour before, with Join for Zoom, Meet, Teams, Webex and Slack.</p></article>
+        <article class="step"><p class="kicker">Agents and scripts</p><h2>Progress from your terminal, live.</h2><p>Hooks for Claude Code and Codex, plus a local CLI for any build or script.</p></article>
+      </div>
+      <div class="story-progress" role="group" aria-label="Jump to a step">
+        <button type="button" aria-label="Idle"></button><button type="button" aria-label="Now Playing"></button><button type="button" aria-label="Expanded"></button><button type="button" aria-label="System pop-ups"></button><button type="button" aria-label="Calendar"></button><button type="button" aria-label="Agents and scripts"></button>
+      </div>
+    </div>
+  </section>
+
+  <section class="features" id="features">
+    <header class="sec-head left reveal">
+      <p class="eyebrow">Expanded tools</p>
+      <h2>Everything behind the notch,<br><span class="quiet">one hover away.</span></h2>
+    </header>
+    <div class="bento">
+      <article class="card wide reveal">
+        <div class="viz tray" aria-hidden="true">
+          <div class="tray-bar"><span class="tray-menu"><b>Finder</b>File&nbsp;&nbsp;Edit&nbsp;&nbsp;View</span><div class="tray-notch"></div>
+            <div class="tray-icons">
+              <svg viewBox="0 0 24 24"><path d="M7 7l10 10-5 4V3l5 4L7 17"/></svg>
+              <svg viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
+              <svg viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg>
+              <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg>
+              <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="6" rx="3"/><rect x="3" y="13" width="18" height="6" rx="3"/><circle cx="8" cy="8" r="1.5"/><circle cx="16" cy="16" r="1.5"/></svg>
+              <svg viewBox="0 0 24 24"><path d="M4 12h3l3-7 4 14 3-7h3"/></svg>
+            </div>
+          </div>
+        </div>
+        <h3>Menu bar tray</h3><p>Reach every status icon the notch hides, and tuck away the ones you rarely use.</p>
+      </article>
+      <article class="card reveal">
+        <div class="viz shelf" aria-hidden="true">
+          <div class="shelf-drawer">
+            <div class="doc d1"><i></i><span>Q4-deck.pdf</span></div>
+            <div class="doc d2 img"><i></i><span>hero.png</span></div>
+            <div class="doc d3"><i></i><span>assets.zip</span></div>
+          </div>
+        </div>
+        <h3>Shelf</h3><p>Drop files, links or images on the notch. Drag them out into any app.</p>
+      </article>
+      <article class="card reveal">
+        <div class="viz clip" aria-hidden="true"><div class="clip-list">
+          <span><b>ssh build@staging-02</b><em>2m</em></span><span><b>Release notes, v0.9</b><em>9m</em></span><span><b>#0A84FF</b><em>14m</em></span><span><b>notchisland run -- make test</b><em>1h</em></span><span><b>Board meeting agenda</b><em>2h</em></span>
+          <span><b>ssh build@staging-02</b><em>2m</em></span><span><b>Release notes, v0.9</b><em>9m</em></span><span><b>#0A84FF</b><em>14m</em></span><span><b>notchisland run -- make test</b><em>1h</em></span><span><b>Board meeting agenda</b><em>2h</em></span>
+        </div></div>
+        <h3>Clipboard history</h3><p>Your last 30 copies, with pins. Skips concealed items and apps you exclude.</p>
+      </article>
+      <article class="card reveal">
+        <div class="viz prompter" aria-hidden="true"><div class="prompter-notch"><div class="lens"></div></div><div class="prompter-mask"><div class="prompter-text"><p>Thanks for joining, everyone.</p><p>Three updates today.</p><p>First, the launch date.</p><p>Second, the beta numbers.</p><p>Third, what we need from you.</p><p>Thanks for joining, everyone.</p><p>Three updates today.</p><p>First, the launch date.</p><p>Second, the beta numbers.</p><p>Third, what we need from you.</p></div></div></div>
+        <h3>Camera Notes</h3><p>A teleprompter right under the lens, hidden from screen recordings.</p>
+      </article>
+      <article class="card reveal">
+        <div class="viz mixer" aria-hidden="true">
+          <div class="ch"><span>Music</span><i style="--a:.82;--d:0s"><b></b></i></div>
+          <div class="ch"><span>Browser</span><i style="--a:.35;--d:-1.4s"><b></b></i></div>
+          <div class="ch"><span>Video call</span><i style="--a:.64;--d:-2.6s"><b></b></i></div>
+        </div>
+        <h3>Per-app volume</h3><p>Turn one app down without touching the rest.</p>
+      </article>
+      <article class="card full reveal">
+        <div class="viz stats" aria-hidden="true">
+          <div class="stat"><small>CPU</small><b id="st-cpu">12%</b><svg viewBox="0 0 120 32" preserveAspectRatio="none"><path id="sp-cpu" fill="none" stroke="currentColor" stroke-width="1.4"/></svg></div>
+          <div class="stat"><small>Memory</small><b id="st-mem">61%</b><svg viewBox="0 0 120 32" preserveAspectRatio="none"><path id="sp-mem" fill="none" stroke="currentColor" stroke-width="1.4"/></svg></div>
+          <div class="stat"><small>Network</small><b id="st-net">2.4 MB/s</b><svg viewBox="0 0 120 32" preserveAspectRatio="none"><path id="sp-net" fill="none" stroke="currentColor" stroke-width="1.4"/></svg></div>
+        </div>
+        <h3>System monitor</h3><p>CPU, memory and network at a glance, without keeping Activity Monitor open.</p>
+      </article>
+    </div>
+  </section>
+
+  <section class="play" id="try">
+    <header class="sec-head reveal">
+      <p class="eyebrow">Live preview</p>
+      <h2>Try it on this page.</h2>
+      <p class="sub">The island at the top of this window works like the app. Press a key below, copy text with <kbd>⌘C</kbd>, or toggle <kbd>Caps Lock</kbd>.</p>
+    </header>
+    <div class="deck reveal">
+      <div class="keys" role="group" aria-label="Keys that show pop-ups in the page island">
+        <button type="button" class="key" data-key="bright-down" aria-label="Brightness down"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M12 4.5v1.6M12 17.9v1.6M4.5 12h1.6M17.9 12h1.6"/></svg><span>F1</span></button>
+        <button type="button" class="key" data-key="bright-up" aria-label="Brightness up"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.6"/><path d="M12 3v2.4M12 18.6V21M3 12h2.4M18.6 12H21M5.6 5.6l1.7 1.7M16.7 16.7l1.7 1.7M5.6 18.4l1.7-1.7M16.7 7.3l1.7-1.7"/></svg><span>F2</span></button>
+        <button type="button" class="key" data-key="vol-down" aria-label="Volume down"><svg viewBox="0 0 24 24"><path class="fill" d="M4 9.5h3.2L11.5 6v12l-4.3-3.5H4z"/><path d="M15 10a3 3 0 0 1 0 4"/></svg><span>F11</span></button>
+        <button type="button" class="key" data-key="vol-up" aria-label="Volume up"><svg viewBox="0 0 24 24"><path class="fill" d="M4 9.5h3.2L11.5 6v12l-4.3-3.5H4z"/><path d="M15 10a3 3 0 0 1 0 4M17.6 7.6a6.4 6.4 0 0 1 0 8.8"/></svg><span>F12</span></button>
+        <button type="button" class="key wide-key" data-key="caps"><span class="caps-dot"></span><span>caps lock</span></button>
+        <button type="button" class="key" data-key="copy" aria-label="Copy the install command"><b>⌘C</b><span>copy</span></button>
+      </div>
+    </div>
+  </section>
+
+  <section class="get" id="get">
+    <div class="reveal">
+      <h2>Build it in one command.</h2>
+      <div class="cta-row center">
+        <a class="btn primary" href="https://github.com/garywu000/NotchIsland">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.33c-2.23.48-2.7-1.07-2.7-1.07-.36-.92-.89-1.17-.89-1.17-.73-.5.06-.49.06-.49.8.06 1.23.83 1.23.83.72 1.22 1.88.87 2.34.66.07-.52.28-.87.5-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.07-1.87 3.75-3.66 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8 8 0 0 0 8 0Z"/></svg>
+          View on GitHub
+        </a>
+        <div class="cmd" data-copy="git clone https://github.com/garywu000/NotchIsland && cd NotchIsland && make install">
+          <span class="prompt" aria-hidden="true">$</span><code>git clone https://github.com/garywu000/NotchIsland &amp;&amp; cd NotchIsland &amp;&amp; make install</code><button type="button" class="copy-label" aria-label="Copy the install command">Copy</button>
+        </div>
+      </div>
+      <p class="fine">macOS 27 · MacBook Pro with a notch · Xcode 27 · No notarized download yet</p>
+    </div>
+    <ul class="specs reveal">
+      <li><b>Zero network requests</b><span>Everything runs on your Mac. No accounts, no telemetry.</span></li>
+      <li><b>Permissions on demand</b><span>Each one is asked for only when you turn on the feature that needs it.</span></li>
+      <li><b>Native Swift 6</b><span>SwiftUI and AppKit, open source under GPL-3.0.</span></li>
+    </ul>
+  </section>
+</main>
+
+<footer>
+  <span>NotchIsland · <a href="https://github.com/garywu000/NotchIsland">GitHub</a> · <a href="https://github.com/garywu000/NotchIsland/blob/main/docs/ACTIVITY-API.md">Activity API</a> · <a href="https://github.com/garywu000/NotchIsland/blob/main/LICENSE">GPL-3.0</a></span>
+  <span class="legal">Not affiliated with Apple Inc. MacBook Pro and Dynamic Island are trademarks of Apple Inc.</span>
+</footer>
+
+<script src="app.js"></script>
+</body>
+</html>
