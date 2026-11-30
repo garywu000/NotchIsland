@@ -155,7 +155,7 @@
 
   function layoutHero() {
     const w = laptop.querySelector('.screen').clientWidth;
-    const s = clamp(w * 0.21 / N, 0.3, 1.25);
+    const s = clamp(w * 0.15 / N, 0.3, 1.25);
     hero.el.style.setProperty('--s', s);
     laptop.style.setProperty('--mbh', (B * s) + 'px');
   }
@@ -296,7 +296,7 @@
     const ctx = document.createElement('canvas').getContext('2d');
     return (t) => { ctx.font = '600 13px -apple-system, BlinkMacSystemFont, system-ui, sans-serif'; return Math.ceil(ctx.measureText(t).width); };
   })();
-  const sectionLabel = { top: 'NotchIsland', story: 'Overview', features: 'Tools', try: 'Try it', get: 'Install' };
+  const sectionLabel = { top: 'NotchIsland', story: 'Overview', features: 'Tools', all: 'Everything', try: 'Simulator', get: 'Install' };
   let label = 'NotchIsland', menuOpen = false, popTimer = 0, scrollP = 0;
   const P = {
     idle: () => ({
@@ -323,13 +323,14 @@
   };
   const idle = () => { if (!menuOpen) page.set(P.idle()); };
   function pop(state, ms = 1500) {
-    if (menuOpen) return null;
+    if (menuOpen || simOpen()) return null;
     clearTimeout(popTimer);
     const layer = page.set(state);
     popTimer = setTimeout(idle, ms);
     return layer;
   }
   function setMenu(open) {
+    if (open && simOpen()) return;
     if (open === menuOpen) return;
     menuOpen = open;
     pageEl.classList.toggle('open', open);
@@ -360,18 +361,20 @@
   document.addEventListener('pointerdown', (e) => { if (menuOpen && !pageEl.contains(e.target)) setMenu(false); });
 
   // Real events on this page → pop-ups in its island.
-  document.addEventListener('copy', () => { if (String(getSelection() || '').trim()) pop(P.copied(), 1300); });
+  const simOpen = () => document.body.classList.contains('sim-open');
+  document.addEventListener('copy', () => { if (!simOpen() && String(getSelection() || '').trim()) pop(P.copied(), 1300); });
   let caps = null;
   const capsCheck = (e) => {
-    if (e.key !== 'CapsLock' || typeof e.getModifierState !== 'function') return;
+    if (simOpen() || e.key !== 'CapsLock' || typeof e.getModifierState !== 'function') return;
     const on = e.getModifierState('CapsLock');
     if (on !== caps) { caps = on; pop(P.caps(on), 1300); }
   };
   addEventListener('keydown', capsCheck); addEventListener('keyup', capsCheck);
-  let hiddenAt = 0;
+  let hiddenAt = 0, welcomeTimer = 0;
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) hiddenAt = Date.now();
-    else if (hiddenAt && Date.now() - hiddenAt > 1500) setTimeout(() => pop(P.welcome(), 1800), 350);
+    else if (hiddenAt && Date.now() - hiddenAt > 1500 && !simOpen()) welcomeTimer = setTimeout(() => { if (!simOpen()) pop(P.welcome(), 1800); }, 350);
+    if (simOpen()) hiddenAt = 0;
   });
 
   // Copy buttons: copy the install command, confirm in the island and on the button.
@@ -453,36 +456,75 @@
   const io = new IntersectionObserver((entries) => entries.forEach((e) => { if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); } }), { threshold: 0.12 });
   $$('.reveal').forEach((el) => io.observe(el));
 
-  // Live sparklines (sample data, only while visible).
-  // A smoothed random walk drawn as a curve, so it reads like a real meter rather than noise.
-  const spark = (id, statId, base, spread, step, fmt) => {
-    const line = $('#' + id), stat = $('#' + statId);
-    const pts = [base];
-    for (let i = 1; i < 24; i++) pts.push(clamp(pts[i - 1] + (Math.random() - 0.5) * step, base - spread, base + spread));
-    const y = (v) => 30 - (v - (base - spread)) / (2 * spread) * 28;
-    return () => {
-      pts.shift(); pts.push(clamp(pts[pts.length - 1] + (Math.random() - 0.5) * step, base - spread, base + spread));
-      let d = `M0,${y(pts[0]).toFixed(1)}`;
-      for (let i = 1; i < pts.length; i++) {
-        const x0 = (i - 1) / (pts.length - 1) * 120, x1 = i / (pts.length - 1) * 120, xm = (x0 + x1) / 2;
-        d += ` C${xm.toFixed(1)},${y(pts[i - 1]).toFixed(1)} ${xm.toFixed(1)},${y(pts[i]).toFixed(1)} ${x1.toFixed(1)},${y(pts[i]).toFixed(1)}`;
-      }
-      line.setAttribute('d', d);
-      stat.textContent = fmt(pts[pts.length - 1]);
-    };
+  // System stats card: the app's ring strip (sample values, only while visible).
+  const C17 = 2 * Math.PI * 17;
+  const setRing = (id, p) => { const el = $('#' + id); if (el) el.style.strokeDashoffset = (C17 * (1 - p)).toFixed(1); };
+  let cpu = 0.24, mem = 0.61, down = 2.4;
+  const statsTick = () => {
+    cpu = clamp(cpu + (Math.random() - 0.5) * 0.14, 0.08, 0.62); mem = clamp(mem + (Math.random() - 0.5) * 0.008, 0.59, 0.63);
+    down = clamp(down + (Math.random() - 0.5) * 0.8, 0.4, 6);
+    setRing('rg-cpu', cpu); setRing('rg-mem', mem); setRing('rg-bat', 0.82);
+    $('#st-cpu').textContent = Math.round(cpu * 100) + '%'; $('#st-mem').textContent = Math.round(mem * 100) + '%';
+    $('#st-net').textContent = '↓ ' + down.toFixed(1) + ' MB/s';
   };
-  const sparks = [
-    spark('sp-cpu', 'st-cpu', 16, 12, 5, (v) => Math.round(v) + '%'),
-    spark('sp-mem', 'st-mem', 61, 2, 0.5, (v) => Math.round(v) + '%'),
-    spark('sp-net', 'st-net', 2.4, 1.8, 0.9, (v) => v.toFixed(1) + ' MB/s'),
-  ];
-  sparks.forEach((f) => f());
-  let sparkTimer = 0, statsVisible = false;
-  const runSparks = () => {
-    clearInterval(sparkTimer); sparkTimer = 0;
-    if (statsVisible && !RM.matches && !document.hidden) sparkTimer = setInterval(() => sparks.forEach((f) => f()), 1600);
+  let statsTimer = 0, statsVisible = false;
+  const runStats = () => {
+    clearInterval(statsTimer); statsTimer = 0;
+    if (statsVisible) statsTick();
+    if (statsVisible && !RM.matches && !document.hidden) statsTimer = setInterval(statsTick, 1600);
   };
-  new IntersectionObserver(([e]) => { statsVisible = e.isIntersecting; runSparks(); }).observe($('.stats'));
-  RM.addEventListener?.('change', runSparks);
-  document.addEventListener('visibilitychange', runSparks);
+  new IntersectionObserver(([e]) => { statsVisible = e.isIntersecting; runStats(); }).observe($('.stats'));
+  RM.addEventListener?.('change', runStats);
+  document.addEventListener('visibilitychange', runStats);
+
+  // The simulator loads only when someone asks for it.
+  let simLoading = false, cssReady = null;
+  const loadCSS = () => cssReady ||= new Promise((resolve, reject) => {
+    const link = document.createElement('link');
+    link.rel = 'stylesheet'; link.href = 'sim/sim.css';
+    link.onload = () => resolve();
+    link.onerror = () => { link.remove(); cssReady = null; reject(new Error('css')); };   // retryable
+    document.head.append(link);
+  });
+  let launchSeq = 0;
+  async function launchSimulator(e, origin) {
+    if (simLoading || simOpen()) return;
+    const launcher = e?.currentTarget instanceof HTMLElement ? e.currentTarget : null;
+    const viaHash = !launcher;
+    const seq = ++launchSeq;
+    // Where to return on close: the entry the visitor came from.
+    const back = origin || (viaHash ? location.pathname + location.search : location.href.replace(/#simulator$/, ''));
+    simLoading = true;
+    try {
+      const [{ openSimulator }] = await Promise.all([import('./sim/sim.js'), loadCSS()]);
+      if (seq !== launchSeq || (viaHash && location.hash !== '#simulator')) return;   // navigation moved on while loading
+      // Quiet the page island first: no menu, no pending pop-ups underneath the dialog.
+      clearTimeout(hoverTimer); clearTimeout(popTimer); clearTimeout(welcomeTimer); hiddenAt = 0; setMenu(false); page.set(P.idle());
+      if (location.hash !== '#simulator') history.pushState({ sim: true }, '', location.pathname + location.search + '#simulator');
+      simHandle = openSimulator({
+        returnFocus: launcher || $('[data-launch]'),
+        onClose: () => {
+          simHandle = null;
+          if (location.hash !== '#simulator') return;
+          if (history.state?.sim) history.back(); else history.replaceState(null, '', back);
+        },
+      });
+      $$('.sim-error').forEach((n) => n.remove());
+    } catch {
+      $$('.sim-error').forEach((n) => n.remove());
+      const anchor = launcher || $('.sim-card .cta-row');
+      anchor.insertAdjacentHTML('afterend', '<p class="fine sim-error" role="alert">The simulator couldn’t load. Check your connection, then <button type="button" class="link-btn" data-retry>try again</button>.</p>');
+      $('[data-retry]')?.addEventListener('click', () => launchSimulator(null, back));
+      if (viaHash) { history.replaceState(null, '', back); $('#try').scrollIntoView(); }
+    } finally { simLoading = false; }
+  }
+  let simHandle = null;
+  $$('[data-launch]').forEach((b) => b.addEventListener('click', (e) => launchSimulator(e)));
+  // Deep link and back/forward: #simulator opens it, leaving the hash closes it.
+  addEventListener('hashchange', (e) => {
+    if (location.hash === '#simulator') launchSimulator(null, e.oldURL && !/#simulator$/.test(e.oldURL) ? e.oldURL : undefined);
+    else { launchSeq++; if (simHandle) simHandle.close(); }
+  });
+  addEventListener('popstate', () => { if (location.hash !== '#simulator') { launchSeq++; if (simHandle) simHandle.close(); } });
+  if (location.hash === '#simulator') launchSimulator();
 })();

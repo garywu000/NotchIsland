@@ -30,6 +30,7 @@
           <svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.33c-2.23.48-2.7-1.07-2.7-1.07-.36-.92-.89-1.17-.89-1.17-.73-.5.06-.49.06-.49.8.06 1.23.83 1.23.83.72 1.22 1.88.87 2.34.66.07-.52.28-.87.5-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.07-1.87 3.75-3.66 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8 8 0 0 0 8 0Z"/></svg>
           Get on GitHub
         </a>
+        <button class="btn ghost" type="button" data-launch>Try it in your browser</button>
         <div class="cmd" data-copy="git clone https://github.com/garywu000/NotchIsland && cd NotchIsland && make install">
           <span class="prompt" aria-hidden="true">$</span><code>git clone https://github.com/garywu000/NotchIsland &amp;&amp; cd NotchIsland &amp;&amp; make install</code><button type="button" class="copy-label" aria-label="Copy the install command">Copy</button>
         </div>
@@ -47,6 +48,7 @@
               <div class="mb-right"><svg class="mb-svg" viewBox="0 0 24 16"><path d="M2 6a14 14 0 0 1 20 0M5.5 9.2a9 9 0 0 1 13 0M9 12.3a4 4 0 0 1 6 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><svg class="mb-svg bat" viewBox="0 0 30 16"><rect x="1" y="2" width="24" height="12" rx="3.5" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="3.5" y="4.5" width="15" height="7" rx="1.6" fill="currentColor"/><path d="M27 6v4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><span id="mb-clock">9:41</span></div>
             </div>
             <div class="island notch" id="hero-island" aria-hidden="true"></div>
+            <span class="cam" aria-hidden="true"></span>
           </div>
         </div>
         <div class="base" aria-hidden="true"><span></span></div>
@@ -73,7 +75,7 @@
       <div class="story-text">
         <article class="step"><p class="kicker">Idle</p><h2>Invisible when nothing is happening.</h2><p>When your Mac is quiet, it's just the notch.</p></article>
         <article class="step"><p class="kicker">Now Playing</p><h2>Wrapped around the camera.</h2><p>Artwork on the left, a live waveform on the right. Music apps and browsers.</p></article>
-        <article class="step"><p class="kicker">Expanded</p><h2>Hover to open the full player.</h2><p>Scrub, skip and switch AirPlay output. Every transition can be interrupted mid-motion.</p></article>
+        <article class="step"><p class="kicker">Expanded</p><h2>Hover to open the full player.</h2><p>Scrub, skip and switch audio output. Every transition can be interrupted mid-motion.</p></article>
         <article class="step"><p class="kicker">System pop-ups</p><h2>Volume, brightness and AirPods, redone.</h2><p>They grow out of the notch and tuck back in, instead of covering the middle of your screen.</p></article>
         <article class="step"><p class="kicker">Calendar</p><h2>Your next meeting, one click to join.</h2><p>Shows up an hour before, with Join for Zoom, Meet, Teams, Webex and Slack.</p></article>
         <article class="step"><p class="kicker">Agents and scripts</p><h2>Progress from your terminal, live.</h2><p>Hooks for Claude Code and Codex, plus a local CLI for any build or script.</p></article>
@@ -136,30 +138,70 @@
       </article>
       <article class="card full reveal">
         <div class="viz stats" aria-hidden="true">
-          <div class="stat"><small>CPU</small><b id="st-cpu">12%</b><svg viewBox="0 0 120 32" preserveAspectRatio="none"><path id="sp-cpu" fill="none" stroke="currentColor" stroke-width="1.4"/></svg></div>
-          <div class="stat"><small>Memory</small><b id="st-mem">61%</b><svg viewBox="0 0 120 32" preserveAspectRatio="none"><path id="sp-mem" fill="none" stroke="currentColor" stroke-width="1.4"/></svg></div>
-          <div class="stat"><small>Network</small><b id="st-net">2.4 MB/s</b><svg viewBox="0 0 120 32" preserveAspectRatio="none"><path id="sp-net" fill="none" stroke="currentColor" stroke-width="1.4"/></svg></div>
+          <div class="stat"><svg class="sr" viewBox="0 0 40 40"><circle class="tr" cx="20" cy="20" r="17"/><circle class="va" id="rg-cpu" cx="20" cy="20" r="17"/></svg><div><b id="st-cpu">24%</b><small>CPU</small></div></div>
+          <div class="stat"><svg class="sr" viewBox="0 0 40 40"><circle class="tr" cx="20" cy="20" r="17"/><circle class="va" id="rg-mem" cx="20" cy="20" r="17"/></svg><div><b id="st-mem">61%</b><small>Memory</small></div></div>
+          <div class="stat"><span class="net">↓↑</span><div><b id="st-net">↓ 2.4 MB/s</b><small id="st-up">↑ 180 KB/s</small></div></div>
+          <div class="stat"><svg class="sr" viewBox="0 0 40 40"><circle class="tr" cx="20" cy="20" r="17"/><circle class="va" id="rg-bat" cx="20" cy="20" r="17"/></svg><div><b>82%</b><small>3h 20m</small></div></div>
         </div>
-        <h3>System monitor</h3><p>CPU, memory and network at a glance, without keeping Activity Monitor open.</p>
+        <h3>System stats</h3><p>CPU, memory, network and battery at a glance, without keeping Activity Monitor open.</p>
       </article>
+    </div>
+  </section>
+
+  <section class="all" id="all">
+    <header class="sec-head left reveal">
+      <p class="eyebrow">The full list</p>
+      <h2>Everything it does today.</h2>
+    </header>
+    <div class="all-grid reveal">
+      <div><h3>Live activities</h3><ul>
+        <li>Now Playing from music apps and browsers, with artwork, waveform, scrubbing and audio output switching</li>
+        <li>Timers with pause and resume</li>
+        <li>Meetings from an hour before, with one-click Join</li>
+        <li>Claude Code, Codex and script progress</li>
+        <li>Mic, camera and screen-recording indicator, naming the mic app (and the likely camera app)</li>
+        <li>Keep Awake with the time left</li></ul></div>
+      <div><h3>Pop-ups</h3><ul>
+        <li>Volume and built-in display brightness, replacing the system HUD</li>
+        <li>Charging, fully charged and low battery</li>
+        <li>AirPods and Bluetooth headphones, with battery when reported</li>
+        <li>Caps Lock, input source and an optional desktop switch</li>
+        <li>A check when ⌘C really copies</li>
+        <li>Mac running hot, low memory, an app stuck at high CPU</li></ul></div>
+      <div><h3>Tools in the island</h3><ul>
+        <li>Menu bar tray for icons the notch hides, plus tucking</li>
+        <li>Shelf for files, images, text and links</li>
+        <li>Clipboard history with pins</li>
+        <li>Screenshot inbox with Keep and auto-tidy to the Trash (7 days by default)</li>
+        <li>Camera mirror and Camera Notes teleprompter</li>
+        <li>Per-app volume, quick controls, system stats</li></ul></div>
+      <div><h3>Built for the Mac</h3><ul>
+        <li><kbd>⌥⌘N</kbd> opens it without leaving your app</li>
+        <li>Hover to peek, click to pin, swipe between tabs</li>
+        <li>Adapts to crowded menu bars</li>
+        <li>Steps aside in full-screen apps</li>
+        <li>Optional pill on external displays</li>
+        <li>Everything stays on your Mac</li></ul></div>
     </div>
   </section>
 
   <section class="play" id="try">
     <header class="sec-head reveal">
-      <p class="eyebrow">Live preview</p>
-      <h2>Try it on this page.</h2>
-      <p class="sub">The island at the top of this window works like the app. Press a key below, copy text with <kbd>⌘C</kbd>, or toggle <kbd>Caps Lock</kbd>.</p>
+      <p class="eyebrow">Simulator</p>
+      <h2>Try it on a simulated Mac.</h2>
+      <p class="sub">A full desktop running the island’s real logic, ported from the app. Hover the notch, copy text, drag a file onto it, start a timer, join a call.</p>
     </header>
-    <div class="deck reveal">
-      <div class="keys" role="group" aria-label="Keys that show pop-ups in the page island">
-        <button type="button" class="key" data-key="bright-down" aria-label="Brightness down"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M12 4.5v1.6M12 17.9v1.6M4.5 12h1.6M17.9 12h1.6"/></svg><span>F1</span></button>
-        <button type="button" class="key" data-key="bright-up" aria-label="Brightness up"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.6"/><path d="M12 3v2.4M12 18.6V21M3 12h2.4M18.6 12H21M5.6 5.6l1.7 1.7M16.7 16.7l1.7 1.7M5.6 18.4l1.7-1.7M16.7 7.3l1.7-1.7"/></svg><span>F2</span></button>
-        <button type="button" class="key" data-key="vol-down" aria-label="Volume down"><svg viewBox="0 0 24 24"><path class="fill" d="M4 9.5h3.2L11.5 6v12l-4.3-3.5H4z"/><path d="M15 10a3 3 0 0 1 0 4"/></svg><span>F11</span></button>
-        <button type="button" class="key" data-key="vol-up" aria-label="Volume up"><svg viewBox="0 0 24 24"><path class="fill" d="M4 9.5h3.2L11.5 6v12l-4.3-3.5H4z"/><path d="M15 10a3 3 0 0 1 0 4M17.6 7.6a6.4 6.4 0 0 1 0 8.8"/></svg><span>F12</span></button>
-        <button type="button" class="key wide-key" data-key="caps"><span class="caps-dot"></span><span>caps lock</span></button>
-        <button type="button" class="key" data-key="copy" aria-label="Copy the install command"><b>⌘C</b><span>copy</span></button>
-      </div>
+    <div class="sim-card reveal">
+      <button class="sim-preview" type="button" data-launch aria-label="Launch the simulator">
+        <span class="sp-wall"></span>
+        <span class="sp-bar"><i></i><i></i><i></i><i></i><b></b></span>
+        <span class="sp-notch"><span class="sp-art"></span><span class="sp-wave"><i></i><i></i><i></i><i></i></span></span>
+        <span class="sp-win w1"><b></b><em></em><em></em><em></em></span><span class="sp-win w2"><b></b><em></em><em></em></span>
+        <span class="sp-dock"><i></i><i></i><i></i><i></i><i></i></span>
+        <span class="sp-play"><svg viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5z"/></svg></span>
+      </button>
+      <div class="cta-row"><button class="btn primary" type="button" data-launch>Launch the simulator</button></div>
+      <p class="fine">Sample data only · runs entirely in your browser · <span class="hide-sm">the island at the top of this page reacts too: try <kbd>⌘C</kbd> or <kbd>Caps Lock</kbd></span></p>
     </div>
   </section>
 
