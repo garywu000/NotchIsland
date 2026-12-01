@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/hero.svg" alt="The MacBook notch grows into a music player, then a timer, then disappears" width="100%">
+  <a href="https://garywu000.github.io/NotchIsland/"><img src="docs/assets/hero.svg" alt="The MacBook notch grows into a music player, then a timer, then disappears" width="100%"></a>
 </p>
 
 <p align="center">
@@ -11,6 +11,10 @@
 <p align="center">
   <b>Your MacBook Pro's notch, turned into a living, iPhone-style island.</b><br>
   Invisible when nothing is happening. Right there when something is.
+</p>
+
+<p align="center">
+  <a href="https://garywu000.github.io/NotchIsland/"><b>Website</b></a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="https://garywu000.github.io/NotchIsland/#simulator"><b>Try it in your browser →</b></a>
 </p>
 
 <p align="center">
@@ -28,6 +32,12 @@
 ---
 
 Notch Island grows out of the notch with springy, interruptible motion, shows what matters, and gets out of the way. Native Swift, no dependencies, and nothing ever leaves your Mac.
+
+<p align="center">
+  <a href="https://garywu000.github.io/NotchIsland/#simulator"><img src="docs/assets/simulator.jpg" alt="The Notch Island simulator: a simulated Mac desktop with the island open under the notch, showing a playing song, quick controls and system stats" width="100%"></a>
+  <br>
+  <sub><b><a href="https://garywu000.github.io/NotchIsland/#simulator">Try the simulator</a></b>: a full Mac desktop in your browser, running the island's real logic. Hover the notch, play music, start a timer, drop a file. No install.</sub>
+</p>
 
 ## Features
 
@@ -49,7 +59,7 @@ Notch Island grows out of the notch with springy, interruptible motion, shows wh
 - **Camera mirror** and **Notes**, a teleprompter under the lens that stays out of screen recordings.
 - **Per-app volume**, **quick controls** (Focus, Dark Mode, Mute Mic) and **system stats**.
 
-**⌥⌘N** toggles the island from anywhere. **⌥⌘M** opens the mirror.
+<kbd>⌥</kbd><kbd>⌘</kbd><kbd>N</kbd> toggles the island from anywhere. <kbd>⌥</kbd><kbd>⌘</kbd><kbd>M</kbd> opens the mirror.
 
 ## Install
 
@@ -61,7 +71,9 @@ cd NotchIsland
 make install
 ```
 
-Each permission is requested only when you turn on the feature that needs it.
+That builds the app, copies it to `/Applications` and opens it. Each permission is requested only when you turn on the feature that needs it.
+
+Not on a notched Mac, or just curious? [Try it in your browser](https://garywu000.github.io/NotchIsland/#simulator) first.
 
 <details>
 <summary>Signing and release builds</summary>
