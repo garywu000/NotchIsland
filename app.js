@@ -308,7 +308,7 @@
       key: 'menu', w: Math.min(316, innerWidth - 24), h: 104, r: 22, resp: 0.34, damp: 0.76,
       html: `<div class="pi-menu" id="pi-menu" style="display:flex;flex-direction:column">
         <div class="links"><a href="#story">Overview</a><a href="#features">Tools</a><a href="#try">Try it</a></div>
-        <a class="dl" href="https://github.com/garywu000/NotchIsland">Get on GitHub</a></div>`,
+        <a class="dl" href="https://github.com/garywu000/NotchIsland/releases/latest/download/NotchIsland.dmg">Download for Mac</a></div>`,
     }),
     copied: () => ({ key: 'copied' + Date.now(), w: 132, h: 36, r: 18, resp: 0.34, damp: 0.7, html: `<div class="row pi-pop">${G.check}<span class="txt">Copied</span></div>` }),
     caps: (on) => ({

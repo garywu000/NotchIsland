@@ -130,7 +130,7 @@ export function openSimulator({ onClose, returnFocus } = {}) {
     <div class="sim-top">
       <span class="sim-label"><b>Simulated Mac</b> · sample data · runs in your browser<span class="long"> · hover the notch to open the island</span></span>
       <div class="sim-top-actions">
-        <a class="sim-btn primary" href="https://github.com/garywu000/NotchIsland">Get on GitHub</a>
+        <a class="sim-btn primary" href="https://github.com/garywu000/NotchIsland/releases/latest/download/NotchIsland.dmg">Download for Mac</a>
         <button class="sim-btn" type="button" data-act="exit">Exit</button>
       </div>
     </div>
