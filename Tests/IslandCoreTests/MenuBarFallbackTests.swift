@@ -32,3 +32,26 @@ private func item(_ x: CGFloat, _ w: CGFloat = 24) -> MenuBarItemFrame {
     #expect(g.compactStyle(leftMaxX: g.notchRect.minX - 4, rightMinX: g.notchRect.maxX + 4) == .chin)
     #expect(g.compactStyle(leftMaxX: g.notchRect.minX - 4, rightMinX: g.notchRect.maxX + 60) != .chin)
 }
+
+/// The case seen on a real crowded menu bar: 40.5 pt left of the notch, 36 pt right of it. Every activity
+/// used to drop below the menu bar here except Now Playing; now each gets narrow wings it fits in.
+@Test func crowdedMenuBarUsesNarrowWingsBeforeTheChin() throws {
+    let g = try #require(NotchGeometry(screenFrame: screen, leftAuxRect: left, rightAuxRect: right, safeAreaTop: 32))
+    let leftMaxX = g.notchRect.minX - 40.5
+    let rightMinX = g.notchRect.maxX + 36
+    #expect(g.compactStyle(leftMaxX: leftMaxX, rightMinX: rightMinX) == .chin)   // the general rule alone
+    let agent = MenuBarLayout.narrowestWing(for: .agent, hasAccessory: false)
+    #expect(MenuBarLayout.narrowWings(geometry: g, leftMaxX: leftMaxX, rightMinX: rightMinX, minimum: agent)
+            == .wings(leading: 28.5, trailing: 28.5))
+    // A timer needs 36 pt for "12:34": not there, so it still goes below rather than covering anything.
+    let timer = MenuBarLayout.narrowestWing(for: .timer, hasAccessory: false)
+    #expect(MenuBarLayout.narrowWings(geometry: g, leftMaxX: leftMaxX, rightMinX: rightMinX, minimum: timer) == nil)
+    // Both sides truly full: no wings at all.
+    #expect(MenuBarLayout.narrowWings(geometry: g, leftMaxX: g.notchRect.minX - 4, rightMinX: g.notchRect.maxX + 4,
+                                      minimum: MenuBarLayout.narrowestWing(for: .nowPlaying, hasAccessory: false)) == nil)
+    // Never wider than the room on either side.
+    if case let .wings(l, t)? = MenuBarLayout.narrowWings(geometry: g, leftMaxX: g.notchRect.minX - 300,
+                                                         rightMinX: rightMinX, minimum: 19) {
+        #expect(l == t && t <= 36 - 2)
+    }
+}

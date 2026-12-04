@@ -428,7 +428,10 @@ public struct IslandStateMachine: Sendable {
                 presentation = .anticipation(compactUnderneath: hasLiveActivity && !isFullScreen)
             }
         case .dwellOpen:
-            if !isExpanded, !isFullScreen { return open(.hover) }
+            // The layout can change under a resting pointer (a scan moves the wings below the menu bar):
+            // only open if the pointer is still on the island.
+            if !isExpanded, !isFullScreen, pointer.map({ currentSpec.frame.contains($0.point) }) ?? true { return open(.hover) }
+            if !isExpanded, case .anticipation = presentation { presentation = rest }
         case .exitGrace:
             if case .expanded(.hover, _) = presentation { return close() }
         case .transientExpire:

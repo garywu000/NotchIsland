@@ -1044,20 +1044,26 @@ final class IslandController: TrayHost {
         let right = measuredRightMinX ?? .some(MenuBarLayout.uncertainRightBoundary(readable: [], geometry: geometry))
         let g = geometry
         let leftMaxX = measuredLeftMaxX ?? g.notchRect.minX
-        if hub.primary?.kind == .nowPlaying {
+        let kind = hub.primary?.kind
+        let accessory = !hub.compactPrivacyUsage.isEmpty
+        if kind == .nowPlaying {
+            // The iPhone layout: cover on the left, waveform on the right, in two equal wings.
             let leftRoom = g.notchRect.minX - leftMaxX - 12
             let rightRoom = right.map { $0 - g.notchRect.maxX - 12 } ?? 44
             let w = min(44, leftRoom, rightRoom)
             if w >= 28 { return .wings(leading: w, trailing: w) }
-            // Crowded menu bar: macOS parks its « overflow button right against the notch. Status-item
-            // frames include ~8 pt of their own padding, so a 2 pt gap still reads as clear space; that
-            // leaves room for the 14.5 pt waveform on the right with the artwork on the left (user request).
-            let tightRight = right.map { $0 - g.notchRect.maxX - 2 } ?? 44
-            // Kept symmetric like Apple's island: both wings shrink to what the right side allows.
-            let t = min(28, tightRight, leftRoom)
-            if hub.compactPrivacyUsage.isEmpty, t >= 19 { return .wings(leading: t, trailing: t) }
+            if let narrow = MenuBarLayout.narrowWings(geometry: g, leftMaxX: leftMaxX, rightMinX: right,
+                                                      minimum: MenuBarLayout.narrowestWing(for: kind, hasAccessory: accessory),
+                                                      maximum: 28) {
+                return narrow
+            }
         }
-        return effectiveStyle(g.compactStyle(leftMaxX: leftMaxX, rightMinX: right))
+        let style = effectiveStyle(g.compactStyle(leftMaxX: leftMaxX, rightMinX: right))
+        guard style == .chin else { return style }
+        // Below the menu bar covers window tabs and toolbars, so it's the last resort: first try narrow wings
+        // on both sides, sized to what this activity shows (user request: the chin only when both sides are full).
+        return MenuBarLayout.narrowWings(geometry: g, leftMaxX: leftMaxX, rightMinX: right,
+                                         minimum: MenuBarLayout.narrowestWing(for: kind, hasAccessory: accessory)) ?? .chin
     }
 
     private func applyMeasuredStyle() {
@@ -1071,7 +1077,7 @@ final class IslandController: TrayHost {
         let g = geometry
         let generation = scanGeneration
         Task { [scanner, weak self] in
-            let left = await scanner.frontmostMenusMaxX(geometry: g)
+            let left = await Task.detached(priority: .userInitiated) { scanner.frontmostMenusMaxX(geometry: g) }.value
             await MainActor.run {
                 guard let self, generation == self.scanGeneration || generation + 1 == self.scanGeneration,
                       g == self.geometry, self.compactOverride == nil else { return }

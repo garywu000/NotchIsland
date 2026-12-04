@@ -93,6 +93,15 @@ public enum AppLocation {
             return
         }
 
+        // Something else (Finder, an installer) may have changed Applications while the prompt was open.
+        let installedNow = fm.fileExists(atPath: destination.path) ? BundleInfo(Bundle(url: destination)) : nil
+        guard installedNow == installedInfo else {
+            showFailure(CocoaError(.fileWriteFileExists, userInfo: [
+                NSLocalizedDescriptionKey: "The copy in Applications changed while this was open. Nothing was moved.",
+            ]))
+            return
+        }
+
         // Stage a full copy next to the destination first, so nothing installed is touched if copying fails.
         var backup: URL?
         do {
@@ -118,9 +127,10 @@ public enum AppLocation {
             if let backup { try? fm.trashItem(at: backup, resultingItemURL: nil) }
             if !readOnly, !url.path.contains("/AppTranslocation/") { try? fm.trashItem(at: url, resultingItemURL: nil) }
         }, onFailure: { error in
-            // Put things back the way they were and keep running from here.
-            try? fm.removeItem(at: destination)
-            if let backup { try? fm.moveItem(at: backup, to: destination) }
+            // Put things back the way they were and keep running from here. Only the copy made here is
+            // removed (it goes to the Trash, never deleted outright).
+            if BundleInfo(Bundle(url: destination)) == running { try? fm.trashItem(at: destination, resultingItemURL: nil) }
+            if let backup, !fm.fileExists(atPath: destination.path) { try? fm.moveItem(at: backup, to: destination) }
             showFailure(error)
         })
     }

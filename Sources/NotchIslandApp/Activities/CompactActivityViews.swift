@@ -114,6 +114,12 @@ struct TimerCompactView<TrailingAccessory: View>: View {
         }
     }
 
+    /// Narrow wings on a crowded menu bar: a smaller label instead of one cut short.
+    private var narrowWings: Bool {
+        if case let .wings(_, t) = style, t > 0, t < 40 { return true }
+        return false
+    }
+
     private func compactContent(at date: Date) -> some View {
         let paused = info.isPaused
         let remaining = info.remaining(at: date)
@@ -135,11 +141,11 @@ struct TimerCompactView<TrailingAccessory: View>: View {
                 .foregroundStyle(tint)
         } trailing: { hasAccessory in
             Text(text)
-                .font(.system(size: hasAccessory ? 12 : 13, weight: .semibold, design: .rounded))
+                .font(.system(size: hasAccessory || narrowWings ? 11.5 : 13, weight: .semibold, design: .rounded))
                 .monospacedDigit()
                 .foregroundStyle(tint)
                 .lineLimit(1)
-                .minimumScaleFactor(hasAccessory ? 0.72 : 0.8)
+                .minimumScaleFactor(hasAccessory ? 0.66 : 0.7)
         } singleWing: {
             HStack(spacing: 3) {
                 Image(systemName: symbol)
@@ -215,7 +221,7 @@ struct EventCompactView<TrailingAccessory: View>: View {
                     .monospacedDigit()
                     .foregroundStyle(.white)
                     .lineLimit(1)
-                    .minimumScaleFactor(hasAccessory ? 0.72 : 0.8)
+                    .minimumScaleFactor(hasAccessory ? 0.66 : 0.7)
             } singleWing: {
                 HStack(spacing: 4) {
                     Circle()
