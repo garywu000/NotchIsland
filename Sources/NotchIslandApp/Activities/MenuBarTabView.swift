@@ -549,10 +549,10 @@ private struct NoAccessCard: View {
                 .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 2) {
-                Text("Allow Accessibility")
+                Text("Allow \(PermissionNames.accessibility())")
                     .font(.system(size: 13.5, weight: .semibold))
                     .foregroundStyle(.white)
-                Text("Allow Accessibility to see hidden menu bar icons.")
+                Text("Allow \(PermissionNames.accessibilityPath()) to see hidden menu bar icons.")
                     .font(.system(size: 11.5))
                     .foregroundStyle(.white.opacity(0.65))
                     .fixedSize(horizontal: false, vertical: true)

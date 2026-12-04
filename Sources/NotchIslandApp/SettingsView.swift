@@ -158,13 +158,19 @@ struct SettingsView: View {
                 }
                 Section("Pop-ups") {
                     // Health alerts have their own section; the desktop switch is opt-in below.
-                    ForEach(TransientKind.allCases.filter { ![.systemAlert, .spaceSwitch, .capsLock, .copied].contains($0) }, id: \.self) { kind in
+                    ForEach(TransientKind.allCases.filter { ![.systemAlert, .spaceSwitch, .capsLock, .copied, .volume, .brightness].contains($0) }, id: \.self) { kind in
                         Toggle(label(kind), isOn: Binding(
                             get: { store.value.shows(kind) },
                             set: { store.value.setPopup(kind, enabled: $0) }))
                     }
                     VStack(alignment: .leading, spacing: 4) {
                         // Shown off until Accessibility is granted, so the switch never claims to work (design review #4).
+                        ForEach([TransientKind.volume, .brightness], id: \.self) { kind in
+                            Toggle(label(kind), isOn: Binding(
+                                get: { axTrusted && store.value.shows(kind) },
+                                set: { store.value.setPopup(kind, enabled: $0) }))
+                                .disabled(!axTrusted)
+                        }
                         Toggle("Caps Lock", isOn: Binding(
                             get: { axTrusted && store.value.shows(.capsLock) },
                             set: { store.value.setPopup(.capsLock, enabled: $0) }))
@@ -174,8 +180,13 @@ struct SettingsView: View {
                             set: { store.value.setPopup(.copied, enabled: $0) }))
                             .disabled(!axTrusted)
                         if !axTrusted {
-                            HStack {
-                                Text("Needs Accessibility to detect Caps Lock and ⌘C.").font(.caption).foregroundStyle(.secondary)
+                            HStack(alignment: .top) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Volume, brightness, Caps Lock and ⌘C need permission. In System Settings, open \(PermissionNames.accessibilityPath()) and turn on NotchIsland.")
+                                    Text("Already on there? After an update macOS can keep a switch that no longer works: select NotchIsland, remove it with −, then add it again with +.")
+                                }
+                                .font(.caption).foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
                                 Spacer()
                                 Button("Open System Settings") { openPrivacyPane("Privacy_Accessibility") }.controlSize(.small)
                             }
@@ -364,7 +375,7 @@ struct SettingsView: View {
                     Toggle("Paste directly into frontmost app", isOn: $store.value.clipboardPasteDirectly)
                         .disabled(!store.value.clipboardEnabled)
                     if store.value.clipboardPasteDirectly && !axTrusted {
-                        Text("Direct paste needs Accessibility permission; clicking currently copies to the clipboard.")
+                        Text("Direct paste needs permission in \(PermissionNames.accessibilityPath()); clicking currently copies to the clipboard.")
                             .font(.caption).foregroundStyle(.secondary)
                     }
 

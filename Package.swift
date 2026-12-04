@@ -3,7 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "NotchIsland",
-    platforms: [.macOS("27.0")],
+    platforms: [.macOS("26.0")],
     products: [
         .library(name: "IslandCore", targets: ["IslandCore"]),
         .executable(name: "NotchIslandApp", targets: ["NotchIslandApp"]),

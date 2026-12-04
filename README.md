@@ -19,7 +19,7 @@
 
 <p align="center">
   <a href="https://github.com/garywu000/NotchIsland/actions/workflows/ci.yml"><img src="https://github.com/garywu000/NotchIsland/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <img src="https://img.shields.io/badge/macOS-27%2B-111?style=flat" alt="macOS 27+">
+  <img src="https://img.shields.io/badge/macOS-26%2B-111?style=flat" alt="macOS 26+">
   <img src="https://img.shields.io/badge/Swift-6-F05138?style=flat&logo=swift&logoColor=white" alt="Swift 6">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-2563eb?style=flat" alt="GPL-3.0"></a>
   <img src="https://img.shields.io/badge/network%20requests-0-16a34a?style=flat" alt="Zero network requests">
@@ -66,7 +66,7 @@ Notch Island grows out of the notch with springy, interruptible motion, shows wh
 ## Install
 
 <p>
-  <a href="https://github.com/garywu000/NotchIsland/releases/latest/download/NotchIsland.dmg"><b>Download Notch Island for Mac</b></a> · 3 MB · Apple silicon MacBook Pro with a notch, macOS 27 or later
+  <a href="https://github.com/garywu000/NotchIsland/releases/latest/download/NotchIsland.dmg"><b>Download Notch Island for Mac</b></a> · 3 MB · Mac with a notch, macOS 26 Tahoe or later
 </p>
 
 1. Open **NotchIsland.dmg** and drag **Notch Island** into **Applications**.

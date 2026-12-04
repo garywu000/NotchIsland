@@ -182,7 +182,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         if !AXIsProcessTrusted() {
             menu.addItem(.separator())
-            add(menu, "Grant Accessibility…", #selector(grantAccessibility), "", enabled: true)
+            add(menu, "Grant \(PermissionNames.accessibility())…", #selector(grantAccessibility), "", enabled: true)
         }
         menu.addItem(.separator())
         add(menu, "Check for Updates…", #selector(checkForUpdates), "", enabled: true)

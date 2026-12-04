@@ -22,3 +22,9 @@ import Testing
     #expect(AppLocation.compare(running: running, installed: .init(identifier: "com.other", version: "0.1.0", build: "1")) == .otherApp)
     #expect(AppLocation.compare(running: running, installed: .init(identifier: nil, version: nil, build: nil)) == .otherApp)
 }
+
+@Test func permissionNamesMatchSystemSettings() {
+    #expect(PermissionNames.accessibility(osMajor: 26) == "Accessibility")
+    #expect(PermissionNames.accessibility(osMajor: 27) == "Device Control and Data Access")
+    #expect(PermissionNames.accessibilityPath(osMajor: 27) == "Privacy & Security → Device Control and Data Access")
+}
