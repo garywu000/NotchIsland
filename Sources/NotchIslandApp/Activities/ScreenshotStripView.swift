@@ -183,6 +183,8 @@ struct ScreenshotStripView: View {
 
     private func handleClick(item: ScreenshotItem, in items: [ScreenshotItem], modifiers: NSEvent.ModifierFlags) {
         controller.send(.backgroundTapped)
+        // Focus moves to the screenshots: Delete and ⌘⌫ must not act on a Shelf file selected earlier.
+        controller.hub.shelf.deselectAll()
 
         if modifiers.contains(.command) {
             lastClick = nil

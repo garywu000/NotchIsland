@@ -149,9 +149,11 @@ public final class HUDKeyService {
                 self?.followDefaultOutput()
             }
             followDefaultOutput()
-            let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
+            // Only re-arms the key tap if macOS disabled it; no need to wake every second.
+            let timer = Timer(timeInterval: 2, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated { self?.refreshTapStatus() }
             }
+            timer.tolerance = 0.5
             statusTimer = timer
             RunLoop.main.add(timer, forMode: .common)
         }

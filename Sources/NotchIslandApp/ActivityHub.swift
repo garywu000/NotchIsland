@@ -18,6 +18,8 @@ final class ActivityHub {
     let activityAPI = ActivityAPIService()
     let camera = CameraMirrorService()
     let cameraNotes = CameraNotesStore()
+    @ObservationIgnored lazy var dropActions = DropActionsController(shelf: shelf, activities: activityAPI,
+                                                                    cameraNotes: cameraNotes, hub: self)
     let appVolume = AppVolumeService()
     var audioRoutes = AudioRouteService()
     let noteEditor = NoteEditorWindow()
@@ -90,7 +92,7 @@ final class ActivityHub {
     @ObservationIgnored private var appActivationObserver: NSObjectProtocol?
     @ObservationIgnored lazy var screenshots = ScreenshotService(shelf: shelf)
     private(set) var settings = AppSettings()
-    private(set) var center = ActivityCenter()
+    var center = ActivityCenter()   // settable from the hub's extensions (meetings)
     private(set) var calendarAccess: CalendarAccess
     private(set) var calendarPromptDismissed: Bool
 
@@ -144,6 +146,16 @@ final class ActivityHub {
     @ObservationIgnored private let power = PowerWatcher()
     @ObservationIgnored private let bluetooth = BluetoothWatcher()
     @ObservationIgnored private let inputSource = InputSourceWatcher()
+    // M9a: health alerts, Caps Lock, desktop switch.
+    @ObservationIgnored let systemAlerts = SystemAlertMonitor()
+    @ObservationIgnored let capsLock = CapsLockWatcher()
+    @ObservationIgnored let copies = CopyWatcher()
+    @ObservationIgnored let spaces = SpaceSwitchWatcher()
+    @ObservationIgnored var lastAlertPolicy: SystemAlertPolicy?
+    /// Debug: forces the Focus state (`focus-sample:on|off`); nil follows the real Focus.
+    var focusSample: Bool? { didSet { changed() } }
+    /// Debug: a sample meeting (`event-sample`), standing in for the calendar's.
+    @ObservationIgnored var sampleEvent: CalendarEventInfo?
     @ObservationIgnored let calendar = CalendarService()
     /// Calendars the user can choose to watch (Settings).
     func availableCalendars() -> [(id: String, title: String, sourceTitle: String, color: RGB)] { calendar.availableCalendars() }
@@ -205,6 +217,8 @@ final class ActivityHub {
             self.changed()
         }
         activityAPI.agentHandler = { [weak agents] url in agents?.handle(url) }
+        activityAPI.dropActionHandler = { [weak self] request in self?.dropActions.receive(request) }
+        dropActions.configureWatches(settings.folderWatches)
         agents.expire()
         activityAPI.start()
         privacy.onChange = { [weak self] in
@@ -247,8 +261,15 @@ final class ActivityHub {
             guard hub.keys.isActive else { return }
             hub.island?.showTransient(e)
         }
-        for watcher in [power.events, bluetooth.events, inputSource.events] {
+        // A desktop switch belongs to the notched display it was measured on, not the one under the pointer
+        // (Codex review r1 #2); no notched display (clamshell) means no desktop pop-ups.
+        listen(spaces.events) { hub, e in hub.notchedIsland?.showTransient(e) }
+        for watcher in [power.events, bluetooth.events, inputSource.events, systemAlerts.events, capsLock.events] {
             listen(watcher) { hub, e in hub.island?.showTransient(e) }
+        }
+        listen(copies.events) { hub, e in
+            hub.clipboard.captureNow()   // record this copy now, before another one can replace it
+            hub.island?.showTransient(e)
         }
         listen(bluetooth.batteryUpdates) { hub, event in
             if case let .bluetoothConnected(name, symbol, percent?) = event {
@@ -256,8 +277,11 @@ final class ActivityHub {
             }
         }
         power.start(); bluetooth.start(); inputSource.start()
+        applyAlertSettings(settings)
         listen(calendar.updates) { hub, event in
-            if let event = hub.calendar.inProgressMeeting ?? event { hub.center.update(.upcomingEvent(event), now: .now) } else { hub.center.remove(.upcomingEvent) }
+            // The service already applies the one-hour window and dismissals. A debug sample stands in while set.
+            if hub.sampleEvent != nil { return }
+            if let event { hub.center.update(.upcomingEvent(event), now: .now) } else { hub.center.remove(.upcomingEvent) }
             hub.changed()
         }
         if calendarAccess == .granted { startCalendar() }
@@ -277,6 +301,11 @@ final class ActivityHub {
                 self.activityAPI.expire()
                 self.screenshots.reconcileFolder()
                 self.reconcileCalendarAccess()
+                self.quickControls.refreshFocusStatus()
+                self.pruneMeetingDismissals()
+                // Accessibility granted while running → Caps Lock starts working without a relaunch.
+                if !self.settings.disabledPopups.contains(TransientKind.capsLock.rawValue) { self.capsLock.start() }
+                if !self.settings.disabledPopups.contains(TransientKind.copied.rawValue) { self.copies.start() }
                 if CBManager.authorization == .allowedAlways { self.bluetooth.start() }
                 self.changed()
             }
@@ -293,6 +322,7 @@ final class ActivityHub {
         systemStats.stop()
         appVolume.stop()
         audioRoutes.stop()
+        dropActions.stop()
         shelf.flush()
         quickControls.stop(); privacy.stop()
         for observer in controlObservers { NSWorkspace.shared.notificationCenter.removeObserver(observer) }
@@ -304,6 +334,7 @@ final class ActivityHub {
         tasks.removeAll()
         nowPlaying?.stop()
         keys.stop(); power.stop(); bluetooth.stop(); inputSource.stop(); calendar.stop()
+        systemAlerts.stop(); capsLock.stop(); copies.stop(); spaces.stop()
         timerFinish?.cancel()
         tick?.invalidate()
     }
@@ -319,7 +350,11 @@ final class ActivityHub {
 
     // MARK: Activities
 
-    var primary: LiveActivity? { center.primary(now: .now) }
+    var primary: LiveActivity? { center.primary(now: .now, suppressNowPlaying: hidesNowPlayingForFocus) }
+    /// Design §2: during any Focus the closed island leaves Now Playing out (the open island keeps the player).
+    var hidesNowPlayingForFocus: Bool {
+        settings.hideNowPlayingDuringFocus && (focusSample ?? quickControls.isFocusActive)
+    }
 
     /// Expanded Now tab order: a meeting within 5 min rises above Now Playing (design review #11).
     var ordered: [LiveActivity] {
@@ -387,9 +422,12 @@ final class ActivityHub {
             clipboard.applySettings(value)
             activityAPI.enabled = value.activityAPIEnabled
             screenshots.applySettings(value)
+            if previous.folderWatches != value.folderWatches { dropActions.configureWatches(value.folderWatches) }
         }
         calendar.watchedCalendarIDs = value.watchedCalendarIDs
         calendar.meetingAlertMinutes = value.meetingAlertMinutes
+        if started { applyAlertSettings(value) }
+        if previous.hideNowPlayingDuringFocus != value.hideNowPlayingDuringFocus { changed() }
         keys.takesVolumeKeys = value.shows(.volume)
         keys.takesBrightnessKeys = value.shows(.brightness)
         if previous.nowPlayingEnabled != value.nowPlayingEnabled {
@@ -404,7 +442,7 @@ final class ActivityHub {
         changed()
     }
 
-    private func changed() {
+    func changed() {
         let event: CalendarEventInfo? = calendar.inProgressMeeting ?? calendar.upcomingMeeting ?? {
             if case let .upcomingEvent(event)? = center.activities[.upcomingEvent] { return event }
             return nil
@@ -578,5 +616,5 @@ final class ActivityHub {
         if actual != .granted, wasGranted { calendar.stop(); center.remove(.upcomingEvent) }
     }
 
-    private func startCalendar() { calendar.start() }
+    private func startCalendar() { loadMeetingDismissals(); calendar.start() }
 }

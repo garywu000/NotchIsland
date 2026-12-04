@@ -7,6 +7,7 @@ public final class SettingsStore {
         didSet {
             guard oldValue != value else { return }
             save()
+            publishDropActions()
             onChange?(value)
         }
     }
@@ -18,9 +19,26 @@ public final class SettingsStore {
         .appendingPathComponent("NotchIsland/settings.json")) {
         self.file = file
         if FileManager.default.fileExists(atPath: file.path) {
-            do { value = try AppSettings.decode(Data(contentsOf: file)) }
-            catch { value = .init(); self.error = "Settings could not be loaded: \(error.localizedDescription)" }
+            do {
+                let (settings, migrated) = try AppSettings.decodeWithMigration(Data(contentsOf: file))
+                value = settings
+                if migrated { save() }
+            } catch {
+                value = .init()
+                self.error = "Settings could not be loaded: \(error.localizedDescription)"
+            }
         } else { value = .init() }
+        publishDropActions()
+    }
+
+    private func publishDropActions() {
+        let directory = file.deletingLastPathComponent()
+        let lines = value.dropActions.filter { $0.enabled && $0.unattendedIssue == nil }
+            .map { "\($0.id)\t\($0.title)\n" }.joined()
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try Data(lines.utf8).write(to: directory.appendingPathComponent("actions.txt"), options: .atomic)
+        } catch { self.error = "Actions could not be published: \(error.localizedDescription)" }
     }
 
     private func save() {

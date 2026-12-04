@@ -41,7 +41,13 @@ The handoff below records the earlier M3 baseline and M4 plan.
 | M2 | Live activities (Now Playing, timer, meetings), pop-ups (volume/brightness takeover, charging, low battery, AirPods bloom, input source, Timer Done) | ✅ merged (PR #3) |
 | M2.1 | Now Playing two-wing layout fix, AirPods ⇄ Now Playing morph | ✅ merged (PR #4) |
 | M3 | Menu bar tray (hidden icons), tucking via a divider, timer pause/resume, charger states, Pinyin pop-up fix | ✅ merged (PR #5) |
-| **M4** | **File shelf, Settings, onboarding, global shortcut, external-display pill, follow-ups** | **⏭ next — see §5** |
+| M4 | File shelf, Settings, onboarding, global shortcut, external-display pill | ✅ merged |
+| M5 | Clipboard history, activity API, camera mirror, meeting join, screenshot inbox | ✅ merged |
+| M6 | Mic/camera/screen indicator, quick controls | ✅ merged (PRs #11–#13) |
+| M7 | Camera Notes, per-app volume | ✅ merged (PR #16) |
+| M8 | Agent activities (Claude Code, Codex), system stats | ✅ merged (PR #19) |
+| Siri | Timer App Intents, listening glow (phrase registration on hold) | ✅ merged (PR #23) |
+| **M9** | **Audit (§8), smart alerts, Today glance, 1.0** | **in progress** |
 
 ## 2. Architecture (where things live)
 
@@ -141,11 +147,10 @@ or combined camera/microphone activity, with a 30-second call cooldown.
 
 App Volume is implemented behind `AudioProcessBackend`, with a private tap and
 aggregate per adjusted app, C11 Float32 render, gain ramp, watchdog, route/restart/sleep
-recovery and optional remembered levels. **Production tapping is disabled** by
-`HALAudioProcessBackend.liveGateVerified` until the live safety gate passes. The
-mixer and Settings explain this state. No tap is created at launch or at unity
+recovery and optional remembered levels. Production tapping is **enabled**:
+`HALAudioProcessBackend.liveGateVerified` is `true` since the live gate passed on 2026-11-28
+(see the Gate 0 note below and §8). No tap is created at launch or at unity
 volume; opted-in remembered levels can attach on new playback after launch.
-Do not enable the production gate based solely on unit tests.
 
 ### M7 debug commands
 
@@ -234,3 +239,11 @@ The probe and source were cleaned up. Logs are in ignored `.build/m7-live-*.log`
 - Agents post `notchisland://agent?kind=&session=&state=working|needsInput|done|failed&project=&detail=&host=` (detail is a fixed vocabulary; prompts and code never leave the hook). `AgentBoard` (IslandCore) holds sessions; a needs-input agent outranks everything in the compact island.
 - Settings → Activities → Connect adds `notchisland hook claude` to `~/.claude/settings.json` (UserPromptSubmit, PreToolUse, Notification, Stop, SessionEnd) or a `notify` line to `~/.codex/config.toml`, with a timestamped backup. Codex's notify hook only reports turn completion.
 - The system stats strip samples once a second only while the Now tab is on screen (measured ~0.09% of one core).
+
+## 8. M9 audit (2026-11-29)
+
+The signed-app audit that opens M9 is recorded in [history/m9-audit.md](history/m9-audit.md).
+- **Passed:** Camera Notes capture exclusion, per-app gain, mute, unity teardown and no false mic use.
+- **Fixed:** helper grouping.
+- **Measured:** idle CPU and memory.
+- **Still open:** the hands-on checks listed at the end of that page. They replace the M7 "Signed-app/live checklist" above.

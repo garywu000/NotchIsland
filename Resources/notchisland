@@ -9,10 +9,47 @@ encode() {
 }
 usage() {
     printf '%s\n' 'Usage: notchisland notify --id ID --title TITLE [--subtitle TEXT] [--symbol NAME] [--progress N] [--state STATE] [--open URL]' '       notchisland agent --kind KIND --session ID (--state STATE | --end) [--project NAME] [--detail LABEL]' '       notchisland hook claude|codex' '       notchisland end --id ID' '       notchisland run --id ID --title TITLE -- command [args...]' >&2
+    printf '%s\n' '       notchisland shelf add <path…>' '       notchisland action <action-id-or-title> <path…>' '       notchisland actions' >&2
     exit 2
 }
 post() {
     open -g "notchisland://activity?$1"
+}
+post_files() {
+    route=$1
+    separator=$2
+    shift 2
+    [ "$#" -gt 0 ] || usage
+    for path do
+        case "$path" in
+            ''|//*) usage ;;
+            /*|file://*) ;;
+            *://*) usage ;;
+            *) path="$PWD/$path" ;;
+        esac
+        route="${route}${separator}path=$(encode "$path")"
+        separator='&'
+    done
+    if [ "${NOTCHISLAND_DRY_RUN:-0}" = 1 ]; then
+        printf '%s\n' "notchisland://$route"
+        return
+    fi
+    umask 077
+    inbox="$HOME/Library/Application Support/NotchIsland/.cli-requests"
+    /bin/mkdir -p "$inbox"
+    if [ -L "$inbox" ] || [ "$(/usr/bin/stat -f '%u:%Lp' "$inbox")" != "$(/usr/bin/id -u):700" ]; then
+        printf '%s\n' 'Notch Island CLI request directory must be private and owned by you.' >&2
+        return 1
+    fi
+    token=$(/usr/bin/uuidgen)
+    request=$(/usr/bin/mktemp "$inbox/.request.XXXXXXXX")
+    trap '/bin/rm -f "$request"' EXIT
+    printf '%s' "notchisland://$route" > "$request"
+    /bin/mv -n "$request" "$inbox/$token"
+    if ! /usr/bin/open -g -b dev.notchisland.app "notchisland://cli/request?token=$token"; then
+        /bin/rm -f "$inbox/$token"
+        return 1
+    fi
 }
 [ "$#" -gt 0 ] || usage
 action=$1
@@ -131,6 +168,20 @@ exit 0;
 '
 
 case "$action" in
+    shelf)
+        [ "${1:-}" = add ] || usage
+        shift
+        post_files 'shelf/add?' '' "$@"
+        exit ;;
+    action)
+        [ "$#" -ge 2 ] && [ -n "$1" ] || usage
+        action_id=$1
+        shift
+        post_files "action/run?id=$(encode "$action_id")" '&' "$@"
+        exit ;;
+    actions)
+        [ "$#" -eq 0 ] || usage
+        exec cat "$HOME/Library/Application Support/NotchIsland/actions.txt" ;;
     agent)
         kind= session= state= detail= project=
         while [ "$#" -gt 0 ]; do

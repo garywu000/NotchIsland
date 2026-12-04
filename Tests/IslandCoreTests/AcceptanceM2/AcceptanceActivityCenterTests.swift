@@ -202,11 +202,12 @@ struct AcceptanceActivityCenterTests {
         center.update(event, now: Self.t0)
         center.update(playing, now: Self.t0)
 
-        // Just before start - 5 min -> P4 event loses to P3 playing
-        #expect(center.primary(now: start.addingTimeInterval(-300.001)) == playing)
+        // Meeting windows changed (user, 2026-11-30): shown from 60 min before until the end; urgent (beats music) from 10 min before to 5 min after the start.
+        // Just before start - 10 min -> event loses to playing
+        #expect(center.primary(now: start.addingTimeInterval(-600.001)) == playing)
 
-        // Exact start - 5 min (inclusive) -> P2 event beats P3 playing
-        #expect(center.primary(now: start.addingTimeInterval(-300)) == event)
+        // Exact start - 10 min (inclusive) -> event beats playing
+        #expect(center.primary(now: start.addingTimeInterval(-600)) == event)
 
         // At start -> P2 event beats P3 playing
         #expect(center.primary(now: start) == event)
@@ -217,18 +218,18 @@ struct AcceptanceActivityCenterTests {
         // Exact start + 5 min (exclusive) -> event no longer eligible, P3 playing wins
         #expect(center.primary(now: start.addingTimeInterval(300)) == playing)
 
-        // Solo event at exact start + 5 min -> nil
+        // Solo event: shown until it ends (30 min long), then nothing
         var solo = ActivityCenter()
         solo.update(event, now: Self.t0)
-        #expect(solo.primary(now: start.addingTimeInterval(299.999)) == event)
-        #expect(solo.primary(now: start.addingTimeInterval(300)) == nil)
-        #expect(solo.primary(now: start.addingTimeInterval(600)) == nil)
+        #expect(solo.primary(now: start.addingTimeInterval(300)) == event)
+        #expect(solo.primary(now: start.addingTimeInterval(1_799)) == event)
+        #expect(solo.primary(now: start.addingTimeInterval(1_800)) == nil)
     }
 
     // MARK: - Priority Rule 3: Now Playing (Playing)
 
     @Test func acceptanceM2Priority3PlayingBeats15MinEventAndLosesToTimerAnd5MinEvent() {
-        let start = Self.t0.addingTimeInterval(600) // 10 min from t0 (in P4 band)
+        let start = Self.t0.addingTimeInterval(1_200) // 20 min from t0 (shown, below playing)
         let event = LiveActivity.upcomingEvent(makeEvent(start: start))
         let playing = LiveActivity.nowPlaying(makeNowPlaying(timestamp: Self.t0, isPlaying: true))
 
@@ -239,48 +240,49 @@ struct AcceptanceActivityCenterTests {
         // At t0 (10 min before start): P3 playing beats P4 event
         #expect(center.primary(now: Self.t0) == playing)
 
-        // At start - 5 min: P2 event overtakes P3 playing
-        #expect(center.primary(now: start.addingTimeInterval(-300)) == event)
+        // At start - 10 min: the event overtakes playing
+        #expect(center.primary(now: start.addingTimeInterval(-600)) == event)
 
         // Adding a running timer overtakes both
         let timer = LiveActivity.timer(makeTimer(endDate: start.addingTimeInterval(60)))
-        center.update(timer, now: start.addingTimeInterval(-300))
-        #expect(center.primary(now: start.addingTimeInterval(-300)) == timer)
+        center.update(timer, now: start.addingTimeInterval(-600))
+        #expect(center.primary(now: start.addingTimeInterval(-600)) == timer)
     }
 
     // MARK: - Priority Rule 4: Upcoming Event [start - 15m, start - 5m)
 
     @Test func acceptanceM2Priority4EventWithin15MinutesExactBoundariesAndBeatsPausedNowPlaying() {
-        let start = Self.t0.addingTimeInterval(2_000)
+        // Meeting windows changed (user, 2026-11-30): shown from 60 min before until the end; urgent (beats music) from 10 min before to 5 min after the start.
+        let start = Self.t0.addingTimeInterval(5_000)
         let event = LiveActivity.upcomingEvent(makeEvent(start: start))
 
         var solo = ActivityCenter()
         solo.update(event, now: Self.t0)
 
-        // More than 15 min ahead -> nil
-        #expect(solo.primary(now: start.addingTimeInterval(-900.001)) == nil)
+        // More than 60 min ahead -> nil
+        #expect(solo.primary(now: start.addingTimeInterval(-3_600.001)) == nil)
 
-        // Exact start - 15 min (inclusive) -> primary
-        #expect(solo.primary(now: start.addingTimeInterval(-900)) == event)
+        // Exact start - 60 min (inclusive) -> primary
+        #expect(solo.primary(now: start.addingTimeInterval(-3_600)) == event)
 
-        // Mid-window (10 min ahead) -> primary
-        #expect(solo.primary(now: start.addingTimeInterval(-600)) == event)
+        // Mid-window (20 min ahead) -> primary
+        #expect(solo.primary(now: start.addingTimeInterval(-1_200)) == event)
 
-        // Just before -5 min -> still primary
-        #expect(solo.primary(now: start.addingTimeInterval(-300.001)) == event)
+        // Just before -10 min -> still primary
+        #expect(solo.primary(now: start.addingTimeInterval(-600.001)) == event)
 
-        // Beats recently paused NowPlaying (P5), while > 15 min ahead loses to recently paused NowPlaying
-        let tBeforeWindow = start.addingTimeInterval(-905)
+        // Beats recently paused Now Playing, while > 60 min ahead loses to it
+        let tBeforeWindow = start.addingTimeInterval(-3_605)
         var combined = ActivityCenter()
         let paused = LiveActivity.nowPlaying(makeNowPlaying(timestamp: tBeforeWindow, isPlaying: false))
         combined.update(event, now: tBeforeWindow)
         combined.update(paused, now: tBeforeWindow)
 
-        // At start - 901 (paused 4 s ago, event > 15 min away) -> P5 paused wins
-        #expect(combined.primary(now: start.addingTimeInterval(-901)) == paused)
+        // At start - 3601 (paused 4 s ago, event > 60 min away) -> paused wins
+        #expect(combined.primary(now: start.addingTimeInterval(-3_601)) == paused)
 
-        // At start - 900 (paused 5 s ago, event == 15 min away) -> P4 event wins over P5 paused
-        #expect(combined.primary(now: start.addingTimeInterval(-900)) == event)
+        // At start - 3600 (paused 5 s ago, event == 60 min away) -> event wins over paused
+        #expect(combined.primary(now: start.addingTimeInterval(-3_600)) == event)
     }
 
     // MARK: - Priority Rule 5: Paused Now Playing (< 30 s)
@@ -416,14 +418,14 @@ struct AcceptanceActivityCenterTests {
         center.update(playingAgain, now: base.addingTimeInterval(700))
         #expect(center.primary(now: base.addingTimeInterval(700)) == event)
 
-        // +1300s (start + 5 min): event expires -> P3 playing wins
+        // +1300s (start + 5 min): no longer urgent -> playing wins again
         #expect(center.primary(now: base.addingTimeInterval(1_300)) == playingAgain)
 
-        // +1310s: playback pauses -> P5 paused wins for < 30 s, then nil at +1340s
+        // +1310s: playback pauses -> the meeting under way shows (it ranks above a paused track) until it ends at +2800s
         let pausedAgain = LiveActivity.nowPlaying(makeNowPlaying(timestamp: base.addingTimeInterval(1_310), isPlaying: false))
         center.update(pausedAgain, now: base.addingTimeInterval(1_310))
-        #expect(center.primary(now: base.addingTimeInterval(1_339)) == pausedAgain)
-        #expect(center.primary(now: base.addingTimeInterval(1_340)) == nil)
+        #expect(center.primary(now: base.addingTimeInterval(1_339)) == event)
+        #expect(center.primary(now: base.addingTimeInterval(2_800)) == nil)
     }
 
     @Test func acceptanceM2ActivityCenterEdgePayloadsZeroLengthEventAndMinimalNowPlaying() {

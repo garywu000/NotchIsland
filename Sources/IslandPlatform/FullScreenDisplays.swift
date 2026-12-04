@@ -6,7 +6,7 @@ import AppKit
 public enum FullScreenDisplays {
     private typealias Connection = @convention(c) () -> UInt32
     private typealias CopySpaces = @convention(c) (UInt32) -> Unmanaged<CFArray>?
-    private static let spaces: (() -> [[String: Any]]?)? = {
+    static let spaces: (() -> [[String: Any]]?)? = {
         guard let handle = dlopen(nil, RTLD_LAZY) else { return nil }
         defer { dlclose(handle) }
         guard let connection = dlsym(handle, "_CGSDefaultConnection"),
@@ -15,6 +15,19 @@ public enum FullScreenDisplays {
         let copySpaces = unsafeBitCast(copy, to: CopySpaces.self)
         return { copySpaces(getConnection())?.takeRetainedValue() as? [[String: Any]] }
     }()
+
+    static func displayUUID(_ id: CGDirectDisplayID) -> String? {
+        guard let uuid = CGDisplayCreateUUIDFromDisplayID(id)?.takeRetainedValue() else { return nil }
+        return CFUUIDCreateString(nil, uuid) as String
+    }
+
+    static func managedDisplay(in spaces: [[String: Any]], uuid: String?, isMain: Bool,
+                               separateSpaces: Bool) -> [String: Any]? {
+        spaces.first {
+            guard let name = $0["Display Identifier"] as? String else { return false }
+            return name == uuid || (name == "Main" && (isMain || !separateSpaces))
+        }
+    }
 
     public static func current(for screens: [NSScreen]) -> Set<CGDirectDisplayID> {
         let managed = spaces?() ?? []
@@ -30,12 +43,8 @@ public enum FullScreenDisplays {
         let main = CGMainDisplayID()
         return Set(screens.compactMap { screen in
             let id = screen.displayID
-            let uuid = CGDisplayCreateUUIDFromDisplayID(id)?.takeRetainedValue()
-            let identifier = uuid.map { CFUUIDCreateString(nil, $0) as String }
-            let space = managed.first {
-                guard let name = $0["Display Identifier"] as? String else { return false }
-                return name == identifier || (name == "Main" && (id == main || !NSScreen.screensHaveSeparateSpaces))
-            }?["Current Space"] as? [String: Any]
+            let space = managedDisplay(in: managed, uuid: displayUUID(id), isMain: id == main,
+                                       separateSpaces: NSScreen.screensHaveSeparateSpaces)?["Current Space"] as? [String: Any]
             if space?["type"] as? Int == 4 { return id }
             // Public fallback, also detects borderless full-display video on an ordinary desktop.
             let target = CGDisplayBounds(id)

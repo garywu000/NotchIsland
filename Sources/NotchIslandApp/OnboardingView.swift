@@ -93,7 +93,7 @@ private struct OnboardingView: View {
             Text("These permissions are optional. You can skip any of them and revisit this guide from the menu bar.")
                 .foregroundStyle(.secondary)
             Divider()
-            permission("Accessibility", detail: "Read menu bar icon positions, paste clipboard items directly, and replace the system volume and brightness HUD.",
+            permission("Accessibility", detail: "Read menu bar icon positions, paste clipboard items directly, and replace the system volume and brightness HUD, and show the Caps Lock pop-up.",
                        granted: AXIsProcessTrusted(), action: "Grant") {
                 _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
             }

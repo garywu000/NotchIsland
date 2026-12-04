@@ -46,7 +46,7 @@ public enum IslandLayout {
     /// Target shape in screen coordinates, with its top edge at the screen top.
     public static func spec(for p: IslandPresentation, geometry: NotchGeometry,
                             compactStyle: CompactStyle, stretch: CGFloat = 0,
-                            expandedHeight: CGFloat = 170) -> IslandShapeSpec {
+                            expandedHeight: CGFloat = 170, dropTileCount: Int = 1) -> IslandShapeSpec {
         let notch = geometry.notchRect
         let screen = geometry.screenFrame
         var shape = IslandShapeSpec(frame: notch, bottomRadius: 10, earRadius: 0)
@@ -80,9 +80,16 @@ public enum IslandLayout {
             shape.bottomRadius = kind.bottomRadius
             shape.earRadius = 8
         case .dropTarget:
-            // Keep the drop zone within the notch width so menu items remain reachable.
-            shape.frame.size.height += 88
-            shape.bottomRadius = 20
+            if dropTileCount > 1 {
+                shape.frame.origin.x = notch.midX - DropGridLayout.width / 2
+                shape.frame.size = CGSize(width: DropGridLayout.width, height: DropGridLayout(count: dropTileCount).height)
+                shape.bottomRadius = 28   // concentric with the 14 pt tiles inside 14 pt padding
+                shape.earRadius = 8
+            } else {
+                // The single-action fallback stays within the notch width.
+                shape.frame.size.height += 88
+                shape.bottomRadius = 20
+            }
         case .expanded:
             // Height is content-driven in M2 (176–272 pt, Gemini design review #1); the app sets it.
             shape = IslandShapeSpec(frame: CGRect(x: notch.midX - 240, y: screen.maxY - expandedHeight,
@@ -98,7 +105,7 @@ public enum IslandLayout {
         if geometry.isFloating {
             shape.earRadius = 0
             shape.bottomRadius = min(28, shape.frame.height / 2)
-            if p == .dropTarget { shape.frame = CGRect(x: notch.midX - 90, y: 0, width: 180, height: shape.frame.height) }
+            if p == .dropTarget, dropTileCount <= 1 { shape.frame = CGRect(x: notch.midX - 90, y: 0, width: 180, height: shape.frame.height) }
         }
         shape.frame.origin.y = notch.maxY - shape.frame.height
         return shape

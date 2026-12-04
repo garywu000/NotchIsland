@@ -125,8 +125,13 @@ enum ActivityFormat {
         return "\(mins):\(twoDigits(secs))"
     }
 
-    static func meetingCompact(start: Date, now: Date, narrow: Bool) -> String {
+    static func meetingCompact(start: Date, end: Date? = nil, now: Date, narrow: Bool) -> String {
         let delta = start.timeIntervalSince(now)
+        // Under way for more than 5 minutes: how long is left, rather than "Now" for the whole meeting.
+        if let end, delta < -300, end > now {
+            let left = max(1, Int(ceil(end.timeIntervalSince(now) / 60)))
+            return narrow ? "\(left)m" : "\(left)m left"
+        }
         if delta <= 60 {
             return "Now"
         }

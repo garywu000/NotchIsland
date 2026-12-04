@@ -171,23 +171,25 @@ struct AcceptanceM3PausedTimerTests {
 
         // Loses to P4 upcoming event within 15 min [-15m, -5m), exact boundary at -900 s
         do {
-            let eventStart = pauseTime.addingTimeInterval(905)
+            // Meeting windows changed (user, 2026-11-30): an event shows from 60 min before its start.
+            let eventStart = pauseTime.addingTimeInterval(3_605)
             let upcoming = LiveActivity.upcomingEvent(makeEvent(start: eventStart))
             var center = ActivityCenter()
             center.update(pausedTimer, now: pauseTime)
             center.update(upcoming, now: pauseTime)
 
-            // 900.001 s before event (> 15 min) and timer paused 4.999 s ago -> paused timer wins
-            #expect(center.primary(now: eventStart.addingTimeInterval(-900.001)) == pausedTimer)
-            // Exact 900.0 s before event (== 15 min) and timer paused 5 s ago -> event wins
-            #expect(center.primary(now: eventStart.addingTimeInterval(-900.0)) == upcoming)
+            // 3600.001 s before event (> 60 min) and timer paused 4.999 s ago -> paused timer wins
+            #expect(center.primary(now: eventStart.addingTimeInterval(-3_600.001)) == pausedTimer)
+            // Exact 3600 s before event (== 60 min) and timer paused 5 s ago -> event wins
+            #expect(center.primary(now: eventStart.addingTimeInterval(-3_600.0)) == upcoming)
             // 600 s before event (10 min) -> event wins
             #expect(center.primary(now: eventStart.addingTimeInterval(-600.0)) == upcoming)
         }
 
         // Wins over an event that already passed its +5 min window (start + 300)
         do {
-            let endedEvent = LiveActivity.upcomingEvent(makeEvent(start: now.addingTimeInterval(-300)))
+            // An event that has ended (30 min long, started 31 min ago); one under way would now show until it ends.
+            let endedEvent = LiveActivity.upcomingEvent(makeEvent(start: now.addingTimeInterval(-1_860)))
             var center = ActivityCenter()
             center.update(pausedTimer, now: pauseTime)
             center.update(endedEvent, now: pauseTime)

@@ -8,7 +8,7 @@ import IslandCore
     public private(set) var scratchTitle = "Pasted Text"
     public private(set) var lastError: String?
     @ObservationIgnored private let file: URL
-    public static let maximumImportBytes = 256 * 1024
+    nonisolated public static let maximumImportBytes = 256 * 1024
 
     public init(file: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("NotchIsland/camera-notes.json")) {
         self.file = file
@@ -46,15 +46,36 @@ import IslandCore
         save()
     }
     public func importFile(at url: URL) throws -> CameraNote {
+        let note = try Self.readImport(at: url)
+        try addImportedNotes([note])
+        return note
+    }
+
+    nonisolated static func readImport(at url: URL) throws -> CameraNote {
         guard ["txt", "md"].contains(url.pathExtension.lowercased()) else { throw CocoaError(.fileReadUnsupportedScheme) }
         let access = url.startAccessingSecurityScopedResource()
         defer { if access { url.stopAccessingSecurityScopedResource() } }
-        let handle = try FileHandle(forReadingFrom: url)
+        let handle = try DropActionDocuments.openRegularFile(url)
         defer { try? handle.close() }
         let data = try handle.read(upToCount: Self.maximumImportBytes + 1) ?? Data()
         guard data.count <= Self.maximumImportBytes else { throw CocoaError(.fileReadTooLarge) }
         guard let body = String(data: data, encoding: .utf8) else { throw CocoaError(.fileReadInapplicableStringEncoding) }
-        return create(title: url.deletingPathExtension().lastPathComponent, body: body)
+        return CameraNote(title: normalizedTitle(url.deletingPathExtension().lastPathComponent), body: body)
+    }
+
+    /// Save the whole drop before publishing any of its notes to the UI.
+    func addImportedNotes(_ imported: [CameraNote]) throws {
+        let next = imported + notes
+        do {
+            try write(next)
+            lastError = nil
+        } catch {
+            lastError = error.localizedDescription
+            throw error
+        }
+        notes = next
+        activeNoteID = imported.first?.id
+        scratchText = nil
     }
     @discardableResult public func loadFromClipboard() -> Bool {
         guard let text = NSPasteboard.general.string(forType: .string), !text.isEmpty else { return false }
@@ -66,13 +87,17 @@ import IslandCore
         scratchText = text
         activeNoteID = nil
     }
-    private static func normalizedTitle(_ title: String) -> String {
+    nonisolated private static func normalizedTitle(_ title: String) -> String {
         title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Untitled" : title
     }
+    private func write(_ snapshot: [CameraNote]) throws {
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try JSONEncoder().encode(snapshot).write(to: file, options: .atomic)
+    }
+
     private func save() {
         do {
-            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try JSONEncoder().encode(notes).write(to: file, options: .atomic)
+            try write(notes)
             lastError = nil
         } catch { lastError = error.localizedDescription }
     }

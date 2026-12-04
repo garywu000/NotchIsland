@@ -73,6 +73,18 @@ public enum MenuBarLayout {
     }
 
     /// Left edge of the left-most visible item right of the notch.
+    /// The narrowest wing that can stand alone (an icon and a label like "12:34").
+    public static let singleWingMinimum: CGFloat = 56
+
+    /// The right boundary to use when the scan couldn't read every status item: the nearest item it did read,
+    /// but never more than `uncertainRoom` of wing, so an icon it missed next to the notch stays clear. Icons only
+    /// reach the notch on a full menu bar, so this keeps the island in the menu bar instead of hanging below it.
+    public static func uncertainRightBoundary(readable items: [MenuBarItemFrame], geometry: NotchGeometry,
+                                              uncertainRoom: CGFloat = singleWingMinimum, padding: CGFloat = 12) -> CGFloat {
+        let cap = geometry.notchRect.maxX + padding + uncertainRoom
+        return min(cap, rightOccupancy(items, geometry: geometry) ?? cap)
+    }
+
     public static func rightOccupancy(_ items: [MenuBarItemFrame], geometry: NotchGeometry) -> CGFloat? {
         let visibility = classify(items, geometry: geometry)
         return items.filter { visibility[$0.id] == .visible && $0.frame.minX >= geometry.notchRect.maxX }

@@ -1,6 +1,7 @@
 import AppKit
 import ApplicationServices
 import AVFoundation
+import Intents
 import IslandCore
 import IslandPlatform
 import ServiceManagement
@@ -14,6 +15,7 @@ enum SettingsSection: String, Hashable, Sendable {
     case quickControls
     case clipboard
     case screenshots
+    case dropActions
     case meetings
     case activityAPI
     case cameraMirror
@@ -81,6 +83,8 @@ struct SettingsView: View {
     private let hooks = AgentHookInstaller()
     @State private var availableShortcuts: [String] = []
     @State private var showShortcutGuide = false
+    @State private var focusAuth = INFocusStatusCenter.default.authorizationStatus
+    @State private var showSpaceLabels = false
 
     init(store: SettingsStore, hub: ActivityHub, router: SettingsRouter? = nil) {
         self.store = store
@@ -101,6 +105,33 @@ struct SettingsView: View {
                     LabeledContent("Camera mirror", value: "⌥⌘M")
                     Toggle("Show floating pill on external displays", isOn: $store.value.externalPillEnabled)
                     Toggle("Show Now Playing", isOn: $store.value.nowPlayingEnabled)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Toggle("Hide Now Playing during Focus", isOn: $store.value.hideNowPlayingDuringFocus)
+                            .disabled(!store.value.nowPlayingEnabled)
+                        Text("Keeps the closed island quiet while any Focus is on. Media controls stay available when you open the island.")
+                            .font(.caption).foregroundStyle(.secondary)
+                        if store.value.hideNowPlayingDuringFocus {
+                            switch focusAuth {
+                            case .authorized: EmptyView()
+                            case .notDetermined:
+                                HStack {
+                                    Text("Allow NotchIsland to read Focus status.").font(.caption).foregroundStyle(.secondary)
+                                    Spacer()
+                                    Button("Allow") {
+                                        INFocusStatusCenter.default.requestAuthorization { status in
+                                            Task { @MainActor in focusAuth = status; hub.quickControls.refreshFocusStatus() }
+                                        }
+                                    }.controlSize(.small)
+                                }
+                            default:
+                                HStack {
+                                    Text("Focus status access is off in System Settings.").font(.caption).foregroundStyle(.secondary)
+                                    Spacer()
+                                    Button("Open System Settings") { openPrivacyPane("Privacy_Focus") }.controlSize(.small)
+                                }
+                            }
+                        }
+                    }
                     Toggle("Launch at login", isOn: Binding(
                         get: { loginStatus == .enabled || loginStatus == .requiresApproval },
                         set: { changeLogin($0) }))
@@ -126,15 +157,83 @@ struct SettingsView: View {
                     Button("Reset App Volumes") { hub.appVolume.resetAll() }
                 }
                 Section("Pop-ups") {
-                    ForEach(TransientKind.allCases, id: \.self) { kind in
+                    // Health alerts have their own section; the desktop switch is opt-in below.
+                    ForEach(TransientKind.allCases.filter { ![.systemAlert, .spaceSwitch, .capsLock, .copied].contains($0) }, id: \.self) { kind in
                         Toggle(label(kind), isOn: Binding(
                             get: { store.value.shows(kind) },
                             set: { store.value.setPopup(kind, enabled: $0) }))
                     }
+                    VStack(alignment: .leading, spacing: 4) {
+                        // Shown off until Accessibility is granted, so the switch never claims to work (design review #4).
+                        Toggle("Caps Lock", isOn: Binding(
+                            get: { axTrusted && store.value.shows(.capsLock) },
+                            set: { store.value.setPopup(.capsLock, enabled: $0) }))
+                            .disabled(!axTrusted)
+                        Toggle("Copy confirmation (⌘C)", isOn: Binding(
+                            get: { axTrusted && store.value.shows(.copied) },
+                            set: { store.value.setPopup(.copied, enabled: $0) }))
+                            .disabled(!axTrusted)
+                        if !axTrusted {
+                            HStack {
+                                Text("Needs Accessibility to detect Caps Lock and ⌘C.").font(.caption).foregroundStyle(.secondary)
+                                Spacer()
+                                Button("Open System Settings") { openPrivacyPane("Privacy_Accessibility") }.controlSize(.small)
+                            }
+                        }
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Toggle("Desktop switch", isOn: $store.value.alertSpaceSwitch)
+                                .disabled(!hub.spaces.isAvailable)
+                            Spacer()
+                            Button("Labels…") { showSpaceLabels = true }
+                                .controlSize(.small)
+                                .disabled(!hub.spaces.isAvailable || !store.value.alertSpaceSwitch)
+                        }
+                        Text(hub.spaces.isAvailable ? "Shows which desktop you moved to." : "Unavailable on this version of macOS.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    .sheet(isPresented: $showSpaceLabels) { SpaceLabelsSheet(store: store, desktops: hub.spaces.desktops()) }
                     Text("Turn off volume or brightness to use the original macOS controls and HUD.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 .id(SettingsSection.popups)
+
+                Section {
+                    Toggle("Mac running hot", isOn: $store.value.alertThermal)
+                    Toggle("Low memory", isOn: $store.value.alertMemory)
+                    Toggle("App using high CPU", isOn: $store.value.alertStuckApp)
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text("Ignored apps")
+                            Spacer()
+                            Button("Add App…") { addIgnoredApp() }.controlSize(.small)
+                        }
+                        if store.value.alertIgnoredApps.isEmpty {
+                            Text("Apps you ignore never get a CPU alert.").font(.caption).foregroundStyle(.secondary)
+                        } else {
+                            ForEach(store.value.alertIgnoredApps, id: \.self) { bundleID in
+                                HStack(spacing: 8) {
+                                    Text(displayName(for: bundleID)).lineLimit(1)
+                                    Spacer()
+                                    Button {
+                                        store.value.alertIgnoredApps.removeAll { $0 == bundleID }
+                                    } label: {
+                                        Image(systemName: "minus.circle.fill").foregroundStyle(.secondary)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityLabel("Stop ignoring \(displayName(for: bundleID))")
+                                }
+                                .font(.callout)
+                            }
+                        }
+                    }
+                } header: {
+                    Text("Alerts")
+                } footer: {
+                    Text("Alerts appear only when your Mac needs attention, and won't repeat for 30 minutes unless things get worse.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
 
                 Section("Privacy Indicator") {
                     Toggle("Show microphone and camera indicator", isOn: $store.value.privacyIndicatorEnabled)
@@ -301,6 +400,11 @@ struct SettingsView: View {
                     }
                 }
                 .id(SettingsSection.clipboard)
+
+                DropActionsSettings(store: store, shortcuts: hub.quickControls)
+                    .id(SettingsSection.dropActions)
+
+                FolderMonitoringSettings(store: store)
 
                 Section("Screenshots") {
                     Toggle("Enable Screenshot Inbox", isOn: $store.value.screenshotsEnabled)
@@ -499,6 +603,8 @@ struct SettingsView: View {
                 .id(SettingsSection.menuBar)
 
                 if let error = store.error { Text(error).foregroundStyle(.red) }
+
+                aboutSection
             }
             .formStyle(.grouped)
             .frame(width: 520, height: 640)
@@ -522,6 +628,81 @@ struct SettingsView: View {
                 refreshSystemStatus()
             }
         }
+    }
+
+    private var aboutSection: some View {
+        let bundle = Bundle.main
+        let name = bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String
+            ?? bundle.object(forInfoDictionaryKey: "CFBundleName") as? String ?? "Notch Island"
+        let version = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—"
+        let build = bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "—"
+        return Section("About") {
+            LabeledContent(name, value: "Version \(version) (build \(build))")
+            VStack(alignment: .leading, spacing: 4) {
+                Button("Check for Updates", action: openLatestRelease)
+                Text("Opens the releases page in your browser. To update, quit Notch Island, then replace it in Applications.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Button("Quit Notch Island") { NSApp.terminate(nil) }
+            Button("Uninstall…", role: .destructive, action: confirmUninstall)
+        }
+    }
+
+    private func confirmUninstall() {
+        let confirmation = NSAlert()
+        confirmation.alertStyle = .warning
+        confirmation.messageText = "Uninstall Notch Island?"
+        confirmation.informativeText = "Notch Island will disconnect from Claude Code and Codex, stop opening at login, quit, and move to the Trash. Your settings stay on this Mac."
+        let uninstall = confirmation.addButton(withTitle: "Uninstall")
+        uninstall.hasDestructiveAction = true
+        uninstall.keyEquivalent = ""
+        confirmation.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
+        guard confirmation.runModal() == .alertFirstButtonReturn else { return }
+
+        let bundleURL = Bundle.main.bundleURL
+        do {
+            // Nothing is disconnected unless the app can really go to the Trash afterwards.
+            try AppUninstaller.checkMovable(bundleURL: bundleURL)
+            // Give back the screenshot location and thumbnail settings the inbox changed.
+            if store.value.screenshotPreviousDefaults != nil, !hub.screenshots.restoreDefaults() {
+                throw uninstallFailure("macOS’s screenshot settings couldn’t be restored. Turn off the Screenshot Inbox in Settings, then try again.")
+            }
+            // Only hooks this app added are removed; anything else in those settings stays.
+            let results: [(String, HookStatus, () -> HookStatus)] = [
+                ("Claude Code", hooks.uninstallClaude(), hooks.claudeStatus),
+                ("Codex", hooks.uninstallCodex(), hooks.codexStatus),
+            ]
+            for (name, status, current) in results {
+                switch status {
+                case .notInstalled: continue
+                case .installed: throw uninstallFailure("The \(name) connection couldn’t be removed.")
+                case .conflict(let detail), .error(let detail):
+                    // A symlinked settings file is never edited, so it can't hold a hook this app added.
+                    if case .conflict = current() { continue }
+                    throw uninstallFailure("The \(name) connection couldn’t be removed: \(detail)")
+                }
+            }
+            do { try SMAppService.mainApp.unregister() } catch {
+                // Already not a login item is fine; anything else would leave it opening at login.
+                let status = SMAppService.mainApp.status
+                if status != .notRegistered, status != .notFound { throw error }
+            }
+            try AppUninstaller.moveToTrash(bundleURL: bundleURL)
+            NSApp.terminate(nil)
+        } catch {
+            loginStatus = SMAppService.mainApp.status
+            let failure = NSAlert()
+            failure.alertStyle = .warning
+            failure.messageText = "Couldn’t uninstall Notch Island"
+            failure.informativeText = error.localizedDescription + "\n\nNotch Island is still installed and keeps running. Anything that was already disconnected can be turned on again in Settings."
+            failure.addButton(withTitle: "OK")
+            failure.runModal()
+            NSWorkspace.shared.activateFileViewerSelecting([bundleURL])
+        }
+    }
+
+    private func uninstallFailure(_ message: String) -> Error {
+        CocoaError(.fileWriteUnknown, userInfo: [NSLocalizedDescriptionKey: message])
     }
 
     // MARK: Quick Controls Helpers
@@ -674,6 +855,7 @@ struct SettingsView: View {
         loginStatus = SMAppService.mainApp.status
         axTrusted = AXIsProcessTrusted()
         cameraAuth = AVCaptureDevice.authorizationStatus(for: .video)
+        focusAuth = INFocusStatusCenter.default.authorizationStatus   // after Open System Settings (Codex review r1 #10)
         refreshShortcuts()
         hub.quickControls.refresh()
     }
@@ -710,6 +892,23 @@ struct SettingsView: View {
         store.value.clipboardExcludedBundleIDs.insert(bundleID)
     }
 
+    private func addIgnoredApp() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.application]
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        panel.directoryURL = URL(fileURLWithPath: "/Applications")
+        panel.prompt = "Ignore"
+        guard panel.runModal() == .OK, let url = panel.url,
+              let bundleID = Bundle(url: url)?.bundleIdentifier, !bundleID.isEmpty,
+              !store.value.alertIgnoredApps.contains(bundleID) else { return }
+        store.value.alertIgnoredApps.append(bundleID)
+    }
+
+    private func openPrivacyPane(_ anchor: String) {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(anchor)") { NSWorkspace.shared.open(url) }
+    }
+
     private func installCLI() {
         cliError = nil
         do {
@@ -731,6 +930,10 @@ struct SettingsView: View {
         case .charging: "Charging and power"
         case .lowBattery: "Low battery"
         case .bluetooth: "Bluetooth and AirPods"
+        case .systemAlert: "System alerts"
+        case .capsLock: "Caps Lock"
+        case .copied: "Copy confirmation"
+        case .spaceSwitch: "Desktop switch"
         case .inputSource: "Input source"
         case .timerFinished: "Timer finished"
         case .screenshot: "Screenshots"
@@ -780,5 +983,40 @@ struct ManagedScreenshotsConfirmationSheet: View {
         }
         .padding(22)
         .frame(width: 420)
+    }
+}
+
+/// Names for the desktops on the island's display ("Coding", "Mail"…), shown in the desktop-switch pill.
+private struct SpaceLabelsSheet: View {
+    @Bindable var store: SettingsStore
+    let desktops: (displayUUID: String, count: Int)?
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Desktop Labels").font(.headline)
+            if let desktops, desktops.count > 1 {
+                Form {
+                    ForEach(1...desktops.count, id: \.self) { index in
+                        let key = "\(desktops.displayUUID):\(index)"
+                        TextField("Desktop \(index)", text: Binding(
+                            get: { store.value.spaceLabels[key] ?? "" },
+                            set: { value in
+                                let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+                                store.value.spaceLabels[key] = trimmed.isEmpty ? nil : String(trimmed.prefix(SystemAlertCopy.spaceLabelMaxLength))
+                            }), prompt: Text("Desktop \(index)"))
+                    }
+                }
+                .formStyle(.grouped)
+                Text("Up to \(SystemAlertCopy.spaceLabelMaxLength) characters, like “Coding” or “Mail”.")
+                    .font(.caption).foregroundStyle(.secondary)
+            } else {
+                Text("Add another desktop in Mission Control to label desktops.")
+                    .foregroundStyle(.secondary)
+            }
+            HStack { Spacer(); Button("Done") { dismiss() }.keyboardShortcut(.defaultAction) }
+        }
+        .padding(20)
+        .frame(width: 360)
     }
 }

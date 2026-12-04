@@ -240,3 +240,149 @@ private struct FakeShelfPromiseReceiver: ShelfPromiseReceiver {
         #expect(ShelfStore(directory: root).load().isEmpty)
     }
 }
+
+@Test @MainActor func dropShelfClassifiesTextFilesAndMixedRawItems() async throws {
+    try await withService { root, service in
+        let notes = root.appendingPathComponent("notes.md")
+        let pdf = root.appendingPathComponent("pages.pdf")
+        try Data().write(to: notes)
+        try Data().write(to: pdf)
+        _ = await service.accept(fileURLs: [notes, pdf], items: [])
+        let items = service.shelf.items
+        #expect(service.actionKinds(for: Array(items.prefix(1))) == [.text])
+        #expect(service.actionKinds(for: items) == [.file, .pdf])
+
+        let text = NSPasteboardItem()
+        text.setString("notes", forType: .string)
+        let link = NSPasteboardItem()
+        link.setString("https://example.com/", forType: .URL)
+        link.setString("example", forType: .string)
+        #expect(service.preview(items: [text, link]) == .init(count: 2, kind: .link))
+        #expect(await service.accept(fileURLs: [], items: [text, link]) == 2)
+        #expect(service.actionKinds(for: Array(service.shelf.items.suffix(2))) == [.text, .link])
+    }
+}
+
+@Test @MainActor func dropShelfUndoRestoresNewlyMaterializedAttachments() async throws {
+    try await withService { root, service in
+        let bitmap = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 2, pixelsHigh: 2,
+                                                    bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                                    colorSpaceName: .deviceRGB, bytesPerRow: 8, bitsPerPixel: 32))
+        let imageDrop = NSPasteboardItem()
+        try #require(imageDrop.setData(try #require(bitmap.tiffRepresentation), forType: .tiff))
+        let payload = try #require(service.dropPayload(items: [imageDrop]))
+        let raw = try #require(await service.materialize(payload).first)
+
+        let promised = FakeShelfPromiseReceiver(expectedCount: 1, deliveredNames: ["attachment.txt"])
+        try #require(await service.accept(promises: [promised]) == 1)
+        let promise = try #require(service.shelf.items.first)
+        _ = service.detachReferences(to: [promise.url])
+        #expect(service.shelf.items.isEmpty)
+
+        let inputs = [raw, promise]
+        let snapshot = service.relocationSnapshot(for: inputs)
+        #expect(snapshot == inputs)
+        let target = root.appendingPathComponent("Moved", isDirectory: true)
+        try FileManager.default.createDirectory(at: target, withIntermediateDirectories: false)
+        let runner = DropActionRunner(cacheDirectory: service.dropActionCacheDirectory, shelfOwnedDirectory: service.cacheDirectory)
+        let move = try await runner.run(.init(.moveTo(folder: target.path)), on: inputs.map(\.url))
+        let token = try #require(move.undo)
+        service.add(fileURLs: move.outputs)
+        try await runner.undo(token)
+        service.remove(Set(service.shelf.items.map(\.id)))
+        service.addItems(snapshot)
+        service.flush()
+
+        #expect(service.shelf.items == inputs)
+        #expect(ShelfStore(directory: root).load() == inputs)
+        #expect(inputs.allSatisfy { FileManager.default.fileExists(atPath: $0.url.path) })
+    }
+}
+
+@Test @MainActor func dropShelfRenamePreservesAttachmentOwnershipAcrossSaveAndUndo() async throws {
+    try await withService { root, service in
+        let promised = FakeShelfPromiseReceiver(expectedCount: 1, deliveredNames: ["attachment.txt"])
+        try #require(await service.accept(promises: [promised]) == 1)
+        let item = try #require(service.shelf.items.first)
+        let runner = DropActionRunner(cacheDirectory: service.dropActionCacheDirectory, shelfOwnedDirectory: service.cacheDirectory)
+        let result = try await runner.run(.init(.rename(pattern: "Renamed {name}", folder: nil)), on: [item.url])
+        let token = try #require(result.undo)
+        let outputs = service.addRelocationOutputs(result.outputs, token: token, references: [item])
+        service.flush()
+        let renamed = try #require(ShelfStore(directory: root).load().first)
+        #expect(renamed.id == item.id)
+        #expect(renamed.kind == item.kind)
+        #expect(renamed.url.lastPathComponent == "Renamed attachment.txt")
+
+        try await runner.undo(token)
+        service.restoreRelocationReferences([item], replacing: outputs)
+        service.flush()
+        #expect(ShelfStore(directory: root).load() == [item])
+        #expect(FileManager.default.fileExists(atPath: item.url.path))
+    }
+}
+
+@Test @MainActor func dropShelfOwnsGeneratedCacheFilesAndReferencesExternalOutputs() async throws {
+    try await withService { root, service in
+        let raw = NSPasteboardItem()
+        try #require(raw.setString("local attachment", forType: .string))
+        let payload = try #require(service.dropPayload(items: [raw]))
+        let input = try #require(await service.materialize(payload).first)
+        let external = root.appendingPathComponent("external.txt")
+        try Data("external".utf8).write(to: external)
+
+        let runner = DropActionRunner(cacheDirectory: service.dropActionCacheDirectory, shelfOwnedDirectory: service.cacheDirectory)
+        let cached = try await runner.run(.init(.zip), on: [input.url])
+        let sibling = try await runner.run(.init(.zip), on: [external])
+        service.addActionOutputs(cached.outputs + sibling.outputs)
+        service.flush()
+        let owned = try #require(service.shelf.items.first)
+        let reference = try #require(service.shelf.items.last)
+        #expect(owned.isOwnedByShelf)
+        #expect(owned.url.deletingLastPathComponent().lastPathComponent == owned.id.uuidString)
+        #expect(!reference.isOwnedByShelf)
+        #expect(reference.url.path == sibling.outputs.first?.path)
+        let reopened = ShelfStore(directory: root).load()
+        #expect(reopened.first == owned)
+        #expect(reopened.last?.id == reference.id)
+        #expect(reopened.last?.url.resolvingSymlinksInPath() == reference.url.resolvingSymlinksInPath())
+
+        service.clear()
+        #expect(!FileManager.default.fileExists(atPath: owned.url.path))
+        #expect(cached.outputs.allSatisfy { !FileManager.default.fileExists(atPath: $0.path) })
+        #expect(FileManager.default.fileExists(atPath: reference.url.path))
+        #expect(FileManager.default.fileExists(atPath: input.url.path))
+    }
+}
+
+@Test @MainActor func dropShelfResolvesRepresentationsPerPasteboardItemInOrder() async throws {
+    try await withService { root, service in
+        let url = root.appendingPathComponent("existing.pdf")
+        try Data("file".utf8).write(to: url)
+        let file = NSPasteboardItem()
+        try #require(file.setString(url.absoluteString, forType: .fileURL))
+        try #require(file.setString("alternate representation", forType: .string))
+        let raw = NSPasteboardItem()
+        try #require(raw.setString("separate item", forType: .string))
+        let promise = NSPasteboardItem()
+        let promiseType = try #require(NSFilePromiseReceiver.readableDraggedTypes.last)
+        try #require(promise.setPropertyList(["com.adobe.pdf"], forType: .init(promiseType)))
+        try #require(promise.setString("alternate promise representation", forType: .string))
+
+        #expect(service.preview(items: [file]) == .init(count: 1, kind: .file))
+        #expect(service.preview(items: [promise]) == .init(count: 1, kind: .promisedFile))
+        #expect(service.preview(items: [raw, file, promise]) == .init(count: 3, kind: .file))
+        let payload = try #require(service.dropPayload(items: [raw, file, promise]) { receiver in
+            #expect(receiver.fileTypes == ["com.adobe.pdf"])
+            return FakeShelfPromiseReceiver(expectedCount: 1, deliveredNames: ["promised.pdf"])
+        })
+        #expect(payload.preview == .init(count: 3, kind: .file))
+        #expect(payload.kinds == [.text, .pdf])
+        let materialized = await service.materialize(payload)
+        #expect(materialized.map(\.kind) == [.text, .file, .promisedFile])
+        #expect(materialized.dropFirst().first?.url == url.standardizedFileURL)
+        #expect(materialized.last?.displayName == "promised.pdf")
+        let saved = try #require(materialized.first)
+        #expect(try String(contentsOf: saved.url, encoding: .utf8) == "separate item")
+    }
+}

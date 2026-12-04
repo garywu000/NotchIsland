@@ -49,7 +49,9 @@ Notch Island grows out of the notch with springy, interruptible motion, shows wh
 - **Privacy indicator** that names the app using your mic, camera or screen recording.
 - **Keep Awake**, with the time left.
 
-**Pop-ups** for volume, brightness, charging, low battery, AirPods and input sources, replacing the system HUD.
+**Pop-ups** for volume, brightness, charging, low battery, AirPods and input sources, replacing the system HUD, and a small check every time <kbd>⌘</kbd><kbd>C</kbd> copies something.
+
+**Drop Actions**: drag files toward the notch and drop them on an action: AirDrop, move or copy to a folder, zip, resize or compress images, pull text out of images and PDFs, combine PDFs, rename in bulk, or move to the Trash (with Undo). Folders can be watched so new files are handled automatically.
 
 **One hover away**
 - **Menu bar tray**: every icon the notch hides, back within reach.
@@ -59,7 +61,7 @@ Notch Island grows out of the notch with springy, interruptible motion, shows wh
 - **Camera mirror** and **Notes**, a teleprompter under the lens that stays out of screen recordings.
 - **Per-app volume**, **quick controls** (Focus, Dark Mode, Mute Mic) and **system stats**.
 
-<kbd>⌥</kbd><kbd>⌘</kbd><kbd>N</kbd> toggles the island from anywhere. <kbd>⌥</kbd><kbd>⌘</kbd><kbd>M</kbd> opens the mirror.
+<kbd>⌥</kbd><kbd>⌘</kbd><kbd>N</kbd> toggles the island from anywhere, <kbd>⌥</kbd><kbd>⌘</kbd><kbd>M</kbd> opens the mirror, and <kbd>⌥</kbd><kbd>⌘</kbd><kbd>D</kbd> runs an action on what's on the Shelf.
 
 ## Install
 
@@ -72,6 +74,8 @@ Notch Island grows out of the notch with springy, interruptible motion, shows wh
 3. Open **System Settings → Privacy & Security**, scroll down to *"Notch Island" was blocked*, click **Open Anyway** and confirm.
 
 You only do step 3 once. It's needed because the app isn't notarized by Apple yet; the download is built from this repository's `main` and each [release](https://github.com/garywu000/NotchIsland/releases) lists the commit it came from. Each permission is requested only when you turn on the feature that needs it.
+
+**Updating or uninstalling:** open Notch Island again from Applications or Spotlight to get Settings. **About** has Check for Updates, Quit and Uninstall. To update, quit, then drag the new version into Applications and choose Replace.
 
 Not on a notched Mac, or just curious? [Try it in your browser](https://garywu000.github.io/NotchIsland/#simulator) first.
 

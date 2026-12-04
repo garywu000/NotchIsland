@@ -197,8 +197,8 @@ struct EventCompactView<TrailingAccessory: View>: View {
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 15)) { ctx in
-            let fullText = ActivityFormat.meetingCompact(start: info.start, now: ctx.date, narrow: false)
-            let narrowText = ActivityFormat.meetingCompact(start: info.start, now: ctx.date, narrow: true)
+            let fullText = ActivityFormat.meetingCompact(start: info.start, end: info.end, now: ctx.date, narrow: false)
+            let narrowText = ActivityFormat.meetingCompact(start: info.start, end: info.end, now: ctx.date, narrow: true)
             let accessibilityText = "\(info.title.isEmpty ? "Event" : info.title), \(fullText)"
 
             CompactAccessorySlotLayout(

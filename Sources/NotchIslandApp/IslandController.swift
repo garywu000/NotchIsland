@@ -1,13 +1,14 @@
 import AppKit
+import Carbon
 import IslandCore
 import IslandPlatform
 import SwiftUI
 
 /// Borderless, non-activating panel that sits above the menu bar, centred on the notch.
-/// It never resizes and never becomes key (it must not steal typing from the frontmost app);
-/// only the SwiftUI shape inside animates.
+/// Keyboard actions, inline editing and deliberate clicks in an open Shelf can make the panel key.
 final class IslandPanel: NSPanel {
-    override var canBecomeKey: Bool { false }
+    var acceptsKeyboard = false
+    override var canBecomeKey: Bool { acceptsKeyboard }
     override var canBecomeMain: Bool { false }
 
     static let size = CGSize(width: 760, height: 452)   // room for the blur beside, and the shadow below, a ≤ 420 pt card (M7 meeting view)
@@ -29,6 +30,12 @@ final class IslandPanel: NSPanel {
     static func frame(for g: NotchGeometry) -> CGRect {
         CGRect(x: g.notchRect.midX - size.width / 2, y: g.notchRect.maxY - size.height,
                width: size.width, height: size.height)
+    }
+
+    static func isShelfShortcut(_ event: NSEvent, windowNumber: Int, isKeyWindow: Bool) -> Bool {
+        isKeyWindow && event.windowNumber == windowNumber
+            && (event.keyCode == kVK_Return || event.keyCode == kVK_ANSI_KeypadEnter)
+            && event.modifierFlags.intersection([.command, .control, .option, .shift]) == .command
     }
 }
 
@@ -62,7 +69,7 @@ final class IslandController: TrayHost {
     private func visuallyChanged(from old: IslandStateMachine, to new: IslandStateMachine) -> Bool {
         old.presentation != new.presentation || old.stretch != new.stretch ||
             old.compactStyle != new.compactStyle || old.currentTransient != new.currentTransient ||
-            old.lastTab != new.lastTab || old.expandedHeight != new.expandedHeight ||
+            old.lastTab != new.lastTab || old.expandedHeight != new.expandedHeight || old.dropTileCount != new.dropTileCount ||
             old.hasLiveActivity != new.hasLiveActivity || old.isFullScreen != new.isFullScreen
     }
     @ObservationIgnored var isMeasuringAnimation = false {
@@ -101,7 +108,17 @@ final class IslandController: TrayHost {
     @ObservationIgnored private(set) var shelfDragCallbacks = 0
 
     var dropPreview: ShelfDropPreview?
+    private(set) var dropActions: [DropAction] = []
+    private(set) var dropHover: Int?
     private(set) var shelfDropAccepting = false
+    private(set) var dropInterface: DropActionInterface?
+    private(set) var keyboardTile = 0
+    @ObservationIgnored private var shelfHadKeyboard = false
+
+    private var acceptsShelfShortcut: Bool {
+        guard !machine.isFullScreen, case .expanded(_, .shelf) = presentation else { return false }
+        return dropInterface == nil
+    }
 
     var presentation: IslandPresentation { machine.presentation }
     private(set) var motion = Motion()
@@ -114,18 +131,22 @@ final class IslandController: TrayHost {
     /// Menu bar blur beside the island: fully when expanded, a little while it notices the pointer or is pressed.
     var veilIntensity: CGFloat {
         guard !geometry.isFloating else { return 0 }
+        if dropInterface != nil { return 1 }
         return switch presentation {
         case .expanded: 1
         case .transient: 0.85   // pop-ups are wider than the notch: soften the icons they overlap
+        case .dropTarget where dropActions.count > 1: 1   // the 480 pt action grid spreads like the open island
         default: 0   // only when the card actually spreads into the menu bar (visual QA r2 #6)
         }
     }
     /// How far the blur reaches beyond the island; animated outward with the expand (a "push" wave).
     var veilReach: CGFloat {
         guard !geometry.isFloating else { return 0 }
+        if dropInterface != nil { return 120 }
         return switch presentation {
         case .expanded: 120
         case .transient: 48
+        case .dropTarget where dropActions.count > 1: 120
         default: 0
         }
     }
@@ -133,13 +154,18 @@ final class IslandController: TrayHost {
 
     /// The shape to draw: the machine's target spec, or the anticipation size during the launch breath.
     var spec: IslandShapeSpec {
+        if let dropInterface {
+            return IslandLayout.spec(for: .expanded(.pinned, .shelf), geometry: geometry,
+                                     compactStyle: machine.compactStyle, expandedHeight: dropInterface.height(notch: geometry.notchRect.height))
+        }
         if launchPulse, presentation == .idle {
             return IslandLayout.spec(for: .anticipation(compactUnderneath: false), geometry: geometry,
                                      compactStyle: machine.compactStyle)
         }
         // Reduce Motion: no rubber-band stretch (Codex review M1 #13).
         return IslandLayout.spec(for: presentation, geometry: geometry, compactStyle: machine.compactStyle,
-                                 stretch: reduceMotion ? 0 : machine.stretch, expandedHeight: machine.expandedHeight)
+                                 stretch: reduceMotion ? 0 : machine.stretch, expandedHeight: machine.expandedHeight,
+                                 dropTileCount: machine.dropTileCount)
     }
 
     init(geometry: NotchGeometry, displayID: CGDirectDisplayID, fullScreen: Bool, hub: ActivityHub) {
@@ -167,7 +193,7 @@ final class IslandController: TrayHost {
             guard let self else { return }
             let armed = point.map { self.shelfDropRegion.insetBy(dx: -18, dy: -22).contains($0) } == true
                 && !self.machine.isFullScreen && !self.isMeasuringAnimation
-                && !self.shelfDropSuppressed && self.dropIntakeID == nil
+                && !self.shelfDropSuppressed && self.dropIntakeID == nil && self.dropInterface == nil
             if armed {
                 if !self.shelfDropArmed {
                     self.shelfDropArmed = true
@@ -192,35 +218,94 @@ final class IslandController: TrayHost {
     // MARK: Shelf drops
 
     private var shelfDropRegion: CGRect {
+        if presentation == .dropTarget { return spec.frame }
         if case .expanded(_, .shelf) = presentation { return spec.frame }
         return IslandLayout.spec(for: .dropTarget, geometry: geometry, compactStyle: machine.compactStyle).frame
     }
 
     func isShelfDropPoint(_ point: CGPoint) -> Bool {
-        !machine.isFullScreen && !isMeasuringAnimation && !shelfDropSuppressed
-            && dropIntakeID == nil && shelfDropRegion.contains(point)
+        guard !machine.isFullScreen, !isMeasuringAnimation, !shelfDropSuppressed,
+              dropIntakeID == nil, dropInterface == nil, shelfDropRegion.contains(point) else { return false }
+        return presentation != .dropTarget || contains(point, in: spec)
     }
 
     func recordNativeShelfDrag() { shelfDragCallbacks += 1 }
 
-    func enterShelfDrop() {
+    func enterShelfDrop(preview: ShelfDropPreview, kinds: Set<DropItemKind>, at point: CGPoint) {
+        if dropPreview != preview { dropPreview = preview }
         if !shelfDropAccepting {
             shelfDropAccepting = true
             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
         }
-        if case .expanded(_, .shelf) = presentation { return }
+        let configured = [DropAction(.shelf)] + hub.settings.dropActions.filter { $0.kind != .shelf }
+        let actions = hub.settings.dropGridEnabled && !hub.dropActions.isRunning && geometry.screenFrame.width >= DropGridLayout.width
+            ? DropActionRules.fitGrid(DropActionRules.applicable(configured, to: kinds, count: preview.count, onGrid: true,
+                                               trashOnGrid: hub.settings.trashOnDropGrid,
+                                               includesTextFile: kinds == [.text] && [.file, .promisedFile].contains(preview.kind)),
+                capacity: 2 * DropGridLayout.columns)
+            : [DropAction(.shelf)]
+        let target = IslandLayout.spec(for: .dropTarget, geometry: geometry, compactStyle: machine.compactStyle,
+                                       dropTileCount: actions.count)
+        if case .expanded(_, .shelf) = presentation, actions.count <= 1 || !target.frame.contains(point) { return }
+        if dropActions != actions { dropActions = actions }
+        if machine.dropTileCount != actions.count { machine.dropTileCount = actions.count }
         if presentation != .dropTarget { send(.fileDragApproached) }
+        shelfDropPanel.show(covering: shelfDropRegion)
     }
 
-    func acceptShelfDrop(pasteboard: NSPasteboard) -> Bool {
-        guard !machine.isFullScreen, !isMeasuringAnimation, dropIntakeID == nil else { return false }
+    /// The tile exactly under the drag (nil in gutters and outside the grid).
+    private func dropTile(at point: CGPoint) -> Int? {
+        let frame = shelfDropRegion
+        let islandPoint = CGPoint(x: point.x - frame.minX, y: frame.maxY - point.y)
+        return presentation == .dropTarget && dropActions.count > 1
+            ? DropGridLayout(count: dropActions.count).hitTest(islandPoint) : nil
+    }
+    @ObservationIgnored private var dropHoverRelease: DispatchWorkItem?
+
+    /// Display hover: crossing the 8 pt gutters between tiles holds the last tile for 60 ms so the grid and
+    /// caption glide from tile to tile instead of strobing; each new tile gives a light haptic detent.
+    func updateDropHover(at point: CGPoint) {
+        let index = dropTile(at: point)
+        if index == nil, dropHover != nil, shelfDropRegion.contains(point) {
+            guard dropHoverRelease == nil else { return }
+            let release = DispatchWorkItem { [weak self] in self?.dropHover = nil; self?.dropHoverRelease = nil }
+            dropHoverRelease = release
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.06, execute: release)
+            return
+        }
+        dropHoverRelease?.cancel(); dropHoverRelease = nil
+        guard dropHover != index else { return }
+        dropHover = index
+        if let index, dropActions.indices.contains(index) {
+            NSHapticFeedbackManager.defaultPerformer.perform(dropActions[index].kind == .trash ? .levelChange : .alignment,
+                                                            performanceTime: .now)
+        }
+    }
+
+    /// The drop always uses the tile exactly under the pointer, never the held display hover.
+    func actionAtDropPoint(_ point: CGPoint) -> DropAction? {
+        updateDropHover(at: point)
+        guard let index = dropTile(at: point), dropActions.indices.contains(index), hub.settings.dropGridEnabled,
+              !hub.dropActions.isRunning else { return nil }
+        return dropActions[index]
+    }
+
+    func acceptShelfDrop(_ payload: ShelfService.DropPayload, action: DropAction?) -> Bool {
+        guard !machine.isFullScreen, !isMeasuringAnimation, dropIntakeID == nil, dropInterface == nil else { return false }
+        if let action, action.kind != .shelf {
+            hub.dropActions.run(action, on: self, expectedCount: payload.preview.count) { [shelf = hub.shelf] in
+                await shelf.materialize(payload)
+            }
+            cancelDrop()
+            return true
+        }
         if presentation != .dropTarget { send(.fileDragApproached) }
         let intakeID = UUID()
         dropIntakeID = intakeID
         shelfDropSuppressed = true
         // Capture the native drag pasteboard before returning from the callback.
         Task.immediate { @MainActor in
-            let count = await hub.shelf.accept(pasteboard)
+            let count = hub.shelf.addItems(await hub.shelf.materialize(payload))
             await Task.yield()
             guard dropIntakeID == intakeID else { return }
             dropIntakeID = nil
@@ -237,6 +322,130 @@ final class IslandController: TrayHost {
         return true
     }
 
+    func openShelfActionGrid() {
+        guard !machine.isFullScreen, !isMeasuringAnimation, dropInterface == nil, !hub.dropActions.isRunning else { return }
+        if shelfDropArmed || presentation == .dropTarget { cancelDrop(abandonIntake: true) }
+        let shelf = hub.shelf
+        shelf.refreshMissing()
+        let selection = shelf.shelf.selection
+        let ids = selection.isEmpty ? Set(shelf.shelf.items.map(\.id)) : selection
+        let items = shelf.available(ids)
+        guard !items.isEmpty else {
+            let title = shelf.shelf.items.isEmpty ? "Shelf is empty" : "No available Shelf items"
+            showTransient(.notice(title: title, symbol: "tray"))
+            return
+        }
+        send(.backgroundTapped)
+        keyboardTile = 0
+        setDropInterface(.grid(actions: hub.dropActions.gridActions(for: items, settings: hub.settings), items: items))
+    }
+
+    func showRenameSheet(items: [ShelfItem], folder: String?) {
+        guard !machine.isFullScreen, !isMeasuringAnimation else { return }
+        setDropInterface(.rename(.init(items: items, folder: folder)))
+    }
+
+    func submitRename(_ request: RenameSheetRequest, pattern: String, folder: String?) {
+        guard !hub.dropActions.isRunning else { return }
+        dismissDropInterface()
+        hub.dropActions.submit(.init(.rename(pattern: pattern, folder: folder)), items: request.items,
+                               renameDate: request.date, on: self)
+    }
+
+    func dismissDropInterface() {
+        guard dropInterface != nil else { return }
+        setDropInterface(nil)
+        hub.dropActions.resumeQueuedJobs()
+    }
+
+    private func setDropInterface(_ value: DropActionInterface?) {
+        if dropInterface == nil, value != nil {
+            shelfHadKeyboard = acceptsShelfShortcut && panel.isKeyWindow
+        }
+        let expanded = IslandPresentation.expanded(.pinned, .shelf)
+        motion = Self.motion(from: dropInterface == nil ? presentation : expanded,
+                             to: value == nil ? presentation : expanded, swiping: false, reduceMotion: reduceMotion)
+        transitionHitSpec = nil
+        releasePress()
+        withAnimation(motion.horizontal) { dropInterface = value }
+        updateKeyboardAccess()
+        if value != nil {
+            panel.makeKeyAndOrderFront(nil)
+        } else if !shelfHadKeyboard {
+            releaseKeyboardFocus()
+        }
+        updateMouseHandling()
+    }
+
+    private func updateKeyboardAccess() {
+        panel.acceptsKeyboard = dropInterface != nil || acceptsShelfShortcut
+        if !panel.acceptsKeyboard { releaseKeyboardFocus() }
+    }
+
+    private func releaseKeyboardFocus() {
+        guard panel.isKeyWindow else { return }
+        // Ordering out returns key focus to the previous window.
+        panel.orderOut(nil)
+        if !machine.isFullScreen { panel.orderFrontRegardless() }
+    }
+
+    private func handleShelfKey(_ event: NSEvent) -> Bool {
+        guard acceptsShelfShortcut, panel.isKeyWindow, event.windowNumber == panel.windowNumber else { return false }
+        if IslandPanel.isShelfShortcut(event, windowNumber: panel.windowNumber, isKeyWindow: panel.isKeyWindow) {
+            if !event.isARepeat { openShelfActionGrid() }
+            return true
+        }
+        guard event.keyCode == kVK_Delete else { return false }
+        // Delete in a text field edits the text; it never removes or trashes a file.
+        if panel.firstResponder is NSText { return false }
+        let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        guard modifiers.isEmpty || modifiers == .command else { return false }
+        let selection = hub.shelf.shelf.selection
+        guard !event.isARepeat, !selection.isEmpty, !hub.dropActions.isRunning else { return true }
+        if modifiers.isEmpty {
+            send(.backgroundTapped)
+            hub.shelf.remove(selection)
+        } else if hub.dropActions.canTrashSelection(selection) {
+            hub.dropActions.run(.init(.trash), selected: selection, on: self)
+        }
+        return true
+    }
+
+    private func handleDropKey(_ event: NSEvent) -> Bool {
+        guard let dropInterface else { return false }
+        if event.keyCode == kVK_Escape {
+            dismissDropInterface()
+            return true
+        }
+        guard case let .grid(actions, items) = dropInterface,
+              event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty else { return false }
+        let columns = DropGridLayout.columns
+        let rowStart = keyboardTile / columns * columns
+        switch Int(event.keyCode) {
+        case kVK_LeftArrow: keyboardTile = max(rowStart, keyboardTile - 1)
+        case kVK_RightArrow: keyboardTile = min(actions.count - 1, rowStart + columns - 1, keyboardTile + 1)
+        case kVK_UpArrow: if rowStart > 0 { keyboardTile -= columns }
+        case kVK_DownArrow:
+            if rowStart + columns < actions.count { keyboardTile = min(actions.count - 1, keyboardTile + columns) }
+        case kVK_Return, kVK_ANSI_KeypadEnter:
+            if !event.isARepeat { runKeyboardTile(keyboardTile, actions: actions, items: items) }
+        default:
+            guard let key = event.charactersIgnoringModifiers, let number = Int(key), (1...9).contains(number) else { return false }
+            if !event.isARepeat { runKeyboardTile(number - 1, actions: actions, items: items) }
+        }
+        return true
+    }
+
+    private func runKeyboardTile(_ index: Int, actions: [DropAction], items: [ShelfItem]) {
+        guard actions.indices.contains(index), !hub.dropActions.isRunning else { return }
+        if actions[index] == DropActionsController.interactiveRename {
+            showRenameSheet(items: items.filter { $0.kind != .text && $0.kind != .link }, folder: nil)
+        } else {
+            dismissDropInterface()
+            hub.dropActions.run(actions[index], on: self) { items }
+        }
+    }
+
     /// Native exit can arrive while an accepted drop is still being read. Keep its presentation
     /// until intake finishes; Escape and display teardown explicitly abandon that presentation.
     func cancelDrop(allowReentry: Bool = false, abandonIntake: Bool = false) {
@@ -250,6 +459,8 @@ final class IslandController: TrayHost {
             shelfDropPanel.orderOut(nil)
         }
         dropPreview = nil
+        dropActions = []
+        dropHoverRelease?.cancel(); dropHoverRelease = nil; dropHover = nil
         shelfDropAccepting = false
         if presentation == .dropTarget, dropIntakeID == nil {
             send(.pointerMoved(NSEvent.mouseLocation, time: ProcessInfo.processInfo.systemUptime,
@@ -287,8 +498,19 @@ final class IslandController: TrayHost {
     func showTransient(_ event: TransientEvent) {
         guard !isMeasuringAnimation, hub.settings.shows(event.kind),
               event.kind != .privacy || hub.settings.privacyIndicatorEnabled else { return }
-        send(.transient(event))
-        guard machine.currentTransient == event else { return }   // rejected by priority: don't announce (review #12)
+        send(.transient(event))   // announced by send() when it is actually presented
+    }
+
+    /// VoiceOver hears a pop-up when it appears on screen, whether it arrived now or waited in the queue; a rejected
+    /// one is never announced (review #12, Codex review r1 #7). VoiceOver speaks Caps Lock itself.
+    @ObservationIgnored private var lastAnnounced: TransientEvent?
+    private func announcePresented(_ event: TransientEvent?, previously: TransientEvent?) {
+        // send() can re-enter (a held capture start delivered on hover exit): announce each presentation once
+        // (Codex review r2 #7).
+        guard let event else { lastAnnounced = nil; return }
+        guard event != previously, event != lastAnnounced else { return }
+        lastAnnounced = event
+        if case .capsLock = event, NSWorkspace.shared.isVoiceOverEnabled { return }
         NSAccessibility.post(element: panel, notification: .announcementRequested,
                              userInfo: [.announcement: TransientAnnouncement.text(for: event),
                                         .priority: NSAccessibilityPriorityLevel.high.rawValue])
@@ -301,7 +523,7 @@ final class IslandController: TrayHost {
         send(.preferencesChanged(settings.interaction, disabledPopups: settings.disabledPopups))
     }
 
-    func close() { send(.collapseTapped) }
+    func close() { dismissDropInterface(); send(.collapseTapped) }
     func openTab(_ tab: ExpandedTab) {
         if tab == .audio {
             guard hub.settings.perAppVolumeEnabled else { return }
@@ -375,13 +597,24 @@ final class IslandController: TrayHost {
 
     /// A single wing narrower than 56 pt can't hold an activity: use the chin (design review #5).
     private func effectiveStyle(_ s: CompactStyle) -> CompactStyle {
-        if case let .wings(l, t) = s, (l == 0) != (t == 0), max(l, t) < 56 { return .chin }
+        // A lone wing needs 56 pt for an icon and a label like "12:34"; narrower than that, the chin.
+        if case let .wings(l, t) = s, (l == 0) != (t == 0), max(l, t) < MenuBarLayout.singleWingMinimum { return .chin }
         return s
     }
 
     // MARK: Input → state machine → effects
 
     func send(_ input: IslandInput) {
+        if dropInterface != nil {
+            switch input {
+            case .click(let point):
+                guard !isOnIsland(point) else { return }
+                dismissDropInterface()
+            case .scroll, .fileDragApproached:
+                return
+            default: break
+            }
+        }
         if isMeasuringAnimation {
             switch input {
             case .pointerMoved, .click, .fileDragApproached, .scroll: return
@@ -389,6 +622,10 @@ final class IslandController: TrayHost {
             }
         }
         if machine.isFullScreen, case .pointerMoved = input { return }
+        // Escape on a stuck-app alert is a dismissal: don't bring it back for that process (Codex review r1 #3).
+        if input == .escape, case let .systemAlert(alert)? = machine.currentTransient { hub.acknowledgeAlert(alert) }
+        let transientBefore = machine.currentTransient
+        defer { announcePresented(machine.currentTransient, previously: transientBefore) }
         let before = machine.presentation
         var next = machine
         let effects = next.send(input)
@@ -396,7 +633,8 @@ final class IslandController: TrayHost {
             let beforeSpec = spec
             // While the shape animates, hit-test against the SMALLER of the old and new shapes: the visible
             // island always contains it, so a click is never caught outside what's drawn (Codex r2 #1).
-            let afterSpec = IslandLayout.spec(for: next.presentation, geometry: geometry, compactStyle: next.compactStyle)
+            let afterSpec = IslandLayout.spec(for: next.presentation, geometry: geometry, compactStyle: next.compactStyle,
+                                               dropTileCount: next.dropTileCount)
             transitionHitSpec = beforeSpec.frame.area <= afterSpec.frame.area ? beforeSpec : afterSpec
             transitionHitUntil = ProcessInfo.processInfo.systemUptime + 0.5
             hitExpiry?.cancel()
@@ -418,6 +656,7 @@ final class IslandController: TrayHost {
         }
         effects.forEach(apply)
         if before != presentation {
+            updateKeyboardAccess()
             updateSharingType()
             hub.updateAppVolumeVisibility()
             hub.updateCameraVisibility()
@@ -444,8 +683,13 @@ final class IslandController: TrayHost {
             timers[id]?.cancel()
             let item = DispatchWorkItem { [weak self] in
                 MainActor.assumeIsolated {
-                    self?.timers[id] = nil
-                    self?.send(.timerFired(id))
+                    guard let self else { return }
+                    self.timers[id] = nil
+                    // A stuck-app alert left to time out twice stops coming back for that process (design review #5).
+                    if id == .transientExpire, case let .systemAlert(.stuckApp(app, _))? = self.machine.currentTransient {
+                        self.hub.systemAlerts.expiredUntouched(pid: app.pid)
+                    }
+                    self.send(.timerFired(id))
                 }
             }
             timers[id] = item
@@ -470,8 +714,13 @@ final class IslandController: TrayHost {
     func isOnIsland(_ p: CGPoint) -> Bool {
         guard !machine.isFullScreen else { return false }
         // Passive pop-ups (volume, charging…) never take clicks: they pass through to what's below (review #4).
+        if dropInterface != nil { return contains(p, in: spec) }
         if case let .transient(kind) = presentation, !kind.acceptsClicks && !(kind == .volume && hub.settings.perAppVolumeEnabled) { return false }
         let s = (ProcessInfo.processInfo.systemUptime < transitionHitUntil ? transitionHitSpec : nil) ?? spec
+        return contains(p, in: s)
+    }
+
+    private func contains(_ p: CGPoint, in s: IslandShapeSpec) -> Bool {
         guard s.frame.insetBy(dx: -s.earRadius - 1, dy: -1).contains(p) else { return false }
         let top = geometry.notchRect.maxY
         // Silhouette in top-down coordinates, exactly as IslandRootView draws it.
@@ -501,9 +750,24 @@ final class IslandController: TrayHost {
         // Move both edges, height, corner radii and menu bar veil on the same curve.
         // Springs, not ease-in-out: momentum carries the edges out and settles them like Apple's island.
         // Out to the AirPods bloom with a hint of overshoot; back to the wings a little softer.
+        // The action grid blooms like the open island: width leads, height follows with a little flex.
+        if to == .dropTarget && from != .dropTarget {
+            return Motion(horizontal: .spring(response: 0.32, dampingFraction: 0.78),
+                          vertical: .spring(response: 0.36, dampingFraction: 0.74),
+                          veil: .spring(response: 0.32, dampingFraction: 0.9))
+        }
         if from == .compact && to == .transient(.bluetooth) {
             let out = Animation.spring(response: 0.46, dampingFraction: 0.80)
             return Motion(horizontal: out, vertical: out, veil: out)
+        }
+        // The ⌘C check is a small sideways bloom like the AirPods one: quick out, soft back.
+        if to == .transient(.copied) && !from.isExpanded {
+            let out = Animation.spring(response: 0.36, dampingFraction: 0.74)
+            return Motion(horizontal: out, vertical: out, veil: out)
+        }
+        if from == .transient(.copied) && !to.isExpanded {
+            let back = Animation.spring(response: 0.42, dampingFraction: 0.88)
+            return Motion(horizontal: back, vertical: back, veil: .easeOut(duration: 0.25))
         }
         if from == .transient(.bluetooth) && to == .compact {
             let back = Animation.spring(response: 0.50, dampingFraction: 0.86)
@@ -565,13 +829,13 @@ final class IslandController: TrayHost {
         add(NSEvent.addGlobalMonitorForEvents(matching: downTypes) { [weak self] event in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                if event.type == .leftMouseDown, !self.machine.isFullScreen {
+                if event.type == .leftMouseDown, !self.machine.isFullScreen, self.dropInterface == nil {
                     self.shelfDropSuppressed = false
                     self.fileDragWatcher?.begin()
                 }
                 self.send(.pointerMoved(NSEvent.mouseLocation, time: uptime(), buttonsDown: true))
                 // Clicks that went *through* a passive pop-up belong to the app underneath (Codex review M2 #7).
-                if case let .transient(kind) = self.presentation, !kind.acceptsClicks { return }
+                if self.dropInterface == nil, case let .transient(kind) = self.presentation, !kind.acceptsClicks { return }
                 self.send(.click(NSEvent.mouseLocation))
             }
         })
@@ -584,6 +848,10 @@ final class IslandController: TrayHost {
             MainActor.assumeIsolated {
                 guard let self, !self.machine.isFullScreen else { return }
                 let onIsland = self.pointerOverIsland
+                if self.dropInterface != nil {
+                    if !onIsland, e.window !== self.panel, e.type == .leftMouseDown { self.dismissDropInterface() }
+                    return
+                }
                 if e.type == .rightMouseDown || e.type == .otherMouseDown {
                     // Other buttons on the island just cancel a pending dwell (Codex r2 #7); a right-click on an
                     // expanded island pins it so a context menu can't lose it to hover-close (M3 review #9).
@@ -596,6 +864,9 @@ final class IslandController: TrayHost {
                     return
                 }
                 if e.type == .leftMouseDown {
+                    if self.acceptsShelfShortcut, e.window === self.panel, !self.panel.isKeyWindow {
+                        self.panel.makeKey()
+                    }
                     self.shelfDropSuppressed = false
                     self.send(.pointerMoved(NSEvent.mouseLocation, time: uptime(), buttonsDown: true))
                     if self.presentation.isExpanded && onIsland { return }
@@ -638,17 +909,24 @@ final class IslandController: TrayHost {
         })
         // Escape cancels the native drop or closes an expanded island under the pointer.
         let escape: @MainActor (NSEvent) -> Void = { [weak self] event in
-            guard event.keyCode == 53, let self else { return }
+            guard event.keyCode == kVK_Escape, let self, self.dropInterface == nil else { return }
             if self.shelfDropArmed || self.presentation == .dropTarget || self.dropIntakeID != nil {
                 self.cancelDrop(abandonIntake: true)
-            } else if self.presentation.isExpanded && self.pointerOverIsland {
-                self.send(.escape)
+            } else if self.pointerOverIsland,
+                      self.presentation.isExpanded || self.machine.currentTransient?.kind.acceptsClicks == true {
+                self.send(.escape)   // also an interactive pop-up the pointer is resting on (Codex review r1 #3)
             }
         }
         add(NSEvent.addGlobalMonitorForEvents(matching: [.keyDown]) { event in MainActor.assumeIsolated { escape(event) } })
-        add(NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { event in
-            MainActor.assumeIsolated { escape(event) }
-            return event
+        add(NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { [weak self] event in
+            let consumed = MainActor.assumeIsolated {
+                if self?.handleShelfKey(event) == true { return true }
+                if let self, event.window === self.panel || self.panel.isKeyWindow,
+                   self.handleDropKey(event) { return true }
+                escape(event)
+                return false
+            }
+            return consumed ? nil : event
         })
     }
 
@@ -705,6 +983,7 @@ final class IslandController: TrayHost {
     /// The app delegate calls this when the notched display goes away (Codex review M1 #9, #10).
     func shutdown() {
         stopLaunchPulse()
+        dismissDropInterface()
         panel.orderOut(nil)
         cancelDrop(abandonIntake: true)
         monitors.forEach(NSEvent.removeMonitor)
@@ -728,6 +1007,7 @@ final class IslandController: TrayHost {
         guard full != machine.isFullScreen else { return }
         if full {
             stopLaunchPulse()
+            dismissDropInterface()
             panel.ignoresMouseEvents = true
             panel.orderOut(nil)
             cancelDrop(abandonIntake: true)
@@ -735,6 +1015,7 @@ final class IslandController: TrayHost {
             scrollOwned = false
         }
         send(.fullScreenChanged(full))
+        updateKeyboardAccess()
         transitionHitSpec = nil
         if !full {
             panel.orderFrontRegardless()
@@ -750,16 +1031,17 @@ final class IslandController: TrayHost {
     @ObservationIgnored private var scanDiagnostics = "not yet scanned"
 
     var diagnosticSummary: String {
-        "presentation=\(presentation), expandedHeight=\(machine.expandedHeight), lastTab=\(machine.lastTab), contentHeights=\(contentHeights.map { "\($0.key.rawValue):\(Int($0.value))" }.sorted()), transient=\(String(describing: machine.currentTransient?.kind)), layout=\(machine.compactStyle), override=\(String(describing: compactOverride)), activity=\(String(describing: hub.primary?.kind)), \(scanDiagnostics)"
+        "presentation=\(presentation), expandedHeight=\(machine.expandedHeight), lastTab=\(machine.lastTab), contentHeights=\(contentHeights.map { "\($0.key.rawValue):\(Int($0.value))" }.sorted()), transient=\(String(describing: machine.currentTransient?.kind)), layout=\(machine.compactStyle), override=\(String(describing: compactOverride)), activity=\(String(describing: hub.primary?.kind)), event=\(eventSourceDiagnostic), \(scanDiagnostics)"
     }
 
     /// Compact layout for what's actually showing. Now Playing gets the iPhone layout — cover on the
     /// left, waveform on the right — in two equal wings that may be as narrow as 28 pt (the waveform is
     /// 15 pt wide), so it still fits beside the « button on a crowded menu bar (user request).
-    /// Everything else uses the general rules (≥ 36 pt wings, single wing ≥ 56 pt, otherwise the chin).
+    /// Everything else uses the general rules (≥ 36 pt wings, or one ≥ 56 pt wing; the chin only when neither side has room).
     private func measuredStyle() -> CompactStyle {
         if geometry.isFloating { return .wings(leading: 50, trailing: 50) }
-        guard let right = measuredRightMinX else { return .chin }   // nothing measured yet: never cover icons
+        // Nothing measured yet, or no Accessibility: modest wings, never the chin (it hangs over window tabs).
+        let right = measuredRightMinX ?? .some(MenuBarLayout.uncertainRightBoundary(readable: [], geometry: geometry))
         let g = geometry
         let leftMaxX = measuredLeftMaxX ?? g.notchRect.minX
         if hub.primary?.kind == .nowPlaying {
@@ -818,8 +1100,11 @@ final class IslandController: TrayHost {
             guard !Task.isCancelled else { return }
             let right: CGFloat?? = snapshot.flatMap { snapshot -> CGFloat?? in
                 if snapshot.isComplete { return .some(MenuBarLayout.rightOccupancy(snapshot.items, geometry: g)) }
-                guard snapshot.unreadableFrameCount == 0 else { return nil }
-                return MenuBarLayout.overflowBoundary(snapshot.items, geometry: g).map { .some($0) }
+                if let overflow = MenuBarLayout.overflowBoundary(snapshot.items, geometry: g), snapshot.unreadableFrameCount == 0 {
+                    return .some(overflow)
+                }
+                // Partly readable: what was read, with a capped wing for what wasn't (not the chin; user request).
+                return .some(MenuBarLayout.uncertainRightBoundary(readable: snapshot.items, geometry: g))
             }
             let left = snapshot?.appMenusMaxX
             await MainActor.run {
@@ -830,7 +1115,8 @@ final class IslandController: TrayHost {
                 } else {
                     self.scanDiagnostics = "scan unavailable (Accessibility)"
                 }
-                self.measuredRightMinX = right          // nil (no reliable boundary) → chin
+                // nil (no Accessibility) → modest wings from measuredStyle, not the chin.
+                self.measuredRightMinX = right
                 self.measuredLeftMaxX = left
                 self.applyMeasuredStyle()
             }
@@ -843,6 +1129,12 @@ final class IslandController: TrayHost {
             periodicScan = item
             DispatchQueue.main.asyncAfter(deadline: .now() + 10, execute: item)
         }
+    }
+
+    /// Where the meeting in the island comes from, without its details: sample, calendar or none.
+    private var eventSourceDiagnostic: String {
+        guard case let .upcomingEvent(event)? = hub.center.activities[.upcomingEvent] else { return "none" }
+        return event.id == "sample-event" ? "sample" : "calendar(starts in \(Int(event.start.timeIntervalSinceNow / 60))m)"
     }
 
     // MARK: Debug actions
