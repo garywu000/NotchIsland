@@ -385,6 +385,27 @@ footer a:hover { color: var(--fg); }
 .pi-menu .dl { display: flex; align-items: center; justify-content: center; height: 38px; text-decoration: none; font-weight: 600; font-size: 13.5px; border-radius: 10px; background: #f5f5f7; color: #000; }
 .pi-pop { gap: 10px; padding: 0 16px; height: 36px; justify-content: center; }
 
+.drop { overflow: hidden; }
+.drop-grid { display: grid; grid-template-columns: repeat(5, 86px); gap: 8px; padding: 14px; border-radius: 0 0 22px 22px; background: #000; border: 1px solid rgba(255,255,255,0.1); border-top: 0; }
+.dt { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; height: 68px; border-radius: 12px; background: rgba(255,255,255,0.06); color: rgba(255,255,255,0.85); animation: dthl 10s var(--ease) infinite; animation-delay: calc(var(--i, 0) * 1s); }
+.dt svg { width: 20px; height: 20px; }
+.dt small { font-size: 10px; line-height: 1.15; text-align: center; color: var(--dim); padding: 0 4px; }
+.dt.trash { color: #ff6961; }
+.dt:nth-child(1) { --i: 0; } .dt:nth-child(2) { --i: 1; } .dt:nth-child(3) { --i: 2; } .dt:nth-child(4) { --i: 3; } .dt:nth-child(5) { --i: 4; }
+.dt:nth-child(6) { --i: 5; } .dt:nth-child(7) { --i: 6; } .dt:nth-child(8) { --i: 7; } .dt:nth-child(9) { --i: 8; } .dt:nth-child(10) { --i: 9; }
+@keyframes dthl { 0%, 9% { background: rgba(10,132,255,0.32); transform: scale(1.04); } 12%, 100% { background: rgba(255,255,255,0.06); transform: none; } }
+.drop-file { position: absolute; left: 50%; bottom: 0; animation: dropfile 5s var(--ease) infinite; }
+.drop-file i { display: block; width: 26px; height: 32px; border-radius: 5px; background: #1c1c1e; border: 1px solid rgba(255,255,255,0.2); box-shadow: 0 6px 18px rgba(0,0,0,0.6); }
+@keyframes dropfile { 0% { transform: translate(60px, 30px); opacity: 0; } 20% { opacity: 1; } 55%, 70% { transform: translate(-10px, -40px); opacity: 1; } 85%, 100% { transform: translate(-10px, -60px) scale(0.6); opacity: 0; } }
+.keys { gap: 18px; align-content: center; }
+.keyrow { display: flex; gap: 10px; }
+.keyrow kbd { display: grid; place-items: center; width: 58px; height: 58px; border-radius: 12px; font: 600 24px var(--sans); color: var(--fg); background: linear-gradient(180deg, #2c2c2e, #1c1c1e); border: 1px solid rgba(255,255,255,0.12); box-shadow: 0 3px 0 #0a0a0c; animation: press 4s var(--ease) infinite; }
+@keyframes press { 0%, 40%, 60%, 100% { transform: none; box-shadow: 0 3px 0 #0a0a0c; } 48% { transform: translateY(3px); box-shadow: 0 0 0 #0a0a0c; } }
+.undo { font-size: 12px; color: var(--dim); padding: 7px 14px; border-radius: 999px; background: #000; border: 1px solid rgba(255,255,255,0.1); animation: undo 4s var(--ease) infinite; }
+.undo b { color: var(--blue); font-weight: 600; }
+@keyframes undo { 0%, 45% { opacity: 0; transform: translateY(6px); } 55%, 92% { opacity: 1; transform: none; } 100% { opacity: 0; } }
+@media (max-width: 520px) { .drop-grid { width: 100%; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 5px; padding: 8px; } .dt { height: 58px; gap: 4px; } .dt svg { width: 16px; height: 16px; } .dt small { font-size: 8px; padding: 0 2px; } }
+
 @media (max-width: 820px) {
   .bento { grid-template-columns: 1fr; }
   .card.wide, .card.full { grid-column: auto; }

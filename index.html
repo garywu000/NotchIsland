@@ -133,6 +133,20 @@
         </div>
         <h3>Per-app volume</h3><p>Turn one app down without touching the rest.</p>
       </article>
+      <article class="card wide reveal">
+        <div class="viz drop" aria-hidden="true">
+          <div class="drop-grid"><span class="dt"><svg viewBox="0 0 24 24"><rect x="4" y="6" width="16" height="13" rx="2"/><path d="M4 11h16"/></svg><small>Shelf</small></span><span class="dt"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><path d="M8 16a6 6 0 1 1 8 0M5 19a10 10 0 1 1 14 0"/></svg><small>AirDrop</small></span><span class="dt"><svg viewBox="0 0 24 24"><path d="M3 7h6l2 2h10v10H3z"/><path d="M10 14h6m-2-2 2 2-2 2"/></svg><small>Move to Downloads</small></span><span class="dt"><svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M4 16V5a1 1 0 0 1 1-1h11"/></svg><small>Copy to Desktop</small></span><span class="dt"><svg viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M12 3v2m0 2v2m0 2v2m-1 3h2v3h-2z"/></svg><small>Zip</small></span><span class="dt"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M9 15l6-6m-4 0h4v4"/></svg><small>Resize 1600 px</small></span><span class="dt"><svg viewBox="0 0 24 24"><path d="M8 3v5H3m13-5v5h5M8 21v-5H3m13 5v-5h5"/></svg><small>Compress</small></span><span class="dt"><svg viewBox="0 0 24 24"><path d="M5 4h14M12 4v16M8 20h8"/></svg><small>Extract Text</small></span><span class="dt"><svg viewBox="0 0 24 24"><rect x="4" y="3" width="11" height="14" rx="1.5"/><rect x="9" y="7" width="11" height="14" rx="1.5"/></svg><small>Combine PDF</small></span><span class="dt trash"><svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3m-8 0 1 13h8l1-13"/></svg><small>Trash</small></span></div>
+          <div class="drop-file"><i></i></div>
+        </div>
+        <h3>Drop Actions</h3><p>Drag files toward the notch and drop them on what you want done: AirDrop, move, zip, resize, pull out text, combine PDFs, rename or trash. Watch a folder to do it automatically.</p>
+      </article>
+      <article class="card reveal">
+        <div class="viz keys" aria-hidden="true">
+          <div class="keyrow"><kbd>⌘</kbd><kbd>⌫</kbd></div>
+          <div class="undo">Moved to Trash · <b>Undo</b></div>
+        </div>
+        <h3>Trash in one step</h3><p>Select files on the Shelf and press ⌘⌫, or drop them on the Trash tile. Undo puts them back.</p>
+      </article>
       <article class="card full reveal">
         <div class="viz stats" aria-hidden="true">
           <div class="stat"><svg class="sr" viewBox="0 0 40 40"><circle class="tr" cx="20" cy="20" r="17"/><circle class="va" id="rg-cpu" cx="20" cy="20" r="17"/></svg><div><b id="st-cpu">24%</b><small>CPU</small></div></div>
@@ -168,16 +182,19 @@
       <div><h3>Tools in the island</h3><ul>
         <li>Menu bar tray for icons the notch hides, plus tucking</li>
         <li>Shelf for files, images, text and links</li>
+        <li>Drop Actions: AirDrop, move, zip, resize, text from images and PDFs, combine PDFs, rename, Trash with Undo</li>
+        <li>Watched folders that run an action on new files</li>
         <li>Clipboard history with pins</li>
         <li>Screenshot inbox with Keep and auto-tidy to the Trash (7 days by default)</li>
         <li>Camera mirror and Camera Notes teleprompter</li>
         <li>Per-app volume, quick controls, system stats</li></ul></div>
       <div><h3>Built for the Mac</h3><ul>
-        <li><kbd>⌥⌘N</kbd> opens it without leaving your app</li>
+        <li><kbd>⌥⌘N</kbd> opens it without leaving your app, <kbd>⌥⌘D</kbd> runs an action on the Shelf</li>
         <li>Hover to peek, click to pin, swipe between tabs</li>
-        <li>Adapts to crowded menu bars</li>
+        <li>Stays beside the notch, clear of your menu bar icons</li>
         <li>Steps aside in full-screen apps</li>
         <li>Optional pill on external displays</li>
+        <li>Update, quit or uninstall from Settings → About</li>
         <li>Everything stays on your Mac</li></ul></div>
     </div>
   </section>
@@ -218,6 +235,7 @@
           <span class="gk" aria-hidden="true"><span class="gk-txt">“Notch Island” was blocked to protect your Mac.</span><span class="gk-btn">Open Anyway</span></span></li>
       </ol>
       <p class="fine">Step 3 is there because the app isn’t notarized by Apple yet. Each download is built from the public source on <a href="https://github.com/garywu000/NotchIsland/releases">GitHub</a>.</p>
+      <p class="fine">Updating or removing it later: open Notch Island from Applications or Spotlight, then <b>About</b> has Check for Updates, Quit and Uninstall.</p>
       <details class="src">
         <summary>Build from source instead</summary>
         <div class="cta-row center">
