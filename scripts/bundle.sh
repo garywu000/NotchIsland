@@ -72,7 +72,7 @@ print("\n".join(seen))' "$MAP" > "$META/consts.txt"
     --toolchain-dir "$(dirname "$(dirname "$(dirname "$SWIFT_BIN")")")" \
     --module-name NotchIslandApp --sdk-root "$(xcrun --show-sdk-path)" \
     --xcode-version "$(xcodebuild -version | awk '/Build version/ {print $3}')" \
-    --platform-family macOS --deployment-target 27.0 --target-triple "$(uname -m)-apple-macos27.0" \
+    --platform-family macOS --deployment-target 26.0 --target-triple "$(uname -m)-apple-macos26.0" \
     --binary-file "$APP/Contents/MacOS/$APP_NAME" \
     --source-file-list "$META/sources.txt" --swift-const-vals-list "$META/consts.txt" >/dev/null
   rm -rf "$META"
@@ -101,7 +101,7 @@ plutil -insert CFBundlePackageType -string APPL "$P"
 plutil -insert CFBundleShortVersionString -string "${VERSION:-0.0.1}" "$P"
 plutil -insert CFBundleVersion -string "${BUILD:-1}" "$P"
 if [[ "$PRODUCT" == "NotchIslandApp" ]]; then plutil -insert CFBundleIconFile -string AppIcon "$P"; fi
-plutil -insert LSMinimumSystemVersion -string 27.0 "$P"
+plutil -insert LSMinimumSystemVersion -string 26.0 "$P"
 plutil -insert LSUIElement -bool true "$P"
 plutil -insert NSHighResolutionCapable -bool true "$P"
 plutil -insert NSAppleEventsUsageDescription -string "Reads what Spotify, Music and QuickTime are playing and changes Dark Mode when you tap the control." "$P"
