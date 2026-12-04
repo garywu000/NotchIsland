@@ -128,6 +128,8 @@ final class DebugBridge {
             island.openTab(.notes)
         case "agents-sample": island.hub.agents.injectSample(parts.last == "on")
         case "stats-sample": island.hub.systemStats.injectSample(parts.last == "on")
+        case "render-narrow":   // off-screen: ~/Library/Caches/NotchIsland/render-narrow.png (narrow wings on a crowded menu bar)
+            renderNarrow()
         case "render-m8":   // off-screen QA render (works with the display asleep): ~/Library/Caches/NotchIsland/render-m8.png
             renderM8()
         case "render-siri":   // listening glow on light/dark backdrops: ~/Library/Caches/NotchIsland/render-siri-<n>.png
@@ -349,6 +351,41 @@ final class DebugBridge {
     /// A plain window just under the menu bar, so screenshots show the island but none of the user's windows.
     /// A generated gradient "album cover" (no real artwork leaves the machine).
     /// Renders the M8 views with sample data through ImageRenderer, so QA does not need a lit screen.
+    private func renderNarrow() {
+        let now = Date()
+        let agent = AgentSession(id: "claude:qa", kind: .claude, project: "notch-island", state: .working,
+                                 startedAt: now.addingTimeInterval(-60), updatedAt: now)
+        let timer = TimerInfo(endDate: now.addingTimeInterval(12 * 60 + 34), totalDuration: 1500)
+        let event = CalendarEventInfo(id: "qa", title: "Design Review", start: now.addingTimeInterval(9 * 60),
+                                      end: now.addingTimeInterval(40 * 60), calendarColor: RGB(r: 0.3, g: 0.6, b: 1))
+        let notch = island.geometry.notchRect.width
+        func row(_ w: CGFloat, @ViewBuilder _ content: () -> some View) -> some View {
+            HStack(spacing: 8) {
+                Text("\(Int(w))").font(.caption.monospacedDigit()).foregroundStyle(.gray).frame(width: 22)
+                content().frame(width: notch + 2 * w, height: 32).background(Capsule().fill(.black))
+            }
+        }
+        let view = VStack(alignment: .leading, spacing: 10) {
+            ForEach([26, 34] as [CGFloat], id: \.self) { w in
+                row(w) { AgentCompactView(session: agent, style: .wings(leading: w, trailing: w), notchWidth: notch) { EmptyView() } }
+            }
+            ForEach([32, 36] as [CGFloat], id: \.self) { w in
+                row(w + 4) { TimerCompactView(info: timer, style: .wings(leading: w, trailing: w), notchWidth: notch) }
+                row(w) { EventCompactView(info: event, style: .wings(leading: w, trailing: w), notchWidth: notch) }
+            }
+        }
+        .padding(20)
+        .background(Color(white: 0.85))
+        .environment(\.colorScheme, .dark)
+        let renderer = ImageRenderer(content: view)
+        renderer.scale = 2
+        guard let image = renderer.nsImage, let tiff = image.tiffRepresentation,
+              let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) else { return }
+        let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("NotchIsland")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? png.write(to: dir.appendingPathComponent("render-narrow.png"))
+    }
+
     private func renderM8() {
         // Isolated fixtures: never reads or changes the live agent board (it may hold real projects).
         let now = Date()

@@ -177,11 +177,14 @@ struct CompactSlotLayout<Leading: View, Trailing: View, SingleWing: View, Chin: 
         switch style {
         case let .wings(l, t) where l > 0 && t > 0:
             HStack(spacing: 0) {
+                // Narrow wings keep content off the island's rounded outer ends.
                 leading()
+                    .padding(.leading, l < 40 ? 4 : 0)
                     .frame(width: l).frame(maxHeight: .infinity)
                 Color.clear
                     .frame(width: notchWidth)
                 trailing()
+                    .padding(.trailing, t < 40 ? 4 : 0)
                     .frame(width: t).frame(maxHeight: .infinity)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)

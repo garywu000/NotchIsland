@@ -201,7 +201,9 @@ public actor MenuBarScanner {
 
     /// Right edge of the frontmost app's menus left of the notch. nil if ANY menu frame can't be read,
     /// so callers never under-estimate the occupied space (Codex r2 #2). Fast: one app only.
-    public func frontmostMenusMaxX(geometry: NotchGeometry) -> CGFloat? {
+    /// Not isolated to the scanner, so it never waits behind a full status-item scan: after switching apps
+    /// the left wing must follow the new app's menus right away.
+    public nonisolated func frontmostMenusMaxX(geometry: NotchGeometry) -> CGFloat? {
         guard AXIsProcessTrusted(), let front = NSWorkspace.shared.frontmostApplication else { return nil }
         let primaryHeight = CGFloat(CGDisplayBounds(CGMainDisplayID()).height)
         let ax = AXUIElementCreateApplication(front.processIdentifier)

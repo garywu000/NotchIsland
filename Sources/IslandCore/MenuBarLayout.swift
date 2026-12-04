@@ -86,8 +86,35 @@ public enum MenuBarLayout {
     }
 
     public static func rightOccupancy(_ items: [MenuBarItemFrame], geometry: NotchGeometry) -> CGFloat? {
-        let visibility = classify(items, geometry: geometry)
-        return items.filter { visibility[$0.id] == .visible && $0.frame.minX >= geometry.notchRect.maxX }
+        // Only this display's menu bar: a status item on another display says nothing about the room here.
+        let band = geometry.rightAuxRect
+        let local = items.filter { $0.frame.minX < band.maxX && $0.frame.maxY > band.minY && $0.frame.minY < band.maxY }
+        let visibility = classify(local, geometry: geometry)
+        return local.filter { visibility[$0.id] == .visible && $0.frame.minX >= geometry.notchRect.maxX }
             .map(\.frame.minX).min()
+    }
+
+    /// The narrowest pair of wings each activity still reads in. Now Playing and agents show only a glyph
+    /// on each side; timers, meetings and other activities show a short label like "12:34" on the right.
+    /// A trailing accessory (the privacy dot) needs a little more.
+    public static func narrowestWing(for kind: LiveActivityKind?, hasAccessory: Bool) -> CGFloat {
+        let base: CGFloat = switch kind {
+        case .nowPlaying: 19
+        case .agent: 26
+        case .timer: 36
+        default: 32
+        }
+        return hasAccessory ? base + 9 : base
+    }
+
+    /// Symmetric narrow wings for a crowded menu bar, tried before the island drops below the menu bar.
+    /// The app menus on the left keep a 12 pt gap; status items on the right already carry about 8 pt of
+    /// their own padding, so 2 pt is enough there. Nil when even these don't fit.
+    public static func narrowWings(geometry g: NotchGeometry, leftMaxX: CGFloat, rightMinX: CGFloat?,
+                                   minimum: CGFloat, maximum: CGFloat = 36) -> CompactStyle? {
+        let leftRoom = g.notchRect.minX - leftMaxX - 12
+        let rightRoom = rightMinX.map { $0 - g.notchRect.maxX - 2 } ?? maximum
+        let width = min(maximum, leftRoom, rightRoom)
+        return width >= minimum ? .wings(leading: width, trailing: width) : nil
     }
 }
