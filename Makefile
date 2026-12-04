@@ -1,4 +1,4 @@
-.PHONY: build test app install run spike-rebuild spike-nowplaying spike-menubar spike-press spike-keys spike-keys-swallow spike-focus clean
+.PHONY: build test app install run dmg spike-rebuild spike-nowplaying spike-menubar spike-press spike-keys spike-keys-swallow spike-focus clean
 
 LSREGISTER := /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
 SPIKE_APP := dist/NotchIslandSpikeLab.app
@@ -18,6 +18,10 @@ test:
 
 app:
 	scripts/bundle.sh NotchIslandApp NotchIsland dev.notchisland.app
+
+# A drag-to-Applications disk image for GitHub Releases: make dmg VERSION=0.1.0
+dmg:
+	scripts/make-dmg.sh "$(VERSION)"
 
 run: app
 	open dist/NotchIsland.app
