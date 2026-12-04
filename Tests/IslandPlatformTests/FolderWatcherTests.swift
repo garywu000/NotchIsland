@@ -1,0 +1,221 @@
+import Foundation
+import IslandCore
+import Synchronization
+import Testing
+@testable import IslandPlatform
+
+@Test func folderWatcherSeedsExistingFilesAndProcessesStableFilesOnce() async throws {
+    let files = FileManager.default
+    let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    try files.createDirectory(at: root, withIntermediateDirectories: false)
+    defer { try? files.removeItem(at: root) }
+    let seed = root.appendingPathComponent("existing.txt")
+    try Data("existing".utf8).write(to: seed)
+
+    let ready = Mutex<[FolderWatcher.Candidate]>([])
+    let watcher = FolderWatcher { candidate in ready.withLock { $0.append(candidate) } }
+    let watch = FolderWatch(folder: root.path, actionID: "shelf")
+    await watcher.configure([watch])
+
+    let new = root.appendingPathComponent("new.txt")
+    try Data("1".utf8).write(to: new)
+    try Data("temp".utf8).write(to: root.appendingPathComponent("temp.partial"))
+    try Data("hidden".utf8).write(to: root.appendingPathComponent(".hidden"))
+    let child = root.appendingPathComponent("Nested", isDirectory: true)
+    try files.createDirectory(at: child, withIntermediateDirectories: false)
+    try Data("nested".utf8).write(to: child.appendingPathComponent("nested.txt"))
+
+    await watcher.poll()
+    #expect(ready.withLock { $0.isEmpty })
+    try Data("larger".utf8).write(to: new)
+    await watcher.poll()
+    #expect(ready.withLock { $0.isEmpty })
+    await watcher.poll()
+    await watcher.poll()
+    let candidates = ready.withLock { $0 }
+    #expect(candidates.map(\.url.lastPathComponent) == ["new.txt"])
+    let first = try #require(candidates.first)
+    #expect(await watcher.claim(first))
+
+    try Data("replacement".utf8).write(to: new, options: .atomic)
+    await watcher.poll()
+    await watcher.poll()
+    #expect(ready.withLock { $0.count } == 2)
+    #expect(!(await watcher.claim(first)))
+    await watcher.configure([])
+}
+
+@Test func folderWatcherSuppressesPublishedOutputsAcrossOverlappingWatches() async throws {
+    let files = FileManager.default
+    let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    let child = root.appendingPathComponent("Nested", isDirectory: true)
+    try files.createDirectory(at: child, withIntermediateDirectories: true)
+    defer { try? files.removeItem(at: root) }
+
+    let ready = Mutex<[FolderWatcher.Candidate]>([])
+    let watcher = FolderWatcher { candidate in ready.withLock { $0.append(candidate) } }
+    await watcher.configure([
+        .init(folder: root.path, actionID: "zip", includeSubfolders: true),
+        .init(folder: child.path, actionID: "shelf"),
+        .init(folder: root.path, actionID: "shelf", enabled: false),
+    ])
+    let input = child.appendingPathComponent("input.txt")
+    try Data("source".utf8).write(to: input)
+    await watcher.poll()
+    await watcher.poll()
+    let inputs = ready.withLock { $0 }
+    #expect(inputs.count == 2)
+    #expect(Set(inputs.map(\.watch.actionID)) == ["zip", "shelf"])
+
+    let result = try await DropActionRunner(cacheDirectory: root).run(.init(.zip), on: [input])
+    let output = try #require(result.outputs.first)
+    // Even a result already queued during a long action must be suppressed before it executes.
+    await watcher.poll()
+    await watcher.poll()
+    let queuedOutputs = ready.withLock { $0.filter { $0.url.lastPathComponent == output.lastPathComponent } }
+    #expect(queuedOutputs.count == 2)
+    await watcher.ignoreOutputs(result.outputs)
+    for candidate in queuedOutputs { #expect(!(await watcher.claim(candidate))) }
+    await watcher.poll()
+    await watcher.poll()
+    #expect(ready.withLock { $0.count } == 4)
+    await watcher.configure([])
+}
+
+@Test func folderWatcherTimerDeliversAFileAfterTwoPolls() async throws {
+    let files = FileManager.default
+    let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    try files.createDirectory(at: root, withIntermediateDirectories: false)
+    defer { try? files.removeItem(at: root) }
+    let events = AsyncStream<FolderWatcher.Candidate>.makeStream()
+    let watcher = FolderWatcher { events.continuation.yield($0) }
+    let watch = FolderWatch(folder: root.path, actionID: "shelf")
+    await watcher.configure([watch])
+    try Data("source".utf8).write(to: root.appendingPathComponent("new.txt"))
+    let candidate = await withTaskGroup(of: FolderWatcher.Candidate?.self) { group in
+        group.addTask {
+            var iterator = events.stream.makeAsyncIterator()
+            return await iterator.next()
+        }
+        group.addTask {
+            try? await Task.sleep(for: .seconds(15))
+            return nil
+        }
+        let result = await group.next()
+        group.cancelAll()
+        return result ?? nil
+    }
+    await watcher.configure([])
+    #expect(candidate?.url.lastPathComponent == "new.txt")
+    #expect(candidate?.watch == watch)
+}
+
+@Test(arguments: [true, false])
+func watchExecutionRejectsFilesReplacedOrResizedAfterClaim(replace: Bool) async throws {
+    let files = FileManager.default
+    let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    let destination = root.appendingPathComponent("Out", isDirectory: true)
+    try files.createDirectory(at: destination, withIntermediateDirectories: true)
+    defer { try? files.removeItem(at: root) }
+    let ready = Mutex<[FolderWatcher.Candidate]>([])
+    let watcher = FolderWatcher { candidate in ready.withLock { $0.append(candidate) } }
+    await watcher.configure([.init(folder: root.path, actionID: "test")])
+    let input = root.appendingPathComponent("report.pdf")
+    let original = Data("original".utf8)
+    try original.write(to: input)
+    await watcher.poll()
+    await watcher.poll()
+    let candidate = try #require(ready.withLock { $0.first })
+    try #require(await watcher.claim(candidate))
+    let changed = Data((replace ? "replaced" : "longer content").utf8)
+    try changed.write(to: input, options: replace ? .atomic : [])
+    let runner = DropActionRunner(cacheDirectory: root)
+    let actions: [DropAction.Kind] = [.copyTo(folder: destination.path), .zip,
+                                     .moveTo(folder: destination.path), .trash, .rename(pattern: "Renamed", folder: nil)]
+    for kind in actions {
+        await #expect(throws: DropActionError.self) {
+            try await runner.run(.init(kind), on: [candidate.url], shareFrom: nil, watched: candidate)
+        }
+        #expect(try Data(contentsOf: input) == changed)
+    }
+    #expect(try files.contentsOfDirectory(atPath: destination.path).isEmpty)
+    #expect(try Set(files.contentsOfDirectory(atPath: root.path)) == ["Out", "report.pdf"])
+    await watcher.configure([])
+}
+
+@Test @MainActor func shelfAdoptionReportsFinalPathsForOverlappingWatches() async throws {
+    let files = FileManager.default
+    let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    let cache = root.appendingPathComponent("Cache", isDirectory: true)
+    let shelf = ShelfService(store: ShelfStore(directory: root.appendingPathComponent("Store"), cacheDirectory: cache))
+    try files.createDirectory(at: shelf.dropActionCacheDirectory, withIntermediateDirectories: true)
+    defer { try? files.removeItem(at: root) }
+    let ready = Mutex<[FolderWatcher.Candidate]>([])
+    let watcher = FolderWatcher(ignoring: [shelf.inventoryURL]) { candidate in ready.withLock { $0.append(candidate) } }
+    await watcher.configure([.init(folder: root.path, actionID: "zip", includeSubfolders: true)])
+    let output = shelf.dropActionCacheDirectory.appendingPathComponent("report.zip")
+    try Data("archive".utf8).write(to: output)
+    let published = shelf.addActionOutputs([output])
+    let adopted = try #require(shelf.shelf.items.first?.url)
+    #expect(published == [adopted])
+    #expect(adopted.path != output.path)
+    shelf.flush()
+    await watcher.poll()
+    await watcher.poll()
+    let candidates = ready.withLock { $0 }
+    #expect(candidates.count == 1)
+    let queued = try #require(candidates.first)
+    #expect(queued.url.lastPathComponent == adopted.lastPathComponent)
+    await watcher.ignoreOutputs([output] + published)
+    #expect(!(await watcher.claim(queued)))
+    await watcher.configure([])
+}
+
+@Test func folderMonitoringRejectsShortcutAndInteractiveRenameConfigurations() {
+    let shortcut = DropAction(.runShortcut(name: "Save a file to this folder"))
+    let open = DropAction(.openWith(bundleID: "dev.example.app", appName: "External Editor"))
+    let rename = DropAction(.rename(pattern: " \t ", folder: nil))
+    #expect(shortcut.folderWatchIssue?.contains("effects can’t be tracked") == true)
+    #expect(open.folderWatchIssue != nil)
+    #expect(rename.folderWatchIssue?.contains("Rename preset with a pattern") == true)
+    #expect(DropAction(.rename(pattern: "{name} {n}", folder: nil)).folderWatchIssue == nil)
+}
+
+@Test func stableWatchedFileUsesCrossVolumeMoveAndUndoRestoresItsOriginalPath() async throws {
+    let files = FileManager.default
+    let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    let destination = root.appendingPathComponent("Out", isDirectory: true)
+    try files.createDirectory(at: destination, withIntermediateDirectories: true)
+    defer { try? files.removeItem(at: root) }
+    let ready = Mutex<[FolderWatcher.Candidate]>([])
+    let watcher = FolderWatcher { candidate in ready.withLock { $0.append(candidate) } }
+    let action = DropAction(.moveTo(folder: destination.path))
+    await watcher.configure([.init(folder: root.path, actionID: action.id)])
+    let input = root.appendingPathComponent("report.pdf")
+    let content = Data("original".utf8)
+    try content.write(to: input)
+    await watcher.poll()
+    await watcher.poll()
+    let candidate = try #require(ready.withLock { $0.first })
+    try #require(await watcher.claim(candidate))
+
+    let runner = DropActionRunner(forceCrossVolume: true) { _ in }
+    for invalid in [DropAction(.runShortcut(name: "Write into the watched folder")),
+                    DropAction(.rename(pattern: "", folder: nil))] {
+        do {
+            _ = try await runner.run(invalid, on: [candidate.url], shareFrom: nil, watched: candidate)
+            Issue.record("Expected the watch to reject \(invalid.id)")
+        } catch {
+            #expect(error.localizedDescription == invalid.folderWatchIssue)
+        }
+    }
+    let result = try await runner.run(action, on: [candidate.url], shareFrom: nil, watched: candidate)
+    let output = try #require(result.outputs.first)
+    #expect(output.lastPathComponent == input.lastPathComponent)
+    #expect(try Data(contentsOf: output) == content)
+    #expect(!files.fileExists(atPath: input.path))
+    try await runner.undo(try #require(result.undo))
+    #expect(try Data(contentsOf: input) == content)
+    #expect(try Set(files.contentsOfDirectory(atPath: root.path)) == ["Out", "report.pdf"])
+    await watcher.configure([])
+}

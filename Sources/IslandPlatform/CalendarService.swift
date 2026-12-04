@@ -13,6 +13,10 @@ public final class CalendarService {
     private var timer: Timer?
     public var watchedCalendarIDs: Set<String>? { didSet { refresh() } }
     public var meetingAlertMinutes = 2 { didSet { refresh() } }
+    /// Meetings the user dismissed from the closed island (persisted by the hub).
+    public var dismissals = MeetingDismissals() { didSet { if dismissals != oldValue { refresh() } } }
+    /// The meeting that would be showing now if it hadn't been dismissed (for "Show Again").
+    public private(set) var dismissedMeeting: CalendarEventInfo?
     private var alerts = MeetingAlertScheduler()
     private let eventStream = AsyncStream<TransientEvent>.makeStream()
     public var events: AsyncStream<TransientEvent> { eventStream.stream }
@@ -24,6 +28,19 @@ public final class CalendarService {
             return (calendar.calendarIdentifier, calendar.title, calendar.source.title,
                     RGB(r: Double(c?.redComponent ?? 1), g: Double(c?.greenComponent ?? 1), b: Double(c?.blueComponent ?? 1)))
         }
+    }
+
+    /// Which accounts' calendars macOS shares with the app: account type and name with a calendar count, never events.
+    public func sourceSummary() -> String {
+        guard EKEventStore.authorizationStatus(for: .event) == .fullAccess else { return "calendar access: not granted" }
+        func kind(_ type: EKSourceType) -> String {
+            switch type {
+            case .local: "On My Mac"; case .exchange: "Exchange"; case .calDAV: "CalDAV"; case .mobileMe: "iCloud"
+            case .subscribed: "Subscribed"; case .birthdays: "Birthdays"; @unknown default: "Other"
+            }
+        }
+        let groups = Dictionary(grouping: store.calendars(for: .event)) { "\(kind($0.source.sourceType)): \($0.source.title)" }
+        return groups.map { "\($0.key) (\($0.value.count))" }.sorted().joined(separator: "; ")
     }
 
     public init() {}
@@ -68,6 +85,7 @@ public final class CalendarService {
         guard observer != nil else { return }
         inProgressMeeting = nil
         upcomingMeeting = nil
+        dismissedMeeting = nil
         guard EKEventStore.authorizationStatus(for: .event) == .fullAccess else {
             stream.continuation.yield(nil)
             return
@@ -76,7 +94,7 @@ public final class CalendarService {
         guard let endOfToday = Calendar.current.dateInterval(of: .day, for: now)?.end else { return }
         let calendars = watchedCalendarIDs.map { ids in store.calendars(for: .event).filter { ids.contains($0.calendarIdentifier) } }
         guard calendars?.isEmpty != true else { stream.continuation.yield(nil); return }
-        let end = max(endOfToday, now.addingTimeInterval(Double(max(0, meetingAlertMinutes)) * 60 + 1))
+        let end = max(endOfToday, now.addingTimeInterval(max(MeetingWindow.leadTime, Double(max(0, meetingAlertMinutes)) * 60) + 1))
         let window = store.predicateForEvents(withStart: Calendar.current.startOfDay(for: now).addingTimeInterval(-86400), end: end, calendars: calendars)
         let eligible = store.events(matching: window).filter {
             Self.isEligible(isAllDay: $0.isAllDay, status: $0.status,
@@ -95,8 +113,13 @@ public final class CalendarService {
         }
         inProgressMeeting = infos.first { $0.start <= now && $0.end > now && $0.joinURL != nil }
         upcomingMeeting = infos.first { $0.start > now && $0.joinURL != nil }
-        stream.continuation.yield(infos.first { $0.start < endOfToday && $0.start > now.addingTimeInterval(-300) })
-        for info in alerts.due(infos, minutes: meetingAlertMinutes, now: now) { eventStream.continuation.yield(.meetingStarting(info)) }
+        // Any timed event, from an hour before until it ends; nothing otherwise (user, 2026-11-30).
+        let visible = infos.filter { MeetingWindow.isVisible($0, now: now) }
+        dismissedMeeting = visible.first { dismissals.contains($0) }
+        stream.continuation.yield(visible.first { !dismissals.contains($0) })
+        for info in alerts.due(infos, minutes: meetingAlertMinutes, now: now) where !dismissals.contains(info) {
+            eventStream.continuation.yield(.meetingStarting(info))
+        }
     }
 
     nonisolated static func isEligible(isAllDay: Bool, status: EKEventStatus,

@@ -102,7 +102,12 @@ public enum TransientEvent: Sendable, Equatable {
     case meetingStarting(CalendarEventInfo)
     case agentFinished(AgentSession)
     case activityFinished(ExternalActivity)
+    case systemAlert(SystemAlert)
+    case capsLock(on: Bool)
+    case spaceSwitch(index: Int, count: Int, label: String?)
     case captureStarted(PrivacyStart)
+    /// ⌘C copied something; the sequence replays the check when you copy again while it shows.
+    case copied(sequence: Int)
 
     public static func captureStarted(_ usage: PrivacyUsage) -> Self {
         .captureStarted(PrivacyStart(usage: usage, newlyStarted: PrivacyPresentation.activeDevices(usage)))
@@ -110,6 +115,10 @@ public enum TransientEvent: Sendable, Equatable {
 
     public var kind: TransientKind {
         switch self {
+        case .systemAlert: .systemAlert
+        case .capsLock: .capsLock
+        case .spaceSwitch: .spaceSwitch
+        case .copied: .copied
         case .volume: .volume; case .brightness: .brightness; case .charging: .charging
         case .fullyCharged, .notCharging, .notice: .charging   // 272 pt, 2.5 s, passive tier
         case .lowBattery: .lowBattery; case .bluetoothConnected: .bluetooth
@@ -121,6 +130,7 @@ public enum TransientEvent: Sendable, Equatable {
 
 public enum TransientKind: String, Sendable, CaseIterable {
     case volume, brightness, charging, lowBattery, bluetooth, inputSource, timerFinished, screenshot, meeting, activity, privacy
+    case systemAlert, capsLock, spaceSwitch, copied
 }
 
 // Design review decisions #3/#4 (shared so layout and views agree).
@@ -128,9 +138,11 @@ public extension TransientKind {
     /// Width of the pop-up island (height is notch + extraHeight).
     var islandWidth: CGFloat {
         switch self {
-        case .volume, .brightness, .inputSource: 224
+        case .volume, .brightness, .inputSource, .capsLock, .spaceSwitch: 224
+        case .systemAlert: 420   // two lines + two pills + close without truncating (visual QA)
         case .meeting: 360
         case .bluetooth: 305                     // notch + 60 pt each side: iPhone-style AirPods bloom
+        case .copied: 299                        // a small sideways bloom: check left, "Copied" right
         case .privacy: 340                                 // app + "Microphone · Camera (likely …)" without truncation (M6 QA)
         default: 272
         }
@@ -139,14 +151,19 @@ public extension TransientKind {
     /// (like the iPhone) and only 6 pt down.
     /// Two-line pop-ups (privacy) get a 46 pt band so the row sits centred instead of pressed to the bottom.
     var extraHeight: CGFloat {
-        switch self { case .screenshot: 88; case .bluetooth: 6; case .privacy: 46; default: 32 }
+        switch self { case .screenshot: 88; case .bluetooth, .copied: 6; case .privacy, .systemAlert: 46; default: 32 }
     }
-    var bottomRadius: CGFloat { self == .bluetooth ? 14 : 22 }
-    /// Only Timer Done takes clicks (to dismiss); every other pop-up lets clicks through to what's below.
-    var acceptsClicks: Bool { [.timerFinished, .screenshot, .meeting, .activity, .privacy].contains(self) }
-    var hasInteractiveControls: Bool { [.meeting, .privacy, .screenshot, .activity].contains(self) }
+    var bottomRadius: CGFloat { self == .bluetooth || self == .copied ? 14 : 22 }
+    /// Interactive pop-ups receive clicks inside the island.
+    var acceptsClicks: Bool { [.timerFinished, .screenshot, .meeting, .activity, .privacy, .systemAlert].contains(self) }
+    var hasInteractiveControls: Bool { [.meeting, .privacy, .screenshot, .activity, .systemAlert].contains(self) }
     /// Higher tiers are never cut short by lower ones while still showing.
     var tier: Int {
-        switch self { case .timerFinished, .lowBattery, .meeting: 3; case .volume, .brightness, .inputSource, .screenshot, .activity, .privacy: 2; case .charging, .bluetooth: 1 }
+        switch self {
+        case .timerFinished, .lowBattery, .meeting, .systemAlert: 3
+        case .volume, .brightness, .inputSource, .capsLock, .spaceSwitch, .screenshot, .activity, .privacy: 2
+        case .charging, .bluetooth: 1
+        case .copied: 0   // a confirmation never cuts anything else short
+        }
     }
 }

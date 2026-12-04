@@ -107,15 +107,6 @@ public final class ShelfService {
         failedThumbnails.remove(id)
     }
 
-    private func fileURLs(in pasteboard: NSPasteboard) -> [URL] {
-        (pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? [])
-            .filter(\.isFileURL)
-    }
-
-    private func promiseReceivers(in pasteboard: NSPasteboard) -> [NSFilePromiseReceiver] {
-        pasteboard.readObjects(forClasses: [NSFilePromiseReceiver.self]) as? [NSFilePromiseReceiver] ?? []
-    }
-
     private func webURL(_ value: String?) -> URL? {
         guard let value, let url = URL(string: value), let scheme = url.scheme?.lowercased(),
               ["http", "https"].contains(scheme), url.host != nil else { return nil }
@@ -123,69 +114,201 @@ public final class ShelfService {
     }
 
     public func preview(of pasteboard: NSPasteboard) -> ShelfDropPreview? {
-        let files = fileURLs(in: pasteboard)
-        if !files.isEmpty { return .init(count: files.count, kind: .file) }
-        let promises = promiseReceivers(in: pasteboard)
-        if !promises.isEmpty {
-            return .init(count: promises.reduce(0) { $0 + max(1, $1.fileTypes.count) }, kind: .promisedFile)
+        actionPreview(of: pasteboard)?.preview
+    }
+
+    public func actionPreview(of pasteboard: NSPasteboard) -> (preview: ShelfDropPreview, kinds: Set<DropItemKind>)? {
+        dropPayload(of: pasteboard).map { ($0.preview, $0.kinds) }
+    }
+
+    public func dropPayload(of pasteboard: NSPasteboard) -> DropPayload? {
+        dropPayload(items: pasteboard.pasteboardItems ?? [])
+    }
+
+    public func actionKinds(for items: [ShelfItem], allowTextFile: Bool = true) -> Set<DropItemKind> {
+        Set(items.map { item in
+            switch item.kind {
+            case .image: .image
+            case .text: .text
+            case .link: .link
+            case .file, .promisedFile: Self.actionKind(of: item.url, allowTextFile: allowTextFile && items.count == 1)
+            }
+        })
+    }
+
+    private static let imageExtensions: Set<String> = [
+        "png", "tif", "tiff", "jpg", "jpeg", "heic", "heif", "gif", "bmp", "webp", "avif", "jp2", "ico", "icns",
+    ]
+
+    private static func actionKind(of url: URL, allowTextFile: Bool) -> DropItemKind {
+        if (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true { return .folder }
+        let ext = url.pathExtension.lowercased()
+        if allowTextFile, ["txt", "md"].contains(ext) { return .text }
+        if ext == "pdf" { return .pdf }
+        if imageExtensions.contains(ext) { return .image }
+        return actionKind(for: UTType(filenameExtension: ext), allowTextFile: false)
+    }
+
+    private static func actionKind(for type: UTType?, allowTextFile: Bool) -> DropItemKind {
+        guard let type else { return .file }
+        if type.conforms(to: .folder) { return .folder }
+        if type.conforms(to: .image) { return .image }
+        if type.conforms(to: .pdf) { return .pdf }
+        if allowTextFile, let ext = type.preferredFilenameExtension, ["txt", "md"].contains(ext) { return .text }
+        return .file
+    }
+
+    @MainActor
+    public struct DropPayload {
+        public let preview: ShelfDropPreview
+        public let kinds: Set<DropItemKind>
+        fileprivate let items: [DropRepresentation]
+    }
+
+    fileprivate enum DropRepresentation {
+        case file(URL)
+        case promise(any ShelfPromiseReceiver, [UTType?])
+        case raw(NSPasteboardItem, DropItemKind)
+    }
+
+    private func resolve(_ items: [NSPasteboardItem],
+                         wrapPromise: @MainActor (NSFilePromiseReceiver) -> any ShelfPromiseReceiver) -> [DropRepresentation] {
+        items.compactMap { item in
+            if let value = item.string(forType: .fileURL), let url = URL(string: value), url.isFileURL {
+                return .file(url)
+            }
+            for identifier in NSFilePromiseReceiver.readableDraggedTypes {
+                let type = NSPasteboard.PasteboardType(identifier)
+                if let propertyList = item.propertyList(forType: type),
+                   let receiver = NSFilePromiseReceiver(pasteboardPropertyList: propertyList, ofType: type) {
+                    let types = receiver.fileTypes.map { UTType($0) }
+                    return .promise(wrapPromise(receiver), types.isEmpty ? [nil] : types)
+                }
+            }
+            return rawKind(item).map { .raw(item, $0) }
         }
-        return preview(items: pasteboard.pasteboardItems ?? [])
     }
 
     func preview(items: [NSPasteboardItem]) -> ShelfDropPreview? {
-        let imageCount = items.filter { $0.types.contains(.png) || $0.types.contains(.tiff) }.count
-        if imageCount > 0 { return .init(count: imageCount, kind: .image) }
-        let links = items.filter { webURL($0.string(forType: .URL)) != nil }.count
-        if links > 0 { return .init(count: links, kind: .link) }
-        let texts = items.filter { $0.types.contains(.string) }.count
-        return texts > 0 ? .init(count: texts, kind: .text) : nil
+        dropPayload(items: items)?.preview
+    }
+
+    func dropPayload(items: [NSPasteboardItem],
+                     wrapPromise: @MainActor (NSFilePromiseReceiver) -> any ShelfPromiseReceiver = NativeShelfPromiseReceiver.init) -> DropPayload? {
+        let resolved = resolve(items, wrapPromise: wrapPromise)
+        guard !resolved.isEmpty else { return nil }
+        let count = resolved.reduce(0) { count, item in
+            if case let .promise(_, types) = item { return count + types.count }
+            return count + 1
+        }
+        var kinds: Set<DropItemKind> = []
+        var representations: Set<ShelfItem.Kind> = []
+        for item in resolved {
+            switch item {
+            case let .file(url):
+                representations.insert(.file)
+                kinds.insert(Self.actionKind(of: url, allowTextFile: count == 1))
+            case let .promise(_, types):
+                representations.insert(.promisedFile)
+                kinds.formUnion(types.map { Self.actionKind(for: $0, allowTextFile: count == 1) })
+            case let .raw(_, kind):
+                kinds.insert(kind)
+                switch kind {
+                case .image: representations.insert(.image)
+                case .link: representations.insert(.link)
+                default: representations.insert(.text)
+                }
+            }
+        }
+        let dominant = [.file, .promisedFile, .image, .link, .text].first(where: representations.contains) ?? .file
+        return DropPayload(preview: .init(count: count, kind: dominant), kinds: kinds, items: resolved)
+    }
+
+    private func rawKind(_ item: NSPasteboardItem) -> DropItemKind? {
+        if item.types.contains(.png) || item.types.contains(.tiff) { return .image }
+        if webURL(item.string(forType: .URL)) != nil { return .link }
+        return item.types.contains(.string) ? .text : nil
+    }
+
+    private enum RawDrop: Sendable {
+        case image(Data), link(URL), text(String)
     }
 
     @discardableResult
     public func accept(_ pasteboard: NSPasteboard) async -> Int {
-        let files = fileURLs(in: pasteboard)
-        if !files.isEmpty { return await accept(fileURLs: files, items: []) }
-        let promises = promiseReceivers(in: pasteboard)
-        if !promises.isEmpty { return await accept(promises: promises.map { NativeShelfPromiseReceiver(receiver: $0) }) }
-        return await accept(fileURLs: [], items: pasteboard.pasteboardItems ?? [])
+        addItems(await materialize(pasteboard))
     }
 
-    // Process the captured pasteboard representations separately from the pasteboard server.
+    /// Read the drag's representations before suspending so they survive AppKit ending the drag.
+    public func materialize(_ pasteboard: NSPasteboard) async -> [ShelfItem] {
+        guard let payload = dropPayload(of: pasteboard) else { return [] }
+        return await materialize(payload)
+    }
+
+    public func materialize(_ payload: DropPayload) async -> [ShelfItem] {
+        await materialize(payload.items)
+    }
+
     func accept(fileURLs: [URL], items: [NSPasteboardItem]) async -> Int {
-        if !fileURLs.isEmpty {
-            await Task.yield()
-            return addItems(fileURLs.map(fileItem))
-        }
-        let images = items.filter { $0.types.contains(.png) || $0.types.contains(.tiff) }
-        if !images.isEmpty {
-            let data = images.compactMap { item -> Data? in
-                item.data(forType: .png) ?? item.data(forType: .tiff)
-            }
-            await Task.yield()
-            return addItems(data.compactMap { data in
-                guard let bitmap = NSBitmapImageRep(data: data),
-                      let png = bitmap.representation(using: .png, properties: [:]) else { return nil }
-                return saveOwned(png, kind: .image, name: "Image.png", displayName: "Image.png")
-            })
-        }
-        let links = items.compactMap { webURL($0.string(forType: .URL)) }
-        if !links.isEmpty {
-            await Task.yield()
-            return addItems(links.compactMap { url in
-                guard let data = try? PropertyListSerialization.data(fromPropertyList: ["URL": url.absoluteString],
-                                                                      format: .xml, options: 0) else { return nil }
-                return saveOwned(data, kind: .link, name: "Link.webloc", displayName: (url.host ?? "") + url.path)
-            })
-        }
-        let texts = items.compactMap { $0.string(forType: .string) }
-        await Task.yield()
-        return addItems(texts.compactMap { text in
-            let bytes = text.utf8.prefix(1_000_000)
-            // Avoid splitting a UTF-8 scalar at the byte cap.
-            var data = Data(bytes)
-            while String(data: data, encoding: .utf8) == nil { data.removeLast() }
-            return saveOwned(data, kind: .text, name: "Text.txt", displayName: "“\(text.prefix(40))”")
+        let resolved = resolve(items, wrapPromise: NativeShelfPromiseReceiver.init)
+        let represented = Set(resolved.compactMap { item -> URL? in
+            if case let .file(url) = item { return url.standardizedFileURL }
+            return nil
         })
+        let additional = fileURLs.filter { !represented.contains($0.standardizedFileURL) }.map(DropRepresentation.file)
+        return addItems(await materialize(additional + resolved))
+    }
+
+    private func materialize(_ resolved: [DropRepresentation]) async -> [ShelfItem] {
+        var materialized = Array(repeating: [ShelfItem](), count: resolved.count)
+        var promises: [any ShelfPromiseReceiver] = []
+        var promiseIndices: [Int] = []
+        var raw: [Int: RawDrop] = [:]
+        for (index, item) in resolved.enumerated() {
+            switch item {
+            case let .file(url):
+                materialized[index] = [fileItem(url)]
+            case let .promise(receiver, _):
+                promises.append(receiver)
+                promiseIndices.append(index)
+            case let .raw(item, kind):
+                raw[index] = switch kind {
+                case .image: (item.data(forType: .png) ?? item.data(forType: .tiff)).map(RawDrop.image)
+                case .link: webURL(item.string(forType: .URL)).map(RawDrop.link)
+                case .text: item.string(forType: .string).map(RawDrop.text)
+                default: nil
+                }
+            }
+        }
+        for (index, items) in zip(promiseIndices, await materialize(promises: promises)) {
+            materialized[index] = items
+        }
+        guard !raw.isEmpty else { return materialized.flatMap { $0 } }
+        let captured = raw
+        let prepared = await Task.detached {
+            captured.sorted(by: { $0.key < $1.key }).compactMap { index, item -> (index: Int, data: Data, kind: ShelfItem.Kind, name: String, title: String)? in
+                switch item {
+                case let .image(data):
+                    guard let png = NSBitmapImageRep(data: data)?.representation(using: .png, properties: [:]) else { return nil }
+                    return (index, png, .image, "Image.png", "Image.png")
+                case let .link(url):
+                    guard let data = try? PropertyListSerialization.data(fromPropertyList: ["URL": url.absoluteString],
+                                                                         format: .xml, options: 0) else { return nil }
+                    return (index, data, .link, "Link.webloc", (url.host ?? "") + url.path)
+                case let .text(text):
+                    // Avoid splitting a UTF-8 scalar at the byte cap.
+                    var data = Data(text.utf8.prefix(1_000_000))
+                    while String(data: data, encoding: .utf8) == nil { data.removeLast() }
+                    return (index, data, .text, "Text.txt", "“\(text.prefix(40))”")
+                }
+            }
+        }.value
+        for item in prepared {
+            if let saved = await saveOwned(item.data, kind: item.kind, name: item.name, displayName: item.title) {
+                materialized[item.index] = [saved]
+            }
+        }
+        return materialized.flatMap { $0 }
     }
 
     private func fileItem(_ url: URL) -> ShelfItem {
@@ -194,11 +317,11 @@ public final class ShelfService {
                          isMissing: !FileManager.default.fileExists(atPath: url.path))
     }
 
-    private func saveOwned(_ data: Data, kind: ShelfItem.Kind, name: String, displayName: String) -> ShelfItem? {
+    private func saveOwned(_ data: Data, kind: ShelfItem.Kind, name: String, displayName: String) async -> ShelfItem? {
         let id = UUID()
         do {
             let url = try store.makeCacheFolder(for: id).appendingPathComponent(name)
-            try data.write(to: url, options: .atomic)
+            try await Task.detached { try data.write(to: url, options: .atomic) }.value
             return ShelfItem(id: id, kind: kind, displayName: displayName, url: url)
         } catch {
             store.discardCacheFolder(for: id)
@@ -208,13 +331,16 @@ public final class ShelfService {
 
     @discardableResult
     func accept(promises: [any ShelfPromiseReceiver], timeout: Duration = .seconds(30)) async -> Int {
-        guard !promises.isEmpty else { return 0 }
+        addItems(await materialize(promises: promises, timeout: timeout).flatMap { $0 })
+    }
+
+    private func materialize(promises: [any ShelfPromiseReceiver], timeout: Duration = .seconds(30)) async -> [[ShelfItem]] {
+        guard !promises.isEmpty else { return [] }
         let stagingID = UUID()
-        guard let staging = try? store.makeCacheFolder(for: stagingID) else { return 0 }
-        let (stream, continuation) = AsyncStream<URL?>.makeStream()
+        guard let staging = try? store.makeCacheFolder(for: stagingID) else { return [] }
+        let (stream, continuation) = AsyncStream<(Int, URL?)>.makeStream()
         let queue = OperationQueue()
         queue.maxConcurrentOperationCount = 1
-        let expected = promises.reduce(0) { $0 + max(1, $1.expectedCount) }
         let deadline = Task {
             do { try await Task.sleep(for: timeout) } catch { return }
             continuation.finish()
@@ -225,22 +351,22 @@ public final class ShelfService {
             queue.cancelAllOperations()
             store.discardCacheFolder(for: stagingID)
         }
-        for receiver in promises {
+        for (index, receiver) in promises.enumerated() {
             receiver.receive(at: staging, queue: queue) { url in
-                continuation.yield(url)
+                continuation.yield((index, url))
             }
         }
-        var added: [ShelfItem] = []
-        var completed = 0
-        for await url in stream {
-            if let url, let item = copyPromisedFile(url, from: staging) { added.append(item) }
-            completed += 1
-            if completed >= expected { break }
+        var remaining = promises.map { max(1, $0.expectedCount) }
+        var added = Array(repeating: [ShelfItem](), count: promises.count)
+        for await (index, url) in stream {
+            if let url, let item = await copyPromisedFile(url, from: staging) { added[index].append(item) }
+            remaining[index] -= 1
+            if remaining.allSatisfy({ $0 <= 0 }) { break }
         }
-        return addItems(added)
+        return added
     }
 
-    private func copyPromisedFile(_ url: URL, from staging: URL) -> ShelfItem? {
+    private func copyPromisedFile(_ url: URL, from staging: URL) async -> ShelfItem? {
         let resolved = url.resolvingSymlinksInPath().standardizedFileURL
         guard url.isFileURL,
               resolved.deletingLastPathComponent().path == staging.resolvingSymlinksInPath().standardizedFileURL.path else {
@@ -250,7 +376,7 @@ public final class ShelfService {
         do {
             let folder = try store.makeCacheFolder(for: id)
             let destination = folder.appendingPathComponent(url.lastPathComponent)
-            try FileManager.default.copyItem(at: resolved, to: destination)
+            try await Task.detached { try FileManager.default.copyItem(at: resolved, to: destination) }.value
             return ShelfItem(id: id, kind: .promisedFile, displayName: url.lastPathComponent, url: destination)
         } catch {
             store.discardCacheFolder(for: id)
@@ -258,7 +384,8 @@ public final class ShelfService {
         }
     }
 
-    private func addItems(_ items: [ShelfItem]) -> Int {
+    @discardableResult
+    public func addItems(_ items: [ShelfItem]) -> Int {
         let added = shelf.add(items)
         if !added.isEmpty { store.save(shelf.items) }
         return added.count
@@ -281,7 +408,90 @@ public final class ShelfService {
     public func selectAll() { shelf.selectAll() }
     public func deselectAll() { shelf.deselectAll() }
 
-    private func available(_ ids: Set<UUID>) -> [ShelfItem] {
+    public var cacheDirectory: URL { store.cacheDirectory }
+    public var dropActionCacheDirectory: URL { cacheDirectory.appendingPathComponent("Drop Actions", isDirectory: true) }
+    package var inventoryURL: URL { store.fileURL }
+
+    /// Returns the new paths of outputs moved into Shelf-managed folders.
+    @discardableResult
+    public func addActionOutputs(_ urls: [URL]) -> [URL] {
+        let cache = dropActionCacheDirectory.resolvingSymlinksInPath().standardizedFileURL.path
+        var items: [ShelfItem] = []
+        var adopted: [URL] = []
+        for url in urls where url.isFileURL {
+            guard url.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL.path == cache else {
+                items.append(fileItem(url))
+                continue
+            }
+            let id = UUID()
+            do {
+                let folder = try store.makeCacheFolder(for: id)
+                let destination = folder.appendingPathComponent(url.lastPathComponent)
+                try FileManager.default.moveItem(at: url, to: destination)
+                adopted.append(destination)
+                items.append(.init(id: id, kind: .promisedFile, displayName: url.lastPathComponent, url: destination))
+            } catch {
+                store.discardCacheFolder(for: id)
+                // Keep a reachable tile if the inventory or cache is temporarily unwritable.
+                items.append(fileItem(url))
+            }
+        }
+        addItems(items)
+        return adopted
+    }
+
+    /// Includes attachments materialized for an action before they were ever added to the Shelf.
+    public func relocationSnapshot(for inputs: [ShelfItem]) -> [ShelfItem] {
+        let paths = Set(inputs.map { $0.url.standardizedFileURL.path })
+        let existing = shelf.items.filter { paths.contains($0.url.standardizedFileURL.path) }
+        let known = Set(existing.map { $0.url.standardizedFileURL.path })
+        return existing + inputs.filter { $0.isOwnedByShelf && !known.contains($0.url.standardizedFileURL.path) }
+    }
+
+    /// Moving a cached Shelf item must leave its parent directory available for Undo.
+    public func detachReferences(to urls: [URL]) -> [ShelfItem] {
+        replaceReferences(removing: referenceIDs(for: urls), with: [])
+    }
+
+    private func referenceIDs(for urls: [URL]) -> Set<UUID> {
+        let paths = Set(urls.map { $0.standardizedFileURL.path })
+        return Set(shelf.items.filter { paths.contains($0.url.standardizedFileURL.path) }.map(\.id))
+    }
+
+    private func replaceReferences(removing ids: Set<UUID>, with items: [ShelfItem]) -> [ShelfItem] {
+        let removed = shelf.remove(ids)
+        for item in removed { invalidateThumbnail(item.id) }
+        let added = shelf.add(items)
+        if !removed.isEmpty || !added.isEmpty { store.save(shelf.items) }
+        return removed
+    }
+
+    /// An in-place rename of an owned attachment keeps the cache folder's ID and ownership.
+    public func addRelocationOutputs(_ outputs: [URL], token: UndoToken, references: [ShelfItem]) -> Set<UUID> {
+        let originals = token.originalURLs
+        let current = token.currentURLs
+        var ownedByDestination: [String: ShelfItem] = [:]
+        for (source, destination) in zip(originals, current) {
+            guard source.deletingLastPathComponent().resolvingSymlinksInPath().path
+                    == destination.deletingLastPathComponent().resolvingSymlinksInPath().path,
+                  var item = references.first(where: { $0.isOwnedByShelf && $0.url.standardizedFileURL.path == source.path }) else {
+                continue
+            }
+            item.url = destination
+            item.displayName = destination.lastPathComponent
+            item.isMissing = false
+            ownedByDestination[destination.standardizedFileURL.path] = item
+        }
+        let items = outputs.map { ownedByDestination[$0.standardizedFileURL.path] ?? fileItem($0) }
+        _ = replaceReferences(removing: referenceIDs(for: originals + outputs), with: items)
+        return Set(items.map(\.id))
+    }
+
+    public func restoreRelocationReferences(_ originals: [ShelfItem], replacing outputs: Set<UUID>) {
+        _ = replaceReferences(removing: outputs, with: originals)
+    }
+
+    public func available(_ ids: Set<UUID>) -> [ShelfItem] {
         shelf.items.filter { ids.contains($0.id) && !$0.isMissing }
     }
 

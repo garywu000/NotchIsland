@@ -15,7 +15,9 @@ import Testing
     center.update(.timer(timer), now: now)
     #expect(center.primary(now: now) == .timer(timer))
     #expect(center.primary(now: now.addingTimeInterval(8)) == .external(old))
-    #expect(center.primary(now: now.addingTimeInterval(500)) == nil)
+    // Once the externals expire, the meeting under way is what's left (shown until it ends, user 2026-11-30).
+    #expect(center.primary(now: now.addingTimeInterval(500)) == .upcomingEvent(event))
+    #expect(center.primary(now: now.addingTimeInterval(3600)) == nil)
     #expect(center.ordered(now: now.addingTimeInterval(1800)).allSatisfy { $0.kind != .external })
 }
 

@@ -28,7 +28,9 @@ public extension TransientKind {
         case .charging: 2.5
         case .lowBattery: 4
         case .bluetooth: 3
-        case .inputSource: 1.2
+        case .inputSource, .capsLock, .spaceSwitch: 1.2
+        case .copied: 1.0
+        case .systemAlert: 8
         case .timerFinished: 6
         case .screenshot: 6
         case .meeting: 10
@@ -50,6 +52,11 @@ public enum IslandInput: Sendable, Equatable {
     case timerFired(TimerID)
     case activityChanged(isLive: Bool)
     case transient(TransientEvent)
+    case transientHover(Bool)
+    /// Alert settings changed: alerts waiting in the queue may no longer apply (the visible one stays).
+    case discardQueuedSystemAlerts
+    /// The user dismissed a stuck-app alert: queued repeats for that process go too.
+    case discardQueuedStuckAlerts(pid: Int32)
     case bluetoothBatteryUpdated(name: String, symbol: String, percent: Int)
     case fullScreenChanged(Bool)
     case compactStyleChanged(CompactStyle)
@@ -58,6 +65,8 @@ public enum IslandInput: Sendable, Equatable {
     case filesDropped
     case preferencesChanged(InteractionConfig, disabledPopups: Set<String>)
 }
+
+public typealias IslandEvent = IslandInput
 
 public enum IslandEffect: Sendable, Equatable {
     case schedule(TimerID, after: TimeInterval)
@@ -76,12 +85,15 @@ public struct IslandStateMachine: Sendable {
     public var notesStayOpen = true
     /// Height of the expanded card; set by the app from its content (M2).
     public var expandedHeight: CGFloat = 170
+    public var dropTileCount = 1
 
     private let geometry: NotchGeometry
     private var config: InteractionConfig
     private var disabledPopups: Set<String> = []
     private var runningTimers: Set<TimerID> = []
     private var dragPrevious: IslandPresentation?
+    private var pendingSystemAlerts: [TransientEvent] = []
+    private var transientHovered = false
     private var pendingBluetooth: TransientEvent?
     private var pointer: PointerSample?
     private var gesture: Gesture?
@@ -108,13 +120,15 @@ public struct IslandStateMachine: Sendable {
 
     public var currentSpec: IslandShapeSpec {
         IslandLayout.spec(for: presentation, geometry: geometry, compactStyle: compactStyle, stretch: stretch,
-                          expandedHeight: expandedHeight)
+                          expandedHeight: expandedHeight, dropTileCount: dropTileCount)
     }
 
     /// Capture starts wait for a usable surface and their turn behind higher-priority notices.
     public var canPresentCaptureStart: Bool {
         guard !isFullScreen, presentation != .dropTarget, !disabledPopups.contains(TransientKind.privacy.rawValue) else { return false }
         guard let currentTransient else { return true }
+        // A hovered pop-up of the same tier won't give way, so the capture start would be lost (Codex review r1 #4).
+        if transientHovered && currentTransient.kind.tier == TransientKind.privacy.tier { return false }
         return currentTransient.kind != .privacy && currentTransient.kind.tier <= TransientKind.privacy.tier
     }
 
@@ -137,20 +151,18 @@ public struct IslandStateMachine: Sendable {
             }
             disabledPopups = disabled
             if let pendingBluetooth, disabled.contains(pendingBluetooth.kind.rawValue) { self.pendingBluetooth = nil }
+            if disabled.contains(TransientKind.systemAlert.rawValue) { pendingSystemAlerts.removeAll() }
             if let currentTransient, disabled.contains(currentTransient.kind.rawValue) {
                 effects += cancel(.transientExpire)
-                self.currentTransient = nil
-                if case .transient = presentation { presentation = rest }
-                if let pending = pendingBluetooth {
-                    pendingBluetooth = nil
-                    effects += send(.transient(pending))
-                }
+                effects += endTransient()
             }
             return effects
         }
         if case let .fullScreenChanged(full) = input {
             guard full != isFullScreen else { return [] }
+            pendingSystemAlerts.removeAll()
             isFullScreen = full
+            dropTileCount = 1
             dragPrevious = nil
             gesture = nil
             pointer = nil
@@ -167,6 +179,7 @@ public struct IslandStateMachine: Sendable {
         if presentation == .dropTarget {
             switch input {
             case .fileDragExited, .escape:
+                dropTileCount = 1
                 presentation = dragPrevious ?? rest
                 if !isExpanded { presentation = rest }
                 dragPrevious = nil
@@ -177,6 +190,7 @@ public struct IslandStateMachine: Sendable {
             case let .pointerMoved(point, time, buttonsDown):
                 pointer = PointerSample(point: point, time: time, buttonsDown: buttonsDown)
             case .filesDropped:
+                dropTileCount = 1
                 dragPrevious = nil
                 lastTab = .shelf
                 return open(.pinned)
@@ -191,6 +205,8 @@ public struct IslandStateMachine: Sendable {
         switch input {
         case .fileDragApproached:
             dragPrevious = isExpanded ? presentation : nil
+            pendingSystemAlerts.removeAll()
+            transientHovered = false
             presentation = .dropTarget
             currentTransient = nil
             pendingBluetooth = nil
@@ -214,9 +230,11 @@ public struct IslandStateMachine: Sendable {
                 presentation = .expanded(.pinned, tab)
                 return cancel(.exitGrace)
             }
+        case .escape where currentTransient?.kind.acceptsClicks == true:
+            return cancel(.transientExpire) + endTransient()
         case .collapseTapped, .escape:
             if isExpanded { return close() }
-            if case let .transient(kind) = presentation, [.screenshot, .meeting, .activity].contains(kind) { return close() }
+            if case let .transient(kind) = presentation, kind.hasInteractiveControls { return close() }
         case let .scroll(dx, dy, phase):
             return scroll(dx: dx, dy: dy, phase: phase)
         case let .selectTab(tab):
@@ -227,19 +245,36 @@ public struct IslandStateMachine: Sendable {
             }
         case let .timerFired(id):
             return timerFired(id)
+        case .discardQueuedSystemAlerts:
+            pendingSystemAlerts.removeAll()
+            return []
+        case let .discardQueuedStuckAlerts(pid):
+            pendingSystemAlerts.removeAll {
+                if case let .systemAlert(.stuckApp(app, _)) = $0 { return app.pid == pid }
+                return false
+            }
+            return []
+        case let .transientHover(hovered):
+            guard currentTransient?.kind.acceptsClicks == true, transientHovered != hovered else { return [] }
+            transientHovered = hovered
+            return hovered ? cancel(.transientExpire) : schedule(.transientExpire, after: 2)
         case let .transient(event):
             guard !disabledPopups.contains(event.kind.rawValue) else { return [] }
-            // Priority tiers (design review #4): a lower tier never cuts short a higher one still showing.
-            if let showing = currentTransient, showing.kind != event.kind, event.kind.tier < showing.kind.tier {
-                // Output switches can coincide with a volume HUD. Show the connection as soon
-                // as the higher-priority HUD expires instead of silently losing it.
-                if event.kind == .bluetooth { pendingBluetooth = event }
-                return []
+            if let showing = currentTransient {
+                if showing.kind == .systemAlert && event.kind == .systemAlert {
+                    enqueueSystemAlert(event)
+                    return []
+                }
+                let priority = event.kind.tier, currentPriority = showing.kind.tier
+                if priority < currentPriority || (transientHovered && priority == currentPriority) {
+                    if event.kind == .systemAlert { enqueueSystemAlert(event) }
+                    if event.kind == .bluetooth { pendingBluetooth = event }
+                    return []
+                }
+                if showing.kind == .systemAlert { enqueueSystemAlert(showing, atHead: true) }
+                if showing.kind == .bluetooth && priority > currentPriority { pendingBluetooth = showing }
             }
             if event.kind == .bluetooth { pendingBluetooth = nil }
-            else if let showing = currentTransient, showing.kind == .bluetooth, event.kind.tier > showing.kind.tier {
-                pendingBluetooth = showing
-            }
             var effects: [IslandEffect] = []
             if !isExpanded {
                 effects += cancel(.settle)
@@ -250,6 +285,8 @@ public struct IslandStateMachine: Sendable {
                 stretch = 0
             }
             currentTransient = event
+            if transientHovered && event.kind.acceptsClicks { return effects }
+            transientHovered = false
             return effects + schedule(.transientExpire, after: TransientKind.duration(for: event.kind))
         case let .bluetoothBatteryUpdated(name, symbol, percent):
             guard (0...100).contains(percent) else { return [] }
@@ -291,23 +328,48 @@ public struct IslandStateMachine: Sendable {
         return effects
     }
 
+    private mutating func enqueueSystemAlert(_ event: TransientEvent, atHead: Bool = false) {
+        if pendingSystemAlerts.count == 3 { pendingSystemAlerts.removeFirst() }
+        if atHead { pendingSystemAlerts.insert(event, at: 0) }
+        else { pendingSystemAlerts.append(event) }
+    }
+
+    private mutating func nextSystemAlert() -> [IslandEffect] {
+        guard !pendingSystemAlerts.isEmpty else { return [] }
+        return send(.transient(pendingSystemAlerts.removeFirst()))
+    }
+
+    private mutating func endTransient() -> [IslandEffect] {
+        currentTransient = nil
+        if case .transient = presentation { presentation = rest }
+        if !pendingSystemAlerts.isEmpty { return nextSystemAlert() }
+        transientHovered = false
+        if let pending = pendingBluetooth {
+            pendingBluetooth = nil
+            return send(.transient(pending))
+        }
+        return []
+    }
+
     private mutating func close() -> [IslandEffect] {
         gesture = nil
         currentTransient = nil
+        transientHovered = false
         pendingBluetooth = nil
         presentation = rest
         if [.mirror, .notes, .audio].contains(lastTab) { lastTab = .now }
         stretch = 0
-        return cancelAll()
+        return cancelAll() + nextSystemAlert()
     }
 
     private mutating func open(_ mode: OpenMode) -> [IslandEffect] {
         gesture = nil
         currentTransient = nil
+        transientHovered = false
         pendingBluetooth = nil
         presentation = .expanded(mode, lastTab)
         stretch = 0
-        return cancelAll()
+        return cancelAll() + nextSystemAlert()
     }
 
     private mutating func startDwell() -> [IslandEffect] {
@@ -332,7 +394,7 @@ public struct IslandStateMachine: Sendable {
             return []
         case .expanded(.hover, _):
             let target = IslandLayout.spec(for: presentation, geometry: geometry, compactStyle: compactStyle,
-                                           expandedHeight: expandedHeight).frame
+                                           expandedHeight: expandedHeight, dropTileCount: dropTileCount).frame
             if target.insetBy(dx: -config.exitMargin, dy: -config.exitMargin).contains(point) {
                 return cancel(.exitGrace)
             }
@@ -370,12 +432,7 @@ public struct IslandStateMachine: Sendable {
         case .exitGrace:
             if case .expanded(.hover, _) = presentation { return close() }
         case .transientExpire:
-            currentTransient = nil
-            if let pending = pendingBluetooth {
-                pendingBluetooth = nil
-                return send(.transient(pending))
-            }
-            if case .transient = presentation { presentation = rest }
+            return endTransient()
         }
         return []
     }

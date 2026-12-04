@@ -23,3 +23,19 @@ A Claude Code Stop hook can invoke the CLI:
 
 Direct URL example: `notchisland://activity?id=build&title=Building&progress=0.4`.
 Percent-encode query values. The optional open parameter is a URL opened on explicit user interaction.
+
+## File actions
+
+```sh
+notchisland shelf add ./report.pdf
+notchisland actions
+notchisland action zip ./report.pdf
+```
+
+Install the current CLI from Settings to use these commands. File requests are sent
+through a private local inbox. Direct `notchisland://action` and
+`notchisland://shelf` links are ignored.
+
+Unattended Rename requires a saved pattern. Folder Monitoring offers actions whose
+file outputs Notch Island can track. Run Shortcut and Open With remain available
+from the Shelf. Compress keeps multi-page TIFFs in TIFF format to preserve every page.

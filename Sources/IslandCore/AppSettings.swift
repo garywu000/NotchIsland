@@ -6,9 +6,21 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public var version = 1
     public var hoverDelay: Double = 0.3
     public var disabledPopups: Set<String> = []
+    public var alertThermal: Bool = true
+    public var alertMemory: Bool = true
+    public var alertStuckApp: Bool = true
+    public var alertIgnoredApps: [String] = []
+    public var alertSpaceSwitch: Bool = false
+    public var spaceLabels: [String: String] = [:]
+    public var hideNowPlayingDuringFocus: Bool = true
     public var nowPlayingEnabled = true
     public var onboardingCompleted = false
     public var externalPillEnabled = false
+    public var dropActions: [DropAction] = DropAction.defaults
+    public var dropGridEnabled = true
+    public var trashOnDropGrid = true
+    public private(set) var didAddTrashTile = true
+    public var folderWatches: [FolderWatch] = []
 
     public var clipboardEnabled: Bool = true
     public var clipboardLimit: Int = 30
@@ -48,7 +60,9 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public init() {}
 
     private enum CodingKeys: String, CodingKey {
+        case alertThermal, alertMemory, alertStuckApp, alertIgnoredApps, alertSpaceSwitch, spaceLabels, hideNowPlayingDuringFocus
         case agentsEnabled, systemStatsEnabled, siriGlowEnabled
+        case dropActions, dropGridEnabled, trashOnDropGrid, didAddTrashTile, folderWatches
         case cameraNotesConfig, cameraNotesAutoPromoteInMeetings, cameraNotesStayOpen, perAppVolumeEnabled, rememberAppLevels
         case privacyIndicatorEnabled, quickControls, focusShortcutName, keepAwakeDefaultMinutes
         case version, hoverDelay, disabledPopups, nowPlayingEnabled, onboardingCompleted, externalPillEnabled
@@ -60,9 +74,30 @@ public struct AppSettings: Codable, Sendable, Equatable {
         version = try c.decodeIfPresent(Int.self, forKey: .version) ?? version
         hoverDelay = try c.decodeIfPresent(Double.self, forKey: .hoverDelay) ?? hoverDelay
         disabledPopups = try c.decodeIfPresent(Set<String>.self, forKey: .disabledPopups) ?? disabledPopups
+        alertThermal = try c.decodeIfPresent(Bool.self, forKey: .alertThermal) ?? alertThermal
+        alertMemory = try c.decodeIfPresent(Bool.self, forKey: .alertMemory) ?? alertMemory
+        alertStuckApp = try c.decodeIfPresent(Bool.self, forKey: .alertStuckApp) ?? alertStuckApp
+        alertIgnoredApps = try c.decodeIfPresent([String].self, forKey: .alertIgnoredApps) ?? alertIgnoredApps
+        alertSpaceSwitch = try c.decodeIfPresent(Bool.self, forKey: .alertSpaceSwitch) ?? alertSpaceSwitch
+        spaceLabels = try c.decodeIfPresent([String: String].self, forKey: .spaceLabels) ?? spaceLabels
+        hideNowPlayingDuringFocus = try c.decodeIfPresent(Bool.self, forKey: .hideNowPlayingDuringFocus) ?? hideNowPlayingDuringFocus
         nowPlayingEnabled = try c.decodeIfPresent(Bool.self, forKey: .nowPlayingEnabled) ?? nowPlayingEnabled
         onboardingCompleted = try c.decodeIfPresent(Bool.self, forKey: .onboardingCompleted) ?? onboardingCompleted
         externalPillEnabled = try c.decodeIfPresent(Bool.self, forKey: .externalPillEnabled) ?? externalPillEnabled
+        dropActions = try c.decodeIfPresent([DropAction].self, forKey: .dropActions) ?? dropActions
+        dropGridEnabled = try c.decodeIfPresent(Bool.self, forKey: .dropGridEnabled) ?? dropGridEnabled
+        folderWatches = try c.decodeIfPresent([FolderWatch].self, forKey: .folderWatches) ?? folderWatches
+        let savedTrashOnGrid = try c.decodeIfPresent(Bool.self, forKey: .trashOnDropGrid)
+        // Older files with a Trash action and no flag kept Trash off the drag grid; keep it that way.
+        trashOnDropGrid = savedTrashOnGrid ?? !dropActions.contains(where: { $0.kind == .trash })
+        didAddTrashTile = try c.decodeIfPresent(Bool.self, forKey: .didAddTrashTile) ?? false
+        if !didAddTrashTile {
+            if !dropActions.contains(where: { $0.kind == .trash }) {
+                addDropAction(.init(.trash))
+                trashOnDropGrid = true   // older builds saved false by default; the new tile is meant to show
+            }
+            didAddTrashTile = true
+        }
         clipboardEnabled = try c.decodeIfPresent(Bool.self, forKey: .clipboardEnabled) ?? clipboardEnabled
         clipboardLimit = try c.decodeIfPresent(Int.self, forKey: .clipboardLimit) ?? clipboardLimit
         clipboardPersistHistory = try c.decodeIfPresent(Bool.self, forKey: .clipboardPersistHistory) ?? clipboardPersistHistory
@@ -91,10 +126,15 @@ public struct AppSettings: Codable, Sendable, Equatable {
     }
 
     public func shows(_ kind: TransientKind) -> Bool {
-        !disabledPopups.contains(kind.rawValue)
+        (kind != .spaceSwitch || alertSpaceSwitch) && !disabledPopups.contains(kind.rawValue)
     }
 
     public mutating func setPopup(_ kind: TransientKind, enabled: Bool) {
+        if kind == .spaceSwitch {
+            alertSpaceSwitch = enabled
+            disabledPopups.remove(kind.rawValue)
+            return
+        }
         if enabled { disabledPopups.remove(kind.rawValue) }
         else { disabledPopups.insert(kind.rawValue) }
     }
@@ -107,8 +147,40 @@ public struct AppSettings: Codable, Sendable, Equatable {
     }
 
     public static func decode(_ data: Data) throws -> Self {
-        let settings = try JSONDecoder().decode(Self.self, from: data)
-        guard settings.version == 1 else { throw CocoaError(.fileReadCorruptFile) }
-        return settings
+        try decodeWithMigration(data).settings
+    }
+
+    package static func decodeWithMigration(_ data: Data) throws -> (settings: Self, migrated: Bool) {
+        let decoded = try JSONDecoder().decode(StoredSettings.self, from: data)
+        guard decoded.settings.version == 1 else { throw CocoaError(.fileReadCorruptFile) }
+        return (decoded.settings, decoded.needsMigration)
+    }
+
+    private struct StoredSettings: Decodable {
+        let settings: AppSettings
+        let needsMigration: Bool
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            needsMigration = try container.decodeIfPresent(Bool.self, forKey: .didAddTrashTile) != true
+            settings = try AppSettings(from: decoder)
+        }
+    }
+}
+
+extension AppSettings {
+    /// Adds an action, or turns a listed one back on. A Trash action that comes back never brings an old
+    /// folder watch back with it: those watches stay off until turned on again in Settings, so files landing
+    /// in that folder aren't silently trashed.
+    public mutating func addDropAction(_ action: DropAction) {
+        if let index = dropActions.firstIndex(where: { $0.id == action.id }) {
+            dropActions[index].enabled = true
+            return
+        }
+        dropActions.append(action)
+        guard action.kind == .trash else { return }
+        for index in folderWatches.indices where folderWatches[index].actionID == action.id {
+            folderWatches[index].enabled = false
+        }
     }
 }

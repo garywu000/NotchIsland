@@ -5,6 +5,7 @@ import IslandCore
 public final class ActivityAPIService: NSObject {
     public private(set) var activities: [ExternalActivity] = []
     @ObservationIgnored public var agentHandler: ((URL) -> Void)?
+    @ObservationIgnored public var dropActionHandler: ((Result<DropActionRequest, DropActionRequest.ParseError>) -> Void)?
     public var enabled = true {
         didSet {
             if !enabled && oldValue {
@@ -25,11 +26,18 @@ public final class ActivityAPIService: NSObject {
     @ObservationIgnored private var listening = false
 
     @ObservationIgnored private let uptime: () -> TimeInterval
+    @ObservationIgnored private let dropActionInbox: DropActionInbox
 
-    public init(uptime: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
-                now: @escaping () -> Date = Date.init) {
+    public convenience init(uptime: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+                            now: @escaping () -> Date = Date.init) {
+        self.init(requestDirectory: DropActionInbox.directory, uptime: uptime, now: now)
+    }
+
+    init(requestDirectory: URL, uptime: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+         now: @escaping () -> Date = Date.init) {
         self.uptime = uptime
         self.now = now
+        dropActionInbox = DropActionInbox(directory: requestDirectory)
     }
     public func start() {
         listening = true
@@ -54,6 +62,10 @@ public final class ActivityAPIService: NSObject {
         if remaining != activities { activities = remaining; changes.continuation.yield(activities) }
     }
     public func handle(_ url: URL) {
+        if url.scheme?.lowercased() == "notchisland", url.host?.lowercased() == "cli" {
+            if let dropActionHandler, let request = dropActionInbox.take(url) { dropActionHandler(request) }
+            return
+        }
         // The "Allow scripts and agents to post activities" opt-out covers agent URLs too.
         if url.scheme?.lowercased() == "notchisland", url.host?.lowercased() == "agent" {
             if enabled { agentHandler?(url) }

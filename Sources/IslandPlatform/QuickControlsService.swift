@@ -74,6 +74,7 @@ struct QuickControlCommandResult: Sendable {
 
 @MainActor @Observable
 public final class QuickControlsService {
+    public private(set) var isFocusActive = false
     public private(set) var states: [QuickControlState] = []
     @ObservationIgnored private var settings = AppSettings()
     @ObservationIgnored private let privacy: PrivacyMonitor
@@ -84,6 +85,7 @@ public final class QuickControlsService {
     @ObservationIgnored private var releaseRetryAt: Date?
     @ObservationIgnored private var releaseRetryCount = 0
     @ObservationIgnored private var permissionCheck: Task<Void, Never>?
+    @ObservationIgnored private let readFocus: () -> Bool
     @ObservationIgnored private let automationAllowed: @Sendable () -> Bool
     @ObservationIgnored private let toggleAppearance: () -> Int?
     @ObservationIgnored private let openPermissionSettings: (QuickControl) -> Void
@@ -107,7 +109,12 @@ public final class QuickControlsService {
          acquire: @escaping () -> IOPMAssertionID?, release: @escaping (IOPMAssertionID) -> IOReturn, defaults: UserDefaults = .standard,
          automationAllowed: (@Sendable () -> Bool)? = nil, toggleAppearance: (() -> Int?)? = nil,
          openPermissionSettings: ((QuickControl) -> Void)? = nil,
-         themeCenter: NotificationCenter = DistributedNotificationCenter.default()) {
+         themeCenter: NotificationCenter = DistributedNotificationCenter.default(),
+         readFocus: @escaping () -> Bool = {
+             let center = INFocusStatusCenter.default
+             return center.authorizationStatus == .authorized && center.focusStatus.isFocused == true
+         }) {
+        self.readFocus = readFocus
         self.themeCenter = themeCenter
         self.defaults = defaults
         self.privacy = privacy
@@ -175,7 +182,13 @@ public final class QuickControlsService {
         }
     }
 
+    public func refreshFocusStatus() {
+        let active = !sample && readFocus()
+        if isFocusActive != active { isFocusActive = active }
+    }
+
     public func refresh() {
+        refreshFocusStatus()
         if let releaseAt = releaseRetryAt ?? awake.deadline, now() >= releaseAt {
             releaseKeepAwake()
         }
@@ -196,7 +209,7 @@ public final class QuickControlsService {
             if dark == pending.dark || now() > pending.until { pendingAppearance = nil } else { dark = pending.dark }
         }
         let actual: [QuickControlState] = [
-            .init(control: .focus, isOn: focus.authorizationStatus == .authorized && (focus.focusStatus.isFocused ?? false),
+            .init(control: .focus, isOn: isFocusActive,
                   availability: focusAvailability == .available ? failures[.focus] ?? .available : focusAvailability),
             .init(control: .keepAwake, isOn: awake.isOn, availability: failures[.keepAwake] ?? .available,
                   detail: awake.isOn ? awakeDetail : nil, startedAt: awake.startedAt, endsAt: awake.deadline),

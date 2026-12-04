@@ -11,6 +11,8 @@ import os.signpost
 /// as the object string, e.g. `SpikeLab island pin`.
 @MainActor
 final class DebugBridge {
+    static var isEnabled: Bool { UserDefaults.standard.bool(forKey: "DebugCommands") }
+
     private let island: IslandController
     private let settings: SettingsStore
     private var backdrop: NSWindow?
@@ -19,10 +21,11 @@ final class DebugBridge {
     private var observer: NSObjectProtocol?
     private var previousNotesScratch: String?
     private var notesSampleActive = false
+    private var lastSampleAlert: TransientEvent?
     private static let sampleNotes = Array(repeating: "Welcome everyone.\n\nReview the agenda.\n\nDiscuss next steps and questions.", count: 5).joined(separator: "\n\n")
 
     init?(island: IslandController, settings: SettingsStore) {
-        guard UserDefaults.standard.bool(forKey: "DebugCommands") else { return nil }
+        guard Self.isEnabled else { return nil }
         self.island = island
         self.settings = settings
         observer = DistributedNotificationCenter.default().addObserver(
@@ -43,7 +46,7 @@ final class DebugBridge {
 
     private func run(_ command: String) {
         // Re-check on every command: turning DebugCommands off takes effect without a relaunch (Codex review M1 #12).
-        guard UserDefaults.standard.bool(forKey: "DebugCommands") else { return }
+        guard Self.isEnabled else { return }
         let parts = command.split(separator: ":").map(String.init)
         switch parts.first {
         case "animation-check":
@@ -140,8 +143,36 @@ final class DebugBridge {
         case "mixer-sample":
             island.hub.appVolume.injectSample(parts.last != "off")
             island.openTab(.audio)
+        case "event-sample":   // event-sample:<minutes until start>[:<length in minutes>] | event-sample:off (sample data only)
+            if parts.last == "off" { island.hub.setSampleEvent(nil); return }
+            let minutes = parts.count > 1 ? Double(parts[1]) ?? 30 : 30, length = parts.count > 2 ? Double(parts[2]) ?? 30 : 30
+            let start = Date.now.addingTimeInterval(minutes * 60)
+            let event = CalendarEventInfo(id: "sample-event", title: "Design Review", start: start,
+                                          end: start.addingTimeInterval(length * 60), calendarColor: RGB(r: 0.35, g: 0.6, b: 1),
+                                          joinURL: URL(string: "https://meet.google.com/abc-defg-hij"))
+            island.hub.setSampleEvent(event)
+        case "calendar-diagnostics":   // account types and names with calendar counts; no event content
+            UserDefaults.standard.set(island.hub.calendar.sourceSummary(), forKey: "LastCalendarDiagnostics")
         case "audio-diagnostics":
-            UserDefaults.standard.set(island.hub.appVolume.diagnosticSummary, forKey: "LastAudioDiagnostics")
+            let volume = island.hub.appVolume
+            let apps = volume.apps.map { "\($0.id)[\($0.status) v=\($0.volume) m=\($0.isMuted)]" }.joined(separator: " ")
+            UserDefaults.standard.set("\(volume.diagnosticSummary) | \(apps)", forKey: "LastAudioDiagnostics")
+        case "app-volume":   // live tap checks: app-volume:<app id>:<0…1>|mute|unmute|reset, or app-volume:reset-all
+            let volume = island.hub.appVolume
+            if command == "app-volume:reset-all" { volume.resetAll(); return }
+            // The id may itself contain a colon (pid:123), so the action is after the last one.
+            let rest = command.dropFirst("app-volume:".count)
+            guard let split = rest.lastIndex(of: ":") else { return }
+            let id = String(rest[..<split]), action = String(rest[rest.index(after: split)...])
+            // Only apps the mixer shows right now, under the same conditions as its controls (Codex audit r1 #3).
+            guard volume.liveAvailabilityError == nil, volume.isSample || [.consented, .authorized].contains(volume.permissionState),
+                  volume.apps.contains(where: { $0.id == id }) else { return }
+            switch action {
+            case "mute": volume.setMuted(true, for: id)
+            case "unmute": volume.setMuted(false, for: id)
+            case "reset": volume.reset(id)
+            default: if let level = Double(action) { volume.setVolume(level, for: id) }
+            }
         case "privacy-sample":
             let app = CaptureApp(pid: 4242, bundleID: "com.example.call", name: "Sample Call")
             let mode = parts.dropFirst().first
@@ -160,6 +191,8 @@ final class DebugBridge {
             UserDefaults.standard.set(text, forKey: "LastControlState")
         case "controls-sample": island.hub.quickControls.injectSample()
         case "sample-off":
+            island.hub.focusSample = nil
+            if island.hub.sampleEvent != nil { island.hub.setSampleEvent(nil) }
             if notesSampleActive, island.hub.cameraNotes.scratchText == Self.sampleNotes {
                 island.hub.cameraNotes.scratchText = previousNotesScratch
             }
@@ -199,6 +232,24 @@ final class DebugBridge {
                 let text = scan.map { "items=\($0.items.count), complete=\($0.isComplete), canTuck=\($0.canTuck), retained=\($0.retainedIDs.count), invalidated=\($0.invalidatedIDs.count)" } ?? "no access"
                 UserDefaults.standard.set(text, forKey: "LastTrayScan")
             }
+        case "alert-sample":   // alert-sample:thermal|thermal-critical|memory|memory-critical|stuck|stuck-front
+            if parts.last == "off" {   // dismiss only our own sample, never a real alert (Codex review r1 #12, r2 #8)
+                if let sample = lastSampleAlert, island.machine.currentTransient == sample { island.send(.escape) }
+                lastSampleAlert = nil
+            } else if let event = Self.sampleAlert(parts.dropFirst().first ?? "") {
+                lastSampleAlert = event
+                island.showTransient(event)
+            }
+        case "caps-sample": island.showTransient(.capsLock(on: parts.last == "on"))
+        case "space-sample":   // space-sample:<index>:<count>[:label]
+            let index = parts.count > 1 ? Int(parts[1]) ?? 2 : 2, count = parts.count > 2 ? Int(parts[2]) ?? 4 : 4
+            island.showTransient(.spaceSwitch(index: index, count: count, label: parts.count > 3 ? parts[3] : nil))
+        case "focus-sample":   // focus-sample:on|off|clear
+            island.hub.focusSample = parts.last == "clear" ? nil : parts.last == "on"
+        case "render-drop":   // off-screen: ~/Library/Caches/NotchIsland/render-drop-<n>.png (sample actions only)
+            renderDrop()
+        case "render-alerts":   // off-screen: ~/Library/Caches/NotchIsland/render-alerts-<n>.png
+            renderAlerts()
         case "transient":   // e.g. transient:volume:0.6, transient:charging, transient:bluetooth …
             let v = parts.count > 2 ? Double(parts[2]) ?? 0.6 : 0.6
             let event: TransientEvent? = switch parts.dropFirst().first {
@@ -209,6 +260,7 @@ final class DebugBridge {
             case "battery": .charging(isCharging: false, percent: 64)
             case "low": .lowBattery(percent: 10)
             case "bluetooth": .bluetoothConnected(name: "AirPods Pro", symbol: "airpods.pro", batteryPercent: 85)
+            case "copied": .copied(sequence: Int(Date().timeIntervalSince1970))
             case "input": .inputSource(name: "Pinyin – Simplified", shortName: "拼")
             case "done": .timerFinished(label: "5 min")
             case "full": .fullyCharged(percent: 100)
@@ -342,6 +394,104 @@ final class DebugBridge {
 
     /// The Siri listening glow frozen at three moments, around the bare notch and the compact island, on a light
     /// and a dark page. The dashed line marks where Siri's own orb begins (about 40 pt below the notch).
+    /// Sample alerts only (Safari stands in for any app; nothing real is measured or quit).
+    static func sampleAlert(_ name: String) -> TransientEvent? {
+        let safari = AlertApp(bundleID: "com.apple.Safari", name: "Safari", pid: 0)
+        let front = AlertApp(bundleID: "com.apple.Safari", name: "Safari", pid: 0, isFrontmost: true)
+        let alert: SystemAlert? = switch name {
+        case "thermal": .thermal(.serious, topApp: nil)
+        case "thermal-app": .thermal(.serious, topApp: safari)
+        case "thermal-critical": .thermal(.critical, topApp: safari)
+        case "memory": .memory(.warning, topApp: safari)
+        case "memory-critical": .memory(.critical, topApp: nil)
+        case "memory-front": .memory(.warning, topApp: front)
+        case "stuck": .stuckApp(safari, cpuPercent: 104)
+        case "stuck-long": .stuckApp(AlertApp(bundleID: "com.apple.Safari", name: "Safari Technology Preview Helper", pid: 0), cpuPercent: 312)
+        default: nil
+        }
+        return alert.map(TransientEvent.systemAlert)
+    }
+
+    /// Every M9a pop-up, as the island and as the 28 pt banner, on light and dark pages (sample data only).
+    private func renderDrop() {
+        let actions: [DropAction] = [DropAction(.shelf), DropAction(.airDrop), DropAction(.moveTo(folder: "/Users/example/Downloads")),
+                                     DropAction(.copyTo(folder: "/Users/example/Desktop")), DropAction(.zip), DropAction(.imageConvert(.web1600)),
+                                     DropAction(.extractText), DropAction(.combinePDF), DropAction(.share), DropAction(.trash)]
+        let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("NotchIsland")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        for (index, hover) in [nil, 0, 2, 9].enumerated() {
+            let layout = DropGridLayout(count: actions.count)
+            let view = ZStack(alignment: .top) {
+                Color(white: 0.55)
+                DropGridView(actions: actions, hover: hover, count: 3, reduceMotion: false, animateIn: false)
+                    .background(UnevenRoundedRectangle(bottomLeadingRadius: 28, bottomTrailingRadius: 28, style: .continuous).fill(.black))
+            }
+            .frame(width: DropGridLayout.width + 80, height: layout.height + 30)
+            let renderer = ImageRenderer(content: view)
+            renderer.scale = 2
+            guard let image = renderer.nsImage, let tiff = image.tiffRepresentation,
+                  let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) else { continue }
+            try? png.write(to: dir.appendingPathComponent("render-drop-\(index + 1).png"))
+        }
+        // The rename sheet with sample names (no real files are read).
+        let names = ["IMG_4821.HEIC", "IMG_4822.HEIC", "Quarterly report.pdf", "notes.md", "logo.png", "draft.txt", "budget.xlsx"]
+        let items = names.map { ShelfItem(kind: .file, displayName: $0, url: URL(fileURLWithPath: "/Users/example/Desktop/" + $0)) }
+        let request = RenameSheetRequest(items: items, folder: nil)
+        let height = DropActionInterface.rename(request).height(notch: 32)
+        let sheet = ZStack(alignment: .top) {
+            Color(white: 0.55)
+            RenameDropSheet(controller: island, request: request)
+                .frame(width: DropGridLayout.width, height: height, alignment: .top)
+                .background(UnevenRoundedRectangle(bottomLeadingRadius: 28, bottomTrailingRadius: 28, style: .continuous).fill(.black))
+        }
+        .frame(width: DropGridLayout.width + 80, height: height + 30)
+        .environment(\.colorScheme, .dark)
+        let renderer = ImageRenderer(content: sheet)
+        renderer.scale = 2
+        if let image = renderer.nsImage, let tiff = image.tiffRepresentation,
+           let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
+            try? png.write(to: dir.appendingPathComponent("render-rename.png"))
+        }
+    }
+
+    private func renderAlerts() {
+        let events: [(String, TransientEvent)] = ["thermal", "thermal-app", "thermal-critical", "memory", "memory-critical",
+                                                  "memory-front", "stuck", "stuck-long"].compactMap { name in Self.sampleAlert(name).map { (name, $0) } }
+            + [("caps-on", .capsLock(on: true)), ("caps-off", .capsLock(on: false)),
+               ("space", .spaceSwitch(index: 2, count: 4, label: nil)), ("space-label", .spaceSwitch(index: 3, count: 4, label: "Coding")),
+               ("space-many", .spaceSwitch(index: 11, count: 12, label: nil)),
+               ("space-6", .spaceSwitch(index: 6, count: 6, label: nil)),
+               ("space-long-label", .spaceSwitch(index: 2, count: 5, label: "Research")),
+               ("didnt-quit", .notice(title: SystemAlertCopy.didNotQuit(AlertApp(bundleID: nil, name: "Safari Technology Preview", pid: 0)), symbol: "exclamationmark.triangle"))]
+        let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("NotchIsland")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        for (index, (name, event)) in events.enumerated() {
+            let kind = event.kind
+            let view = VStack(alignment: .leading, spacing: 10) {
+                Text(name).font(.system(size: 11, weight: .semibold)).foregroundStyle(.gray)
+                HStack(alignment: .top, spacing: 16) {
+                    ForEach([Color.white, Color(white: 0.11)], id: \.self) { page in
+                        ZStack(alignment: .top) {
+                            page
+                            TransientView(event: event)
+                                .frame(width: kind.islandWidth, height: 32 + kind.extraHeight)
+                                .background(UnevenRoundedRectangle(bottomLeadingRadius: kind.bottomRadius, bottomTrailingRadius: kind.bottomRadius, style: .continuous).fill(.black))
+                        }
+                        .frame(width: 460, height: 100)
+                    }
+                }
+                ZStack { Color.black; TransientBanner(event: event) }.frame(width: 500, height: 44)
+            }
+            .padding(14)
+            .background(Color(white: 0.9))
+            let renderer = ImageRenderer(content: view)
+            renderer.scale = 2
+            guard let image = renderer.nsImage, let tiff = image.tiffRepresentation,
+                  let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) else { continue }
+            try? png.write(to: dir.appendingPathComponent("render-alerts-\(index + 1).png"))
+        }
+    }
+
     private func renderSiri() {
         let notch = CGSize(width: 185, height: 32)
         // (title, page, width, bottom radius, ear radius, still, muted, floating)

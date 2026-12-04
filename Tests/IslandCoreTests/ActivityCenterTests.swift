@@ -27,16 +27,17 @@ private let meeting = LiveActivity.upcomingEvent(CalendarEventInfo(
 }
 
 @Test func meetingPriorityChangesAtEachWindowBoundary() {
-    for offset: TimeInterval in [-901, -900, -301, -300, 0, 299, 300] {
+    // Shown from an hour before until it ends (the meeting lasts an hour); urgent from 10 min before to 5 min after.
+    for offset: TimeInterval in [-3601, -3600, -601, -600, 0, 299, 300, 3599, 3600] {
         let now = start.addingTimeInterval(offset)
         var center = ActivityCenter()
         center.update(meeting, now: now)
-        let inWindow = (-900..<300).contains(offset)
+        let inWindow = (-3600..<3600).contains(offset)
         #expect(center.primary(now: now) == (inWindow ? meeting : nil))
         center.update(paused, now: now)
         #expect(center.primary(now: now) == (inWindow ? meeting : paused))
         center.update(playing, now: now)
-        #expect(center.primary(now: now) == ((-300..<300).contains(offset) ? meeting : playing))
+        #expect(center.primary(now: now) == ((-600..<300).contains(offset) ? meeting : playing))
     }
 }
 

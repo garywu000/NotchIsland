@@ -39,7 +39,7 @@ struct IslandRootView: View {
         // Pressing a collapsed island: from idle it bulges out of the bezel (squeezing would hide behind it);
         // from compact it squeezes in.
         let idle = presentation == .idle
-        let pressing = controller.pressed && !controller.reduceMotion
+        let pressing = controller.pressed && !controller.reduceMotion && presentation != .dropTarget
         let width = d.frame.width * (idle && pressing ? 1.04 : 1)
         let height = d.frame.height * (idle && pressing ? 1.14 : 1)
         let squeeze = pressing && !idle
@@ -99,6 +99,22 @@ private struct IslandContent: View {
     let controller: IslandController
 
     var body: some View {
+        if let interface = controller.dropInterface {
+            switch interface {
+            case let .grid(actions, items):
+                DropGridView(actions: actions, hover: controller.keyboardTile, count: items.count,
+                             reduceMotion: controller.reduceMotion, keyboard: true)
+                    .transition(.opacity)
+            case let .rename(request):
+                RenameDropSheet(controller: controller, request: request)
+                    .transition(.opacity)
+            }
+        } else {
+            presentationContent
+        }
+    }
+
+    @ViewBuilder private var presentationContent: some View {
         let target = controller.machine.currentSpec.frame
         switch controller.presentation {
         case let .expanded(mode, tab):
@@ -116,20 +132,32 @@ private struct IslandContent: View {
         case .compact, .transient(.bluetooth):
             CompactConnectionContent(controller: controller)
                 .transition(AnyTransition.opacity.animation(.easeOut(duration: 0.15).delay(0.08)))
+        case .transient(.copied):
+            if case let .copied(sequence) = controller.machine.currentTransient {
+                CopiedView(sequence: sequence, notchWidth: controller.geometry.notchRect.width, width: target.width)
+                    .frame(width: target.width, height: target.height)
+                    .transition(AnyTransition.opacity.animation(.easeOut(duration: 0.15)))
+            }
         case .transient:
             if let event = controller.machine.currentTransient {
-                TransientView(event: event, controller: event.kind.hasInteractiveControls || event.kind == .volume ? controller : nil)
+                TransientView(event: event, controller: event.kind.acceptsClicks || event.kind == .volume ? controller : nil)
                     .frame(width: target.width, height: target.height)
-                    .id(event.kind)   // same kind updates in place; a new kind cross-fades
+                    .id(event.presentationID)   // same kind updates in place; a new kind (or alert subtype) cross-fades
                     .transition(controller.reduceMotion ? AnyTransition.opacity
                         : AnyTransition.opacity.combined(with: AnyTransition(.blurReplace))
                             .animation(.easeOut(duration: 0.2).delay(0.06)))
             }
         case .dropTarget:
-            ShelfDropTargetView(preview: controller.dropPreview, accepting: controller.shelfDropAccepting,
-                                reduceMotion: controller.reduceMotion)
-                .frame(width: target.width, height: target.height - controller.geometry.notchRect.height)
-                .padding(.top, controller.geometry.notchRect.height)
+            if controller.dropActions.count > 1 {
+                DropGridView(actions: controller.dropActions, hover: controller.dropHover,
+                             count: controller.dropPreview?.count ?? 0, reduceMotion: controller.reduceMotion)
+                    .transition(.asymmetric(insertion: .opacity, removal: .opacity.animation(.easeOut(duration: 0.08))))
+            } else {
+                ShelfDropTargetView(preview: controller.dropPreview, accepting: controller.shelfDropAccepting,
+                                    reduceMotion: controller.reduceMotion)
+                    .frame(width: target.width, height: target.height - controller.geometry.notchRect.height)
+                    .padding(.top, controller.geometry.notchRect.height)
+            }
         case .idle, .anticipation:
             Color.clear.frame(width: 1, height: 1)
         }
@@ -343,7 +371,8 @@ private struct ExpandedView: View {
             .opacity(controller.machine.currentTransient == nil || bluetoothShowing ? 1 : 0)
             .overlay {
                 if let event = controller.machine.currentTransient, event.kind != .bluetooth {
-                    TransientBanner(event: event, controller: event.kind.hasInteractiveControls || event.kind == .volume ? controller : nil).transition(.opacity)
+                    TransientBanner(event: event, controller: event.kind.acceptsClicks || event.kind == .volume ? controller : nil)
+                        .id(event.presentationID).transition(.opacity)
                 }
             }
             .animation(.easeOut(duration: 0.18), value: controller.machine.currentTransient)
@@ -470,7 +499,11 @@ private struct CompactActivity: View {
         switch controller.hub.primary {
         case let .nowPlaying(info)?: NowPlayingCompactView(info: info, style: style, notchWidth: notchWidth) { dots(usage) }
         case let .timer(info)?: TimerCompactView(info: info, style: style, notchWidth: notchWidth) { dots(usage) }
-        case let .upcomingEvent(info)?: EventCompactView(info: info, style: style, notchWidth: notchWidth) { dots(usage) }
+        case let .upcomingEvent(info)?:
+            EventCompactView(info: info, style: style, notchWidth: notchWidth) { dots(usage) }
+                .contextMenu {
+                    Button("Hide Meeting Until It Ends") { controller.hub.dismissMeeting(info) }
+                }
         case let .agent(session)?: AgentCompactView(session: session, style: style, notchWidth: notchWidth) { dots(usage) }
         case let .external(info)?: ExternalActivityCompactView(info: info, style: style, notchWidth: notchWidth) { dots(usage) }
         case nil:
@@ -599,6 +632,19 @@ private struct BoundedScroll: ViewModifier {
                                    .init(color: .black, location: overflow && !atBottom ? 0.9 : 1),
                                    .init(color: overflow && !atBottom ? .clear : .black, location: 1)],
                            startPoint: .top, endPoint: .bottom)
+        }
+    }
+}
+
+extension TransientEvent {
+    /// SwiftUI identity for a pop-up: its kind, plus the alert subtype, so a thermal alert followed by a queued
+    /// memory alert cross-fades instead of reusing the row (Codex review r1 #11).
+    var presentationID: String {
+        guard case let .systemAlert(alert) = self else { return kind.rawValue }
+        return switch alert {
+        case .thermal: "systemAlert.thermal"
+        case .memory: "systemAlert.memory"
+        case let .stuckApp(app, _): "systemAlert.stuck.\(app.pid)"
         }
     }
 }

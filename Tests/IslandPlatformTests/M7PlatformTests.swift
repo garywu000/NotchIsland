@@ -212,6 +212,52 @@ import IslandCore
         service.resetAll()
         #expect(!service.isPolling && service.activeTapCount == 0)
     }
+    /// M9 audit: helpers register as background apps of their own; they must group under their host.
+    @Test func backgroundHelperIsNotItsOwnHost() {
+        typealias Host = HALAudioProcessBackend.HostCandidate
+        let hosts = [
+            Host(bundleID: "com.google.Chrome", regular: true, prohibited: false),
+            Host(bundleID: "com.google.Chrome.helper", regular: false, prohibited: false),
+            Host(bundleID: "com.apple.WebKit.GPU", regular: false, prohibited: false),
+            Host(bundleID: "com.apple.WebKit.GPU", regular: false, prohibited: false),
+            Host(bundleID: "com.example.menubar", regular: false, prohibited: false),
+            Host(bundleID: "com.example.hidden", regular: false, prohibited: true),
+        ]
+        #expect(HALAudioProcessBackend.bundleOwner(bundle: "com.google.Chrome.helper", among: hosts) == 0)
+        #expect(HALAudioProcessBackend.bundleOwner(bundle: "com.google.Chrome", among: hosts) == 0)
+        // No WebKit instance owns another: the responsible-PID lookup decides instead.
+        #expect(HALAudioProcessBackend.bundleOwner(bundle: "com.apple.WebKit.GPU", among: hosts) == nil)
+        // A background (menu bar) app still owns its own nested helpers.
+        #expect(HALAudioProcessBackend.bundleOwner(bundle: "com.example.menubar.helper", among: hosts) == 4)
+        #expect(HALAudioProcessBackend.bundleOwner(bundle: "com.example.hidden.helper", among: hosts) == nil)
+        #expect(HALAudioProcessBackend.bundleOwner(bundle: nil, among: hosts) == nil)
+        // The PID fallback applies the same rule (Codex audit r1 #2): another WebKit GPU instance is not a host,
+        // so the search goes on to the real app, or finds none and the service gets no mixer row.
+        #expect(!HALAudioProcessBackend.isHost(hosts[3], of: "com.apple.WebKit.GPU"))
+        #expect(HALAudioProcessBackend.isHost(hosts[0], of: "com.apple.WebKit.GPU"))
+        #expect(HALAudioProcessBackend.isHost(hosts[4], of: "com.apple.WebKit.GPU"))
+        #expect(!HALAudioProcessBackend.isHost(hosts[5], of: "com.apple.WebKit.GPU"))
+        let apps: [Int32: HALAudioProcessBackend.HostCandidate] = [50: hosts[3], 60: hosts[0]]
+        let isHost = { (pid: Int32) in apps[pid].map { HALAudioProcessBackend.isHost($0, of: "com.apple.WebKit.GPU") } ?? false }
+        let parents: [Int32: Int32] = [40: 50, 50: 60, 60: 1, 41: 50]
+        #expect(HALAudioProcessBackend.ownerPID(of: 40, bundle: "com.apple.WebKit.GPU", parent: { parents[$0] },
+                                                responsible: { _ in 50 }, isHost: isHost) == 60)
+        let orphanParents: [Int32: Int32] = [41: 50, 50: 1]
+        #expect(HALAudioProcessBackend.ownerPID(of: 41, bundle: "com.apple.WebKit.GPU", parent: { orphanParents[$0] },
+                                                responsible: { _ in 50 }, isHost: isHost) == nil)
+    }
+    /// Codex audit r2 #2: a host found by PID without a bundle ID never lends the helper's shared bundle to the row.
+    @Test func rowIdentityNeverUsesSharedHelperBundle() {
+        let gpu = "com.apple.WebKit.GPU"
+        let bundleless = HALAudioProcessBackend.rowIdentity(pid: 40, bundle: gpu, processBundle: gpu, owner: (60, nil))
+        #expect(bundleless.id == "pid:60" && bundleless.canonical == nil)
+        #expect(HALAudioProcessBackend.restoreBundles(actual: gpu, canonical: bundleless.canonical).isEmpty)
+        let safari = HALAudioProcessBackend.rowIdentity(pid: 40, bundle: gpu, processBundle: gpu, owner: (60, "com.apple.Safari"))
+        #expect(safari.id == "com.apple.Safari" && safari.canonical == "com.apple.Safari")
+        let own = HALAudioProcessBackend.rowIdentity(pid: 70, bundle: "com.spotify.client", processBundle: "com.spotify.client", owner: nil)
+        #expect(own.id == "com.spotify.client")
+        #expect(HALAudioProcessBackend.rowIdentity(pid: 80, bundle: nil, processBundle: nil, owner: nil).id == "pid:80")
+    }
     @Test func helperOwnershipAndRestoreScope() {
         #expect(HALAudioProcessBackend.belongsToBundle("com.GOOGLE.Chrome.Helper", parent: "com.google.Chrome"))
         #expect(!HALAudioProcessBackend.belongsToBundle("com.google.Chromecast", parent: "com.google.Chrome"))

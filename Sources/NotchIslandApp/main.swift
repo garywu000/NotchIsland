@@ -3,12 +3,20 @@ import ApplicationServices
 import IslandCore
 import IslandPlatform
 
-/// Agent app (no Dock icon). Milestone 1: the island panel plus a small debug menu.
+@MainActor
+func openLatestRelease() {
+    NSWorkspace.shared.open(URL(string: "https://github.com/garywu000/NotchIsland/releases/latest")!)
+}
+
+/// Agent app with the island panel and a status menu.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem?
     private var island: IslandController? { hub.island }
-    private lazy var shortcut = IslandShortcut(action: { [weak self] in self?.hub.shortcutIsland?.togglePinned() }, mirrorAction: { [weak self] in self?.hub.shortcutIsland?.openTab(.mirror) })
+    private lazy var shortcut = IslandShortcut(
+        action: { [weak self] in self?.hub.shortcutIsland?.togglePinned() },
+        mirrorAction: { [weak self] in self?.hub.shortcutIsland?.openTab(.mirror) },
+        dropAction: { [weak self] in self?.hub.shortcutIsland?.openShelfActionGrid() })
     private var observers: [NSObjectProtocol] = []
     private var settledRefresh: DispatchWorkItem?
     /// Activities and services live as long as the app, independent of the notched display.
@@ -56,13 +64,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // macOS can launch the app in the background to run a Siri or Shortcuts action: don't open the welcome
         // window and take focus then; it opens on the next normal launch or from the menu.
         let backgroundLaunch = (notification.userInfo?[NSApplication.launchIsDefaultUserInfoKey] as? Bool) == false
+        if !backgroundLaunch {
+            AppLocation.offerMoveIfNeeded(handOff: { [weak self] in
+                UserDefaults.standard.synchronize()
+                self?.shortcut.stop()   // the new copy needs the exclusive hotkeys
+            }, resume: { [weak self] in self?.updateShortcut() })
+        }
         if !settings.value.onboardingCompleted, !backgroundLaunch { openOnboarding() }
     }
 
-    /// Opening the app again (Finder, Spotlight) while setup is unfinished shows the welcome window: covers the
-    /// case where Siri or Shortcuts started the app in the background first (Codex review r2 #9).
+    /// Finder and Spotlight can reopen the app even when the status item is hidden behind the notch.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if !settings.value.onboardingCompleted { openOnboarding() }
+        if settings.value.onboardingCompleted { openSettings() }
+        else { openOnboarding() }
         return true
     }
 
@@ -148,11 +162,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         add(menu, "Reset App Volumes", #selector(resetAppVolumes), "", enabled: true)
         add(menu, "Settings…", #selector(openSettings), ",", enabled: true)
         add(menu, "Permission Guide…", #selector(openOnboarding), "", enabled: true)
-        let live = island?.machine.hasLiveActivity ?? false
-        add(menu, live ? "End demo activity" : "Start demo activity", #selector(toggleDemo), "d", enabled: hasNotch)
-        add(menu, island?.presentation.isExpanded == true ? "Close island" : "Pin open", #selector(togglePinned), "p", enabled: hasNotch)
-        let chin = add(menu, "Preview chin layout", #selector(toggleChin), "", enabled: hasNotch)
-        chin.state = island?.previewChin == true ? .on : .off
+        if DebugBridge.isEnabled {
+            let live = island?.machine.hasLiveActivity ?? false
+            add(menu, live ? "End demo activity" : "Start demo activity", #selector(toggleDemo), "d", enabled: hasNotch)
+            add(menu, island?.presentation.isExpanded == true ? "Close island" : "Pin open", #selector(togglePinned), "p", enabled: hasNotch)
+            let chin = add(menu, "Preview chin layout", #selector(toggleChin), "", enabled: hasNotch)
+            chin.state = island?.previewChin == true ? .on : .off
+        }
         if let tray = hub.notchedIsland?.tray, tray.dividerPlaced {
             // Always reachable, even without Accessibility or the island open (Codex review M3 #1).
             add(menu, tray.tucking ? "Show Tucked Icons" : "Tuck Menu Bar Icons", #selector(toggleTuck), "", enabled: true)
@@ -169,9 +185,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             add(menu, "Grant Accessibility…", #selector(grantAccessibility), "", enabled: true)
         }
         menu.addItem(.separator())
+        add(menu, "Check for Updates…", #selector(checkForUpdates), "", enabled: true)
         menu.addItem(withTitle: "Quit Notch Island", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
     }
 
+    @objc private func checkForUpdates() { openLatestRelease() }
     @objc private func openCameraNotes() { island?.openTab(.notes) }
     @objc private func resetAppVolumes() { hub.appVolume.resetAll() }
 

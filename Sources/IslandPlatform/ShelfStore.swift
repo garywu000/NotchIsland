@@ -56,7 +56,7 @@ public final class ShelfStore {
                 .appendingPathComponent("dev.notchisland.app/Shelf", isDirectory: true)
     }
 
-    private var fileURL: URL { directory.appendingPathComponent("Shelf.json") }
+    var fileURL: URL { directory.appendingPathComponent("Shelf.json") }
 
     public func load() -> [ShelfItem] {
         guard !readOnly else { return [] }

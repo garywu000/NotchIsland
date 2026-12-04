@@ -75,6 +75,7 @@ public enum AudioCapturePermissionState: Hashable, Sendable {
         let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.refresh() }
         }
+        timer.tolerance = 0.3   // lets macOS coalesce this with other wakeups
         self.timer = timer
         backend.startMonitoring { [weak self] in self?.audioServiceRestarted() }
         RunLoop.main.add(timer, forMode: .common)

@@ -36,6 +36,7 @@ struct ShelfView: View {
     }
 
     private var service: ShelfService { controller.hub.shelf }
+    private var dropActions: DropActionsController { controller.hub.dropActions }
 
     var body: some View {
         let items = service.shelf.items
@@ -44,6 +45,12 @@ struct ShelfView: View {
         VStack(alignment: .leading, spacing: 10) {
             if controller.hub.settings.screenshotsEnabled {
                 ScreenshotStripView(controller: controller)
+            }
+
+            if let activity = controller.hub.activityAPI.activities.first(where: {
+                $0.id == DropActionsController.activityID && $0.isInternal == true
+            }) {
+                ExternalActivityRow(info: activity, onCancel: { dropActions.cancel() })
             }
 
             VStack(alignment: .leading, spacing: 8) {
@@ -99,8 +106,13 @@ struct ShelfView: View {
 
             Spacer(minLength: 8)
 
+            if dropActions.canUndo {
+                HeaderTextButton(title: "Undo") { dropActions.undo(on: controller) }
+                    .accessibilityLabel("Undo last file action")
+            }
             if !items.isEmpty {
                 clearControl(itemCount: items.count)
+                    .disabled(dropActions.isRunning)
             }
 
             moreMenu(items: items, selection: selection)
@@ -149,6 +161,9 @@ struct ShelfView: View {
         )
 
         return Menu {
+            ShelfActionsMenu(controller: controller, ids: selection)
+            ShelfTrashButton(controller: controller, ids: selection)
+            Divider()
             Toggle("Remove after dragging out", isOn: removeAfterDragBinding)
             Divider()
             Button("Select All") {
@@ -190,6 +205,7 @@ struct ShelfView: View {
                         item: item,
                         service: service,
                         isSelected: selection.contains(item.id),
+                        controller: controller,
                         onClick: { modifiers in handleTileClick(item: item, modifiers: modifiers) },
                         onDragBegan: {
                             lastClick = nil
@@ -198,7 +214,7 @@ struct ShelfView: View {
                         },
                         onRemoveSingle: {
                             controller.send(.backgroundTapped)
-                            service.remove([item.id])
+                            if !dropActions.isRunning { service.remove([item.id]) }
                         },
                         onActionInteracted: {
                             controller.send(.backgroundTapped)
@@ -267,12 +283,49 @@ struct ShelfView: View {
     }
 }
 
+private struct ShelfActionsMenu: View {
+    let controller: IslandController
+    let ids: Set<UUID>
+
+    var body: some View {
+        let operations = controller.hub.dropActions
+        let actions = operations.menuActions(for: ids, settings: controller.hub.settings)
+        Menu("Actions") {
+            ForEach(actions) { action in
+                Button {
+                    operations.run(action, selected: ids, on: controller)
+                } label: {
+                    Label(action.title, systemImage: action.symbol)
+                }
+            }
+        }
+        .disabled(actions.isEmpty || operations.isRunning)
+    }
+}
+
+private struct ShelfTrashButton: View {
+    let controller: IslandController
+    let ids: Set<UUID>
+
+    var body: some View {
+        let operations = controller.hub.dropActions
+        if operations.canTrashSelection(ids) {
+            Button("Move to Trash", role: .destructive) {
+                operations.run(.init(.trash), selected: ids, on: controller)
+            }
+            .keyboardShortcut(.delete, modifiers: .command)
+            .disabled(operations.isRunning)
+        }
+    }
+}
+
 // MARK: Tile
 
 private struct ShelfTile: View {
     let item: ShelfItem
     let service: ShelfService
     let isSelected: Bool
+    let controller: IslandController
     let onClick: (NSEvent.ModifierFlags) -> Void
     let onDragBegan: () -> Void
     let onRemoveSingle: () -> Void
@@ -363,39 +416,7 @@ private struct ShelfTile: View {
         .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isHovered)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isSelected)
         .help(item.isMissing ? "\(item.displayName) — Original file not found" : item.displayName)
-        .contextMenu {
-            Button("Open") {
-                onActionInteracted()
-                service.open(targetIDs())
-            }
-            Button("Quick Look") {
-                onActionInteracted()
-                service.quickLook(targetIDs())
-            }
-            Button("Reveal in Finder") {
-                onActionInteracted()
-                service.reveal(targetIDs())
-            }
-            Button("Copy") {
-                onActionInteracted()
-                service.copy(targetIDs())
-            }
-            Button("Share…") {
-                onActionInteracted()
-                if let anchorView = shareAnchorRef.view {
-                    service.share(targetIDs(), from: anchorView, rect: anchorView.bounds)
-                }
-            }
-            Button("AirDrop") {
-                onActionInteracted()
-                service.airDrop(targetIDs())
-            }
-            Divider()
-            Button("Remove from Shelf") {
-                onActionInteracted()
-                service.remove(targetIDs())
-            }
-        }
+        .contextMenu { tileMenu }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(item.displayName)
         .accessibilityValue(accessibilityStatus)
@@ -413,8 +434,46 @@ private struct ShelfTile: View {
         }
         .accessibilityAction(named: Text("Remove")) {
             onActionInteracted()
+            if !controller.hub.dropActions.isRunning { service.remove(targetIDs()) }
+        }
+    }
+
+    @ViewBuilder
+    private var tileMenu: some View {
+        ShelfActionsMenu(controller: controller, ids: targetIDs())
+        Button("Open") {
+            onActionInteracted()
+            service.open(targetIDs())
+        }
+        Button("Quick Look") {
+            onActionInteracted()
+            service.quickLook(targetIDs())
+        }
+        Button("Reveal in Finder") {
+            onActionInteracted()
+            service.reveal(targetIDs())
+        }
+        Button("Copy") {
+            onActionInteracted()
+            service.copy(targetIDs())
+        }
+        Button("Share…") {
+            onActionInteracted()
+            if let anchorView = shareAnchorRef.view {
+                service.share(targetIDs(), from: anchorView, rect: anchorView.bounds)
+            }
+        }
+        Button("AirDrop") {
+            onActionInteracted()
+            service.airDrop(targetIDs())
+        }
+        Divider()
+        ShelfTrashButton(controller: controller, ids: targetIDs())
+        Button("Remove from Shelf") {
+            onActionInteracted()
             service.remove(targetIDs())
         }
+        .disabled(controller.hub.dropActions.isRunning)
     }
 
     private var thumbnailView: some View {

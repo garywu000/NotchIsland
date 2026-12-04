@@ -155,6 +155,17 @@ struct NowTabView: View {
                         routes: controller?.hub.audioRoutes,
                         condensed: condensePlayer
                     )
+                    // During Focus the closed island leaves music out: say why, quietly (design review #10).
+                    .overlay(alignment: .topTrailing) {
+                        if controller?.hub.hidesNowPlayingForFocus == true {
+                            Image(systemName: "moon.fill")
+                                .font(.system(size: 9, weight: .semibold))
+                                .foregroundStyle(Color(red: 0.6, green: 0.55, blue: 1).opacity(0.85))
+                                .padding(4)
+                                .help("Hidden from the closed island during Focus")
+                                .accessibilityLabel("Hidden from the closed island during Focus")
+                        }
+                    }
                 case let .timer(info):
                     TimerRow(
                         info: info,
@@ -177,15 +188,25 @@ struct NowTabView: View {
                         onOpenCalendar: {
                             actions.interacted()
                             actions.openCalendar()
-                        }, onNotes: notesAction
+                        }, onNotes: notesAction,
+                        onHide: controller.map { c in { actions.interacted(); c.hub.dismissMeeting(info) } }
                     )
                 case .agent: EmptyView()   // every session is listed in the Agents block below
                 case let .external(info):
-                    ExternalActivityRow(info: info) { url in
+                    ExternalActivityRow(info: info, onCancel: info.id == DropActionsController.activityID && info.isInternal == true
+                                        ? controller.map { controller in { controller.hub.dropActions.cancel() } } : nil) { url in
                         actions.interacted()
                         actions.openExternalURL(url)
                     }
                 }
+            }
+
+            // A meeting hidden from the closed island stays listed here, so it can be brought back.
+            if let hidden = controller?.hub.dismissedMeeting, !hasEvent {
+                EventRow(info: hidden, onJoin: { url in actions.interacted(); actions.join(url) },
+                         onOpenCalendar: { actions.interacted(); actions.openCalendar() },
+                         onShowAgain: { actions.interacted(); controller?.hub.restoreMeeting(hidden) })
+                    .transition(.opacity)
             }
 
             if !agentSessions.isEmpty {
@@ -298,14 +319,17 @@ private struct MirrorHeaderButton: View {
 struct ExternalActivityRow: View {
     let info: ExternalActivity
     let onOpen: (URL) -> Void
+    let onCancel: (() -> Void)?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isOpenHovered = false
     @State private var indeterminatePhase: CGFloat = -0.35
 
-    init(info: ExternalActivity, onOpen: @escaping (URL) -> Void = { SafeURLOpener.openActivity($0) }) {
+    init(info: ExternalActivity, onCancel: (() -> Void)? = nil,
+         onOpen: @escaping (URL) -> Void = { SafeURLOpener.openActivity($0) }) {
         self.info = info
         self.onOpen = onOpen
+        self.onCancel = onCancel
     }
 
     private var resolvedSymbol: String {
@@ -361,6 +385,13 @@ struct ExternalActivityRow: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
 
                 trailingStatus
+
+                if let onCancel {
+                    Button("Cancel", action: onCancel)
+                        .buttonStyle(.borderless)
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .accessibilityLabel("Cancel \(info.title)")
+                }
 
                 if let openURL = info.openURL {
                     Button {
@@ -659,15 +690,23 @@ struct EventRow: View {
     let onJoin: (URL) -> Void
     let onOpenCalendar: () -> Void
     let onNotes: (() -> Void)?
+    /// Hide from the closed island for the rest of the meeting (user, 2026-11-30).
+    var onHide: (() -> Void)? = nil
+    /// Already hidden: the row offers Show Again instead.
+    var onShowAgain: (() -> Void)? = nil
 
     @State private var isRowHovered = false
     @State private var isJoinHovered = false
+    @State private var isHideHovered = false
 
-    init(info: CalendarEventInfo, onJoin: @escaping (URL) -> Void, onOpenCalendar: @escaping () -> Void, onNotes: (() -> Void)? = nil) {
+    init(info: CalendarEventInfo, onJoin: @escaping (URL) -> Void, onOpenCalendar: @escaping () -> Void, onNotes: (() -> Void)? = nil,
+         onHide: (() -> Void)? = nil, onShowAgain: (() -> Void)? = nil) {
         self.info = info
         self.onJoin = onJoin
         self.onOpenCalendar = onOpenCalendar
         self.onNotes = onNotes
+        self.onHide = onHide
+        self.onShowAgain = onShowAgain
     }
 
     var body: some View {
@@ -719,7 +758,35 @@ struct EventRow: View {
                 .onHover { isJoinHovered = $0 }
                 .accessibilityLabel("Join \(title)")
             }
+            if let onShowAgain {
+                Button(action: onShowAgain) {
+                    Text("Show Again")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 12)
+                        .frame(height: 26)
+                        .background(Capsule().fill(.white.opacity(isHideHovered ? 0.2 : 0.13)))
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(IslandPressButtonStyle())
+                .onHover { isHideHovered = $0 }
+                .accessibilityLabel("Show \(title) in the closed island again")
+            } else if let onHide {
+                Button(action: onHide) {
+                    Image(systemName: "eye.slash")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.white.opacity(isHideHovered ? 0.95 : 0.6))
+                        .frame(width: 26, height: 26)
+                        .background(Circle().fill(.white.opacity(isHideHovered ? 0.16 : 0.08)))
+                        .contentShape(Circle())
+                }
+                .buttonStyle(IslandPressButtonStyle())
+                .onHover { isHideHovered = $0 }
+                .help("Hide from the closed island until it ends")
+                .accessibilityLabel("Hide \(title) from the closed island")
+            }
         }
+        .opacity(onShowAgain != nil ? 0.7 : 1)   // a hidden meeting reads as set aside
         .padding(.leading, 14)
         .padding(.trailing, 9)
         .frame(height: 44)

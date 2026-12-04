@@ -82,8 +82,11 @@ public final class ClipboardHistoryService {
             MainActor.assumeIsolated { self?.recordActivation(source) }
         }
         applySettings(settings)
-        let timer = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.poll() } }
-        timer.tolerance = 0.05
+        // The pasteboard has no change notification, so it's polled. Half a second with a loose tolerance lets
+        // macOS batch these wakeups with others (it was 4 per second all day); a ⌘C copy is also captured at
+        // once through `captureNow()`, so quick copies in a row aren't missed.
+        let timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.poll() } }
+        timer.tolerance = 0.2
         self.timer = timer
         RunLoop.main.add(timer, forMode: .common)
     }
@@ -116,6 +119,12 @@ public final class ClipboardHistoryService {
         else { return nil }
         return bundleID
     }
+    /// Runs the same privacy-checked capture as the timer, right away (after a ⌘C the island noticed).
+    public func captureNow() {
+        guard timer != nil else { return }
+        poll()
+    }
+
     func poll() {
         let before = frontmostSource()
         recordActivation(before)

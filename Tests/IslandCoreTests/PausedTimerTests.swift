@@ -37,7 +37,7 @@ import Testing
         let playing = media(playing: true)
         let soon = meeting(in: 120)
         let later = meeting(in: 900)
-        let distant = meeting(in: 901)
+        let distant = meeting(in: 3601)   // beyond the one-hour lead (user, 2026-11-30)
         center.update(paused, now: now)
         center.update(distant, now: now)
         #expect(center.primary(now: now) == paused)

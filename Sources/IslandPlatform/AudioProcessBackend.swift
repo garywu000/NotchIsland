@@ -127,23 +127,62 @@ private func float32(_ f: AudioStreamBasicDescription) -> Bool {
             guard let pid = value(object, kAudioProcessPropertyPID, Int32(0)), pid > 0, pid != ownPID else { continue }
             let processApp = NSRunningApplication(processIdentifier: pid)
             let bundle = string(object, kAudioProcessPropertyBundleID) ?? processApp?.bundleIdentifier
-            let owner = running.filter { candidate in
-                guard candidate.activationPolicy != .prohibited, let parent = candidate.bundleIdentifier, let bundle else { return false }
-                return Self.belongsToBundle(bundle, parent: parent)
-            }.max { ($0.bundleIdentifier?.count ?? 0) < ($1.bundleIdentifier?.count ?? 0) }
-                ?? (processApp == nil || processApp?.activationPolicy == .prohibited ? Self.ownerApplication(of: pid, bundle: bundle) : nil)
+            // System audio stays out even when its process resolves to an ordinary app (Codex audit r2 #5).
+            if bundle?.hasPrefix("com.apple.audio.") == true { continue }
+            let hosts = running.map { HostCandidate(bundleID: $0.bundleIdentifier,
+                                                     regular: $0.activationPolicy == .regular,
+                                                     prohibited: $0.activationPolicy == .prohibited) }
+            let selfHosted = processApp.map { $0.activationPolicy != .regular } ?? true
+            let owner = Self.bundleOwner(bundle: bundle, among: hosts).map { running[$0] }
+                ?? (selfHosted ? Self.ownerApplication(of: pid, bundle: bundle) : nil)
             let resolved = owner ?? processApp
             guard resolved != nil else { continue }
             if let resolved, resolved.activationPolicy == .prohibited && owner == nil { continue }
-            let canonical = owner?.bundleIdentifier ?? processApp?.bundleIdentifier ?? bundle
+            // A shared WebKit helper whose host can't be found stays out: adjusting it could change unrelated apps.
+            if owner == nil, let bundle, Self.belongsToBundle(bundle, parent: "com.apple.WebKit") { continue }
+            let (id, canonical) = Self.rowIdentity(pid: pid, bundle: bundle, processBundle: processApp?.bundleIdentifier,
+                                                   owner: owner.map { ($0.processIdentifier, $0.bundleIdentifier) })
             if canonical?.hasPrefix("com.apple.audio.") == true || canonical != nil && canonical == Bundle.main.bundleIdentifier { continue }
             let playing = value(object, kAudioProcessPropertyIsRunningOutput, UInt32(0)) == 1
             guard let output = Self.output(for: object) else { continue }
-            let id = canonical ?? "pid:\(pid)"
             let identity = AudioAppIdentity(id: id, bundleID: canonical, name: resolved?.localizedName ?? canonical ?? "Process \(pid)", pids: [pid])
             candidates.append(AudioProcessEntry(app: identity, objectIDs: [object], bundleIDs: Self.restoreBundles(actual: bundle, canonical: canonical), output: output, playing: playing))
         }
         return Self.group(candidates, ownPID: ownPID, ownBundleID: Bundle.main.bundleIdentifier)
+    }
+
+    struct HostCandidate: Equatable { var bundleID: String?; var regular: Bool; var prohibited: Bool }
+
+    /// The running app whose bundle namespace holds `bundle` (the longest match wins). A helper that registers as a
+    /// background (accessory) app of its own, like Chrome's or WebKit's, is not its own owner: it would otherwise show
+    /// as a separate mixer row (or another instance of the same helper would), and the host's volume would never reach the audio it plays (M9 audit).
+    static func bundleOwner(bundle: String?, among hosts: [HostCandidate]) -> Int? {
+        guard let bundle else { return nil }
+        return hosts.indices.filter { i in
+            let host = hosts[i]
+            guard !host.prohibited, let parent = host.bundleID, belongsToBundle(bundle, parent: parent) else { return false }
+            // A background app counts only as the parent of a nested bundle, never as another instance of itself
+            // (WebKit runs several GPU and WebContent processes under one bundle ID).
+            return host.regular || parent.lowercased() != bundle.lowercased()
+        }.max { (hosts[$0].bundleID?.count ?? 0) < (hosts[$1].bundleID?.count ?? 0) }
+    }
+
+    /// Whether a process found by PID (ancestor or responsible app) may own audio from `bundle`: the same rule as
+    /// `bundleOwner`, so a background app is never the owner of another instance of its own bundle (Codex audit r1 #2).
+    static func isHost(_ host: HostCandidate, of bundle: String?) -> Bool {
+        guard !host.prohibited else { return false }
+        guard !host.regular, let bundle, let own = host.bundleID else { return true }
+        return own.lowercased() != bundle.lowercased()
+    }
+
+    /// A mixer row's id and the bundle its tap restores. A resolved owner decides both: an owner without a bundle ID
+    /// is a row of its own (`pid:` its PID) that restores nothing, never the helper's shared bundle, so muting it can't
+    /// reach another app's WebKit audio (Codex audit r2 #2).
+    static func rowIdentity(pid: Int32, bundle: String?, processBundle: String?,
+                            owner: (pid: Int32, bundleID: String?)?) -> (id: String, canonical: String?) {
+        if let owner { return owner.bundleID.map { ($0, $0) } ?? ("pid:\(owner.pid)", nil) }
+        let canonical = processBundle ?? bundle
+        return (canonical ?? "pid:\(pid)", canonical)
     }
 
     static func belongsToBundle(_ bundle: String, parent: String) -> Bool {
@@ -159,7 +198,7 @@ private func float32(_ f: AudioStreamBasicDescription) -> Bool {
         return Array(Set([canonical, actual])).sorted()
     }
 
-    static func ancestorPID(of pid: Int32, parent: (Int32) -> Int32?, isHost: (Int32) -> Bool) -> Int32? {
+    nonisolated static func ancestorPID(of pid: Int32, parent: (Int32) -> Int32?, isHost: (Int32) -> Bool) -> Int32? {
         var current = pid
         var visited = Set<Int32>()
         while current > 1, visited.insert(current).inserted {
@@ -197,7 +236,8 @@ private func float32(_ f: AudioStreamBasicDescription) -> Bool {
             return Int32(info.pbi_ppid)
         }, responsible: { responsiblePIDLookup?($0) }, isHost: { current in
             guard let app = NSRunningApplication(processIdentifier: current) else { return false }
-            return app.activationPolicy != .prohibited
+            return isHost(HostCandidate(bundleID: app.bundleIdentifier, regular: app.activationPolicy == .regular,
+                                        prohibited: app.activationPolicy == .prohibited), of: bundle)
         })
         return owner.flatMap { NSRunningApplication(processIdentifier: $0) }
     }
