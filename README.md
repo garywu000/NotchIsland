@@ -14,7 +14,7 @@
 </p>
 
 <p align="center">
-  <a href="https://garywu000.github.io/NotchIsland/"><b>Website</b></a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="https://garywu000.github.io/NotchIsland/#simulator"><b>Try it in your browser →</b></a>
+  <a href="https://github.com/garywu000/NotchIsland/releases/latest/download/NotchIsland.dmg"><b>Download for Mac</b></a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="https://garywu000.github.io/NotchIsland/"><b>Website</b></a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="https://garywu000.github.io/NotchIsland/#simulator"><b>Try it in your browser →</b></a>
 </p>
 
 <p align="center">
@@ -63,7 +63,22 @@ Notch Island grows out of the notch with springy, interruptible motion, shows wh
 
 ## Install
 
-Requires a notched MacBook Pro on **macOS 27** or later, and **Xcode 27** to build.
+<p>
+  <a href="https://github.com/garywu000/NotchIsland/releases/latest/download/NotchIsland.dmg"><b>Download Notch Island for Mac</b></a> · 3 MB · Apple silicon MacBook Pro with a notch, macOS 27 or later
+</p>
+
+1. Open **NotchIsland.dmg** and drag **Notch Island** into **Applications**.
+2. Open Notch Island from Applications. macOS says it can't verify the app: click **Done**.
+3. Open **System Settings → Privacy & Security**, scroll down to *"Notch Island" was blocked*, click **Open Anyway** and confirm.
+
+You only do step 3 once. It's needed because the app isn't notarized by Apple yet; the download is built from this repository's `main` and each [release](https://github.com/garywu000/NotchIsland/releases) lists the commit it came from. Each permission is requested only when you turn on the feature that needs it.
+
+Not on a notched Mac, or just curious? [Try it in your browser](https://garywu000.github.io/NotchIsland/#simulator) first.
+
+<details>
+<summary>Build from source</summary>
+
+Needs **Xcode 27**.
 
 ```bash
 git clone https://github.com/garywu000/NotchIsland.git
@@ -71,16 +86,9 @@ cd NotchIsland
 make install
 ```
 
-That builds the app, copies it to `/Applications` and opens it. Each permission is requested only when you turn on the feature that needs it.
-
-Not on a notched Mac, or just curious? [Try it in your browser](https://garywu000.github.io/NotchIsland/#simulator) first.
-
-<details>
-<summary>Signing and release builds</summary>
+That builds the app, copies it to `/Applications` and opens it. `make run` builds and opens it without installing; `make test` runs the tests; `make dmg VERSION=0.1.0` builds the disk image.
 
 `scripts/bundle.sh` signs ad-hoc unless it finds an Apple Development identity, and macOS forgets permission grants for ad-hoc apps on every rebuild. To keep them, add a free Apple ID in Xcode → Settings → Accounts, or set `SIGN_IDENTITY="Apple Development: …"`.
-
-There are no notarized builds yet. `make run` builds and opens the app without installing it; `make test` runs the tests.
 </details>
 
 ## For developers

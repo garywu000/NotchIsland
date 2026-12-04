@@ -4,6 +4,7 @@
 #   SIGN_IDENTITY  codesign identity (default "-" = ad-hoc; ad-hoc grants of
 #                  Accessibility/Screen Recording are lost on every rebuild)
 #   CONFIG         debug|release (default release)
+#   VERSION, BUILD CFBundleShortVersionString / CFBundleVersion (default 0.0.1 / 1)
 #   BUILD_SCRATCH_PATH  Optional local SwiftPM build directory (for synced workspaces).
 set -euo pipefail
 PRODUCT="${1:?product name}"
@@ -45,6 +46,7 @@ if [[ "$PRODUCT" == "NotchIslandApp" ]]; then
   swift build -c "$CONFIG" --product MediaRemoteHelper "${BUILD_ARGS[@]}"
   cp "$(dirname "$BIN")/libMediaRemoteHelper.dylib" "$APP/Contents/Resources/"
   cp "$ROOT/Resources/notchisland" "$APP/Contents/Resources/"
+  cp "$ROOT/Resources/AppIcon.icns" "$APP/Contents/Resources/"
   codesign --force --sign "$SIGN_IDENTITY" --timestamp=none "$APP/Contents/Resources/libMediaRemoteHelper.dylib"
 
   # App Intents metadata (Resources/Metadata.appintents): what Siri, Spotlight and Shortcuts read.
@@ -96,8 +98,9 @@ if [[ "$PRODUCT" == "NotchIslandApp" ]]; then
   plutil -insert INAlternativeAppNames -json '[{"INAlternativeAppName":"NotchIsland"},{"INAlternativeAppName":"the island"},{"INAlternativeAppName":"the notch"}]' "$P"
 fi
 plutil -insert CFBundlePackageType -string APPL "$P"
-plutil -insert CFBundleShortVersionString -string 0.0.1 "$P"
-plutil -insert CFBundleVersion -string 1 "$P"
+plutil -insert CFBundleShortVersionString -string "${VERSION:-0.0.1}" "$P"
+plutil -insert CFBundleVersion -string "${BUILD:-1}" "$P"
+if [[ "$PRODUCT" == "NotchIslandApp" ]]; then plutil -insert CFBundleIconFile -string AppIcon "$P"; fi
 plutil -insert LSMinimumSystemVersion -string 27.0 "$P"
 plutil -insert LSUIElement -bool true "$P"
 plutil -insert NSHighResolutionCapable -bool true "$P"

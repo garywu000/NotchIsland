@@ -8,4 +8,5 @@
 - [x] The README states which private frameworks are used.
 - [ ] GitHub account: turn on "Keep my email addresses private" and "Block command line pushes that expose my email" so merges made on GitHub use the no-reply address.
 - [ ] Run a real secret scanner on the public copy before the first push, e.g. `gitleaks detect --log-opts="--all"`.
-- [ ] Release builds: sign with Developer ID and notarize, or keep documenting "right-click → Open".
+- [x] Release builds: `scripts/release.sh <version>` publishes `NotchIsland.dmg` (ad-hoc signed) to GitHub Releases; the README documents the one-time Open Anyway step.
+- [ ] Developer ID signing and notarization (needs a paid Apple Developer membership): removes the Open Anyway step and keeps permission grants across updates. Set `SIGN_IDENTITY` to the Developer ID identity, then notarize and staple the disk image.
