@@ -11,11 +11,17 @@ PRODUCT="${1:?product name}"
 APP_NAME="${2:-NotchIsland}"            # the app's display name lives here until we pick one
 BUNDLE_ID="${3:-dev.notchisland.app}"
 CONFIG="${CONFIG:-release}"
-# Default: the first VALID "Apple Development" identity (stable, so macOS keeps Accessibility grants across
-# rebuilds); otherwise ad-hoc ("-"), which macOS treats as a new app on every build.
+# Default: the self-signed "Notch Island Release" certificate the releases use (so macOS keeps Device Control
+# and Input Monitoring across builds and updates, and dev builds share grants with releases); then the first
+# valid "Apple Development" identity; otherwise ad-hoc ("-"), which macOS treats as a new app on every build.
+RELEASE_CERT_SHA1="6725A4940383BF8A5DA79C75C5D8874814FFF3B1"
 if [[ -z "${SIGN_IDENTITY:-}" ]]; then
-  SIGN_IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Apple Development/ {print $2; exit}')"
-  SIGN_IDENTITY="${SIGN_IDENTITY:--}"
+  if security find-identity -p codesigning 2>/dev/null | grep -q "$RELEASE_CERT_SHA1"; then
+    SIGN_IDENTITY="$RELEASE_CERT_SHA1"
+  else
+    SIGN_IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Apple Development/ {print $2; exit}')"
+    SIGN_IDENTITY="${SIGN_IDENTITY:--}"
+  fi
 fi
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 case "$APP_NAME" in ""|.|..|*/*) echo "bundle.sh: invalid app name '$APP_NAME'" >&2; exit 2;; esac

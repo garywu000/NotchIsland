@@ -12,6 +12,7 @@ final class ActivityHub {
     enum CalendarAccess { case notAsked, granted, denied }
 
     let shelf = ShelfService()
+    let updates = UpdateService()
     let clipboard = ClipboardHistoryService()
     let agents = AgentService()
     let systemStats = SystemStatsService()
@@ -409,6 +410,7 @@ final class ActivityHub {
         if !value.privacyIndicatorEnabled || !value.shows(.privacy) { pendingCaptures.removeAll() }
         if previous.siriGlowEnabled != value.siriGlowEnabled { changed() }
         agents.enabled = value.agentsEnabled
+        if value.updateChecksEnabled { updates.startAutomaticChecks() } else { updates.stopAutomaticChecks() }
         if !value.systemStatsEnabled { systemStats.stop() }
         noteEditor.updateSharing(hideFromScreenShare: value.cameraNotesConfig.hideFromScreenShare)
         if previous.rememberAppLevels != value.rememberAppLevels { appVolume.rememberLevels = value.rememberAppLevels }

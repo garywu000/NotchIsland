@@ -24,6 +24,10 @@ public struct AppSettings: Codable, Sendable, Equatable {
 
     public var clipboardEnabled: Bool = true
     public var clipboardLimit: Int = 30
+    /// Checks GitHub once a day for a newer release (the app's only network request; can be turned off).
+    public var updateChecksEnabled = true
+    /// The newest version the island already announced, so each release pops up once.
+    public var announcedUpdateVersion: String?
     public var clipboardPersistHistory: Bool = false
     public var clipboardPasteDirectly: Bool = true
     public var clipboardExcludedBundleIDs: Set<String> = ["com.agilebits.onepassword7", "com.agilebits.onepassword-osx", "com.1password.1password", "com.bitwarden.desktop", "com.bitwarden.desktop.app", "com.apple.keychainaccess", "com.apple.Passwords"]
@@ -62,6 +66,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
     private enum CodingKeys: String, CodingKey {
         case alertThermal, alertMemory, alertStuckApp, alertIgnoredApps, alertSpaceSwitch, spaceLabels, hideNowPlayingDuringFocus
         case agentsEnabled, systemStatsEnabled, siriGlowEnabled
+        case updateChecksEnabled, announcedUpdateVersion
         case dropActions, dropGridEnabled, trashOnDropGrid, didAddTrashTile, folderWatches
         case cameraNotesConfig, cameraNotesAutoPromoteInMeetings, cameraNotesStayOpen, perAppVolumeEnabled, rememberAppLevels
         case privacyIndicatorEnabled, quickControls, focusShortcutName, keepAwakeDefaultMinutes
@@ -100,6 +105,8 @@ public struct AppSettings: Codable, Sendable, Equatable {
         }
         clipboardEnabled = try c.decodeIfPresent(Bool.self, forKey: .clipboardEnabled) ?? clipboardEnabled
         clipboardLimit = try c.decodeIfPresent(Int.self, forKey: .clipboardLimit) ?? clipboardLimit
+        updateChecksEnabled = try c.decodeIfPresent(Bool.self, forKey: .updateChecksEnabled) ?? updateChecksEnabled
+        announcedUpdateVersion = try c.decodeIfPresent(String.self, forKey: .announcedUpdateVersion)
         clipboardPersistHistory = try c.decodeIfPresent(Bool.self, forKey: .clipboardPersistHistory) ?? clipboardPersistHistory
         clipboardPasteDirectly = try c.decodeIfPresent(Bool.self, forKey: .clipboardPasteDirectly) ?? clipboardPasteDirectly
         clipboardExcludedBundleIDs = try c.decodeIfPresent(Set<String>.self, forKey: .clipboardExcludedBundleIDs) ?? clipboardExcludedBundleIDs

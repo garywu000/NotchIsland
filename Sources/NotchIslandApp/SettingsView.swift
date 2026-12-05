@@ -20,6 +20,7 @@ enum SettingsSection: String, Hashable, Sendable {
     case activityAPI
     case cameraMirror
     case menuBar
+    case about
 }
 
 extension Notification.Name {
@@ -616,6 +617,7 @@ struct SettingsView: View {
                 if let error = store.error { Text(error).foregroundStyle(.red) }
 
                 aboutSection
+                    .id(SettingsSection.about)
             }
             .formStyle(.grouped)
             .frame(width: 520, height: 640)
@@ -649,11 +651,10 @@ struct SettingsView: View {
         let build = bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "—"
         return Section("About") {
             LabeledContent(name, value: "Version \(version) (build \(build))")
-            VStack(alignment: .leading, spacing: 4) {
-                Button("Check for Updates", action: openLatestRelease)
-                Text("Opens the releases page in your browser. To update, quit Notch Island, then replace it in Applications.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
+            UpdateRow(updates: hub.updates)
+            Toggle("Check for updates automatically", isOn: $store.value.updateChecksEnabled)
+            Text("Once a day, Notch Island asks GitHub for the latest release. That's its only network request.")
+                .font(.caption).foregroundStyle(.secondary)
             Button("Quit Notch Island") { NSApp.terminate(nil) }
             Button("Uninstall…", role: .destructive, action: confirmUninstall)
         }
@@ -1029,5 +1030,59 @@ private struct SpaceLabelsSheet: View {
         }
         .padding(20)
         .frame(width: 360)
+    }
+}
+
+
+/// Settings → About: the update status and a one-click Update Now.
+private struct UpdateRow: View {
+    let updates: UpdateService
+
+    var body: some View {
+        switch updates.state {
+        case .idle:
+            Button("Check for Updates") { updates.check(userInitiated: true) }
+        case .checking:
+            HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Checking for updates…").foregroundStyle(.secondary) }
+        case .upToDate:
+            HStack {
+                Label("Notch Island is up to date", systemImage: "checkmark.circle.fill")
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button("Check Again") { updates.check(userInitiated: true) }.controlSize(.small)
+            }
+        case let .available(release):
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Label("Version \(release.version) is available", systemImage: "arrow.down.circle.fill")
+                        .foregroundStyle(.tint)
+                    Spacer()
+                    Link("What’s New", destination: release.pageURL).controlSize(.small)
+                    Button("Update Now") { updates.install() }
+                        .buttonStyle(.borderedProminent)
+                }
+                Text("Downloads the new version, replaces this one and reopens. Takes a few seconds.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        case let .downloading(release, fraction):
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Downloading \(release.version)…").foregroundStyle(.secondary)
+                ProgressView(value: fraction)
+            }
+        case let .installing(release):
+            HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Installing \(release.version)…").foregroundStyle(.secondary) }
+        case let .failed(message, release):
+            VStack(alignment: .leading, spacing: 6) {
+                Label(message, systemImage: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack {
+                    if release != nil { Button("Try Again") { updates.install() } }
+                    Button("Check Again") { updates.check(userInitiated: true) }
+                    Button("Open Releases Page") { NSWorkspace.shared.open(release?.pageURL ?? AppUpdateRules.releasesPage) }
+                }
+                .controlSize(.small)
+            }
+        }
     }
 }
