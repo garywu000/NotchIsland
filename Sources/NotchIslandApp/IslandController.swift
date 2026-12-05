@@ -1058,12 +1058,12 @@ final class IslandController: TrayHost {
                 return narrow
             }
         }
-        let style = effectiveStyle(g.compactStyle(leftMaxX: leftMaxX, rightMinX: right))
-        guard style == .chin else { return style }
-        // Below the menu bar covers window tabs and toolbars, so it's the last resort: first try narrow wings
-        // on both sides, sized to what this activity shows (user request: the chin only when both sides are full).
-        return MenuBarLayout.narrowWings(geometry: g, leftMaxX: leftMaxX, rightMinX: right,
-                                         minimum: MenuBarLayout.narrowestWing(for: kind, hasAccessory: accessory)) ?? .chin
+        // Split across both sides when it fits, even narrowly; one side only when the other is full; below the
+        // menu bar (it covers window tabs and toolbars) only when both are (user request).
+        let measured = effectiveStyle(g.compactStyle(leftMaxX: leftMaxX, rightMinX: right))
+        let narrow = MenuBarLayout.narrowWings(geometry: g, leftMaxX: leftMaxX, rightMinX: right,
+                                               minimum: MenuBarLayout.narrowestWing(for: kind, hasAccessory: accessory))
+        return MenuBarLayout.preferSplit(measured: measured, narrow: narrow)
     }
 
     private func applyMeasuredStyle() {

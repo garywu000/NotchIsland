@@ -55,3 +55,17 @@ private func item(_ x: CGFloat, _ w: CGFloat = 24) -> MenuBarItemFrame {
         #expect(l == t && t <= 36 - 2)
     }
 }
+
+@Test func splitBeatsOneSideBeatsChin() {
+    // Plenty of room on the left, a crowded right: still split, as long as the narrow split fits.
+    #expect(MenuBarLayout.preferSplit(measured: .wings(leading: 67.5, trailing: 0), narrow: .wings(leading: 36, trailing: 36))
+            == .wings(leading: 36, trailing: 36))
+    // Roomy on both sides: keep the roomy wings.
+    #expect(MenuBarLayout.preferSplit(measured: .wings(leading: 67.5, trailing: 50), narrow: .wings(leading: 36, trailing: 36))
+            == .wings(leading: 67.5, trailing: 50))
+    // No split fits: one side.
+    #expect(MenuBarLayout.preferSplit(measured: .wings(leading: 0, trailing: 60), narrow: nil) == .wings(leading: 0, trailing: 60))
+    // Nothing fits: below.
+    #expect(MenuBarLayout.preferSplit(measured: .chin, narrow: nil) == .chin)
+    #expect(MenuBarLayout.preferSplit(measured: .chin, narrow: .wings(leading: 26, trailing: 26)) == .wings(leading: 26, trailing: 26))
+}
