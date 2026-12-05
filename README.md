@@ -22,7 +22,7 @@
   <img src="https://img.shields.io/badge/macOS-26%2B-111?style=flat" alt="macOS 26+">
   <img src="https://img.shields.io/badge/Swift-6-F05138?style=flat&logo=swift&logoColor=white" alt="Swift 6">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-2563eb?style=flat" alt="GPL-3.0"></a>
-  <img src="https://img.shields.io/badge/network%20requests-0-16a34a?style=flat" alt="Zero network requests">
+  <img src="https://img.shields.io/badge/data%20collected-none-16a34a?style=flat" alt="No data collected">
 </p>
 
 <p align="center">
@@ -75,7 +75,7 @@ Notch Island grows out of the notch with springy, interruptible motion, shows wh
 
 You only do step 3 once. It's needed because the app isn't notarized by Apple yet; the download is built from this repository's `main` and each [release](https://github.com/garywu000/NotchIsland/releases) lists the commit it came from. Each permission is requested only when you turn on the feature that needs it.
 
-**Updating or uninstalling:** open Notch Island again from Applications or Spotlight to get Settings. **About** has Check for Updates, Quit and Uninstall. To update, quit, then drag the new version into Applications and choose Replace.
+**Updating or uninstalling:** open Notch Island again from Applications or Spotlight to get Settings. **About** has updates, Quit and Uninstall. From 0.3.0, Notch Island tells you when a new version is out, and **Update Now** downloads, checks and installs it in one click. Permissions stay on across updates from 0.3.0 onward (releases are signed by one stable certificate); moving from 0.2.x to 0.3.0 needs them allowed once more. On 0.2.x, quit, then drag the new version into Applications and choose Replace.
 
 Not on a notched Mac, or just curious? [Try it in your browser](https://garywu000.github.io/NotchIsland/#simulator) first.
 
@@ -108,7 +108,7 @@ Install the CLI and the Claude Code and Codex hooks from Settings. It all stays 
 
 ## Privacy
 
-Notch Island has no networking code. Nothing you play, copy, drop or say leaves your Mac.
+Nothing you play, copy, drop or say leaves your Mac. The only network request is a once-a-day check of this repository's latest GitHub release, which you can turn off in Settings → About.
 
 <details>
 <summary>Permissions</summary>

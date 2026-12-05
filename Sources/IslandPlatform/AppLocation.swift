@@ -135,7 +135,7 @@ public enum AppLocation {
         })
     }
 
-    private static func launch(_ app: URL, handOff: @escaping @MainActor () -> Void, resume: @escaping @MainActor () -> Void,
+    static func launch(_ app: URL, handOff: @escaping @MainActor () -> Void, resume: @escaping @MainActor () -> Void,
                                onSuccess: @escaping @MainActor () -> Void, onFailure: @escaping @MainActor (Error) -> Void) {
         handOff()
         let config = NSWorkspace.OpenConfiguration()

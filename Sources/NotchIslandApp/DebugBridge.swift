@@ -128,6 +128,12 @@ final class DebugBridge {
             island.openTab(.notes)
         case "agents-sample": island.hub.agents.injectSample(parts.last == "on")
         case "stats-sample": island.hub.systemStats.injectSample(parts.last == "on")
+        case "update-check":     // asks the feed now; the result lands in LastUpdateState
+            island.hub.updates.check(userInitiated: true)
+        case "update-install":
+            island.hub.updates.install()
+        case "update-state":
+            UserDefaults.standard.set(String(describing: island.hub.updates.state), forKey: "LastUpdateState")
         case "render-narrow":   // off-screen: ~/Library/Caches/NotchIsland/render-narrow.png (narrow wings on a crowded menu bar)
             renderNarrow()
         case "render-m8":   // off-screen QA render (works with the display asleep): ~/Library/Caches/NotchIsland/render-m8.png
@@ -250,6 +256,8 @@ final class DebugBridge {
             island.hub.focusSample = parts.last == "clear" ? nil : parts.last == "on"
         case "render-drop":   // off-screen: ~/Library/Caches/NotchIsland/render-drop-<n>.png (sample actions only)
             renderDrop()
+        case "render-onboarding":   // off-screen: ~/Library/Caches/NotchIsland/render-onboarding-<n>.png
+            renderOnboarding()
         case "render-alerts":   // off-screen: ~/Library/Caches/NotchIsland/render-alerts-<n>.png
             renderAlerts()
         case "transient":   // e.g. transient:volume:0.6, transient:charging, transient:bluetooth …
@@ -351,6 +359,21 @@ final class DebugBridge {
     /// A plain window just under the menu bar, so screenshots show the island but none of the user's windows.
     /// A generated gradient "album cover" (no real artwork leaves the machine).
     /// Renders the M8 views with sample data through ImageRenderer, so QA does not need a lit screen.
+    private func renderOnboarding() {
+        let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("NotchIsland")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        for page in OnboardingView.Page.allCases {
+            let window = OnboardingWindow.makeWindow(OnboardingView(store: settings, hub: island.hub, page: page) {})
+            window.setFrameOrigin(CGPoint(x: -20_000, y: -20_000))
+            guard let view = window.contentView else { continue }
+            view.layoutSubtreeIfNeeded()
+            guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { continue }
+            view.cacheDisplay(in: view.bounds, to: rep)
+            try? rep.representation(using: .png, properties: [:])?.write(to: dir.appendingPathComponent("render-onboarding-\(page.rawValue).png"))
+            window.close()
+        }
+    }
+
     private func renderNarrow() {
         let now = Date()
         let agent = AgentSession(id: "claude:qa", kind: .claude, project: "notch-island", state: .working,

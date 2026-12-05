@@ -3,11 +3,6 @@ import ApplicationServices
 import IslandCore
 import IslandPlatform
 
-@MainActor
-func openLatestRelease() {
-    NSWorkspace.shared.open(URL(string: "https://github.com/garywu000/NotchIsland/releases/latest")!)
-}
-
 /// Agent app with the island panel and a status menu.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
@@ -41,6 +36,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         IslandIntents.hub = hub   // Siri / Shortcuts reach the timer through this
         IslandShortcuts.updateAppShortcutParameters()   // tell Siri the phrases and timer lengths are current
         hub.start()
+        hub.updates.handOff = { [weak self] in
+            UserDefaults.standard.synchronize()
+            self?.shortcut.stop()   // the new copy needs the exclusive hotkeys
+        }
+        hub.updates.resume = { [weak self] in self?.updateShortcut() }
+        hub.updates.onNewRelease = { [weak self] release in
+            // Each release is announced once in the island; Settings → About and the menu keep offering it.
+            guard let self, self.settings.value.announcedUpdateVersion != release.version else { return }
+            self.settings.value.announcedUpdateVersion = release.version
+            self.hub.island?.showTransient(.notice(title: "Update \(release.version) available", symbol: "arrow.down.circle.fill"))
+        }
         syncWithDisplays()
         observers.append(NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
                                                                 object: nil, queue: .main) { [weak self] _ in
@@ -64,13 +70,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // macOS can launch the app in the background to run a Siri or Shortcuts action: don't open the welcome
         // window and take focus then; it opens on the next normal launch or from the menu.
         let backgroundLaunch = (notification.userInfo?[NSApplication.launchIsDefaultUserInfoKey] as? Bool) == false
-        if !backgroundLaunch {
+        // A copy opened by a one-click update tells the old one it started (the old one then quits). It skips the
+        // move-to-Applications offer, and because the new signature can make macOS forget Device Control and
+        // Input Monitoring, reopens those first.
+        let updateToken = UpdateService.takeUpdateToken()
+        if let updateToken { UpdateService.announceReady(token: updateToken) }
+        if !backgroundLaunch, updateToken == nil {
             AppLocation.offerMoveIfNeeded(handOff: { [weak self] in
                 UserDefaults.standard.synchronize()
                 self?.shortcut.stop()   // the new copy needs the exclusive hotkeys
             }, resume: { [weak self] in self?.updateShortcut() })
         }
-        if !settings.value.onboardingCompleted, !backgroundLaunch { openOnboarding() }
+        if updateToken != nil, !AXIsProcessTrusted() || !CGPreflightListenEventAccess() {
+            onboarding.show(store: settings, hub: hub, page: .permissions, afterUpdate: true)
+        } else if !settings.value.onboardingCompleted, !backgroundLaunch {
+            openOnboarding()
+        }
     }
 
     /// Finder and Spotlight can reopen the app even when the status item is hidden behind the notch.
@@ -185,11 +200,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             add(menu, "Grant \(PermissionNames.accessibility())…", #selector(grantAccessibility), "", enabled: true)
         }
         menu.addItem(.separator())
-        add(menu, "Check for Updates…", #selector(checkForUpdates), "", enabled: true)
+        if let release = hub.updates.availableRelease {
+            add(menu, "Update to \(release.version)…", #selector(showUpdate), "", enabled: true)
+        } else {
+            add(menu, "Check for Updates…", #selector(checkForUpdates), "", enabled: true)
+        }
         menu.addItem(withTitle: "Quit Notch Island", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
     }
 
-    @objc private func checkForUpdates() { openLatestRelease() }
+    @objc private func checkForUpdates() {
+        hub.updates.check(userInitiated: true)
+        settingsWindow.show(store: settings, hub: hub, section: .about)
+    }
+    @objc private func showUpdate() { settingsWindow.show(store: settings, hub: hub, section: .about) }
     @objc private func openCameraNotes() { island?.openTab(.notes) }
     @objc private func resetAppVolumes() { hub.appVolume.resetAll() }
 
