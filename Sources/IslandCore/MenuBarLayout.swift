@@ -107,6 +107,14 @@ public enum MenuBarLayout {
         return hasAccessory ? base + 9 : base
     }
 
+    /// The user's order of preference: content split across both sides of the notch; failing that, all of it on
+    /// one side; below the menu bar (the chin) only when neither fits. `measured` is the roomiest layout the menu
+    /// bar allows (possibly one wing), `narrow` the symmetric split that still fits, if any.
+    public static func preferSplit(measured: CompactStyle, narrow: CompactStyle?) -> CompactStyle {
+        if case let .wings(l, t) = measured, l > 0, t > 0 { return measured }
+        return narrow ?? measured
+    }
+
     /// Symmetric narrow wings for a crowded menu bar, tried before the island drops below the menu bar.
     /// The app menus on the left keep a 12 pt gap; status items on the right already carry about 8 pt of
     /// their own padding, so 2 pt is enough there. Nil when even these don't fit.
