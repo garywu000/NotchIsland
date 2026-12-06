@@ -18,63 +18,32 @@ export SIGN_IDENTITY CONFIG=release
 APP="$("$ROOT/scripts/bundle.sh" NotchIslandApp NotchIsland dev.notchisland.app | tail -1)"
 codesign --verify --strict "$APP"
 
-STAGE="$(mktemp -d)"; MNT="$(mktemp -d)"; RW="$(mktemp -u).rw.dmg"
-cleanup() {
-  # Never delete through a volume that is still attached.
-  if mount | grep -q " on $MNT "; then hdiutil detach -quiet "$MNT" || hdiutil detach -quiet -force "$MNT" || true; fi
-  if mount | grep -q " on $MNT "; then
-    echo "make-dmg.sh: $MNT is still attached (image $RW); detach it with: hdiutil detach -force \"$MNT\"" >&2
-    rm -rf "$STAGE"
-  else
-    rm -rf "$MNT" "$STAGE" "$RW"
-  fi
-}
-trap cleanup EXIT
+STAGE="$(mktemp -d)"
+trap 'rm -rf "${STAGE:?}"' EXIT
+# The bundle keeps its fixed name: the updater looks for NotchIsland.app inside the image.
 ditto "$APP" "$STAGE/NotchIsland.app"
-ln -s /Applications "$STAGE/Applications"
 OUT="$ROOT/dist/NotchIsland.dmg"
+mkdir -p "$ROOT/dist"
 rm -f "$OUT"
 
-if [[ "${NO_FINDER_LAYOUT:-0}" == 1 ]]; then
-  # Headless (no Finder): a plain window, built straight into the compressed image.
-  hdiutil create -quiet -volname "Notch Island" -srcfolder "$STAGE" -fs HFS+ -format ULFO -ov "$OUT"
-else
-  # The window backdrop, drawn at 1x and 2x and joined so Retina screens get the sharp one.
-  mkdir "$STAGE/.background"
-  swift "$ROOT/scripts/dmg-background.swift" "$STAGE/bg1.png" 1
-  swift "$ROOT/scripts/dmg-background.swift" "$STAGE/bg2.png" 2
-  tiffutil -cathidpicheck "$STAGE/bg1.png" "$STAGE/bg2.png" -out "$STAGE/.background/background.tiff" >/dev/null
-  rm "$STAGE/bg1.png" "$STAGE/bg2.png"
-  hdiutil create -quiet -volname "Notch Island" -srcfolder "$STAGE" -fs HFS+ -format UDRW -ov "$RW"
-  hdiutil attach -quiet -noautoopen -mountpoint "$MNT" "$RW"
-  # Finder lays out the window (size, icon spots, backdrop) and saves it in the volume's .DS_Store.
-  # Positions match scripts/dmg-background.swift.
-  osascript <<OSA
-tell application "Finder"
-  set d to (POSIX file "$MNT" as alias)
-  open d
-  set w to container window of d
-  set current view of w to icon view
-  set toolbar visible of w to false
-  set statusbar visible of w to false
-  set bounds of w to {200, 120, 840, 548}
-  set o to icon view options of w
-  set arrangement of o to not arranged
-  set icon size of o to 112
-  set text size of o to 13
-  set background picture of o to file ".background:background.tiff" of d
-  set position of item "NotchIsland.app" of d to {170, 205}
-  set position of item "Applications" of d to {470, 205}
-  update d without registering applications
-  delay 1
-  close w
-end tell
-OSA
-  sync
-  rm -rf "$MNT/.fseventsd"
-  hdiutil detach -quiet "$MNT" || { sleep 2; hdiutil detach -quiet -force "$MNT"; }
-  hdiutil convert -quiet "$RW" -format ULFO -o "$OUT"
+# dmgbuild (as Sonarc does) writes the window layout, icon spots and backdrop straight into the image's .DS_Store:
+# no Finder automation, so it works headless and gives the same window every time. Installed once into a local venv.
+VENV="$ROOT/.build/release-tools/venv"
+if [[ ! -x "$VENV/bin/dmgbuild" ]]; then
+  python3 -m venv "$VENV"
+  "$VENV/bin/python" -m pip install --quiet dmgbuild
 fi
+"$VENV/bin/dmgbuild" -s "$ROOT/scripts/dmg/settings.py" -D app="$STAGE/NotchIsland.app" \
+  -D background="$ROOT/scripts/dmg/background.tiff" "Notch Island" "$OUT" >/dev/null
+
+# The app inside must still pass strict verification (a stray FinderInfo attribute would break it).
+MNT="$(mktemp -d)"
+hdiutil attach -quiet -nobrowse -readonly -noautoopen -mountpoint "$MNT" "$OUT"
+status=0
+codesign --verify --deep --strict "$MNT/NotchIsland.app" || status=$?
+hdiutil detach -quiet "$MNT" || hdiutil detach -quiet -force "$MNT" || true
+rmdir "$MNT" 2>/dev/null || true
+[[ $status -eq 0 ]] || { echo "make-dmg.sh: the app inside the image fails strict signature verification" >&2; exit 1; }
 hdiutil verify -quiet "$OUT"
 echo "$OUT ($(du -h "$OUT" | cut -f1), version $VERSION build $BUILD)"
 shasum -a 256 "$OUT"

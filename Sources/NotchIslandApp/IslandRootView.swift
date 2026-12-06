@@ -73,7 +73,11 @@ struct IslandRootView: View {
                             .opacity(lifted ? 1 : 0)
                         IslandContent(controller: controller)
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    // Min AND max: the frame then takes exactly the black fill's (animating) size. With only a
+                    // maximum, content wider than the fill (a 340 pt pop-up arriving while the shape still springs
+                    // open) made this layer — and so its clip — wider than the black, and the content spilled out
+                    // past the island's edges until the pop-up ended (user report; Codex bug scan #1).
+                    .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .top)
                     .clipShape(shape)
                 }
                 .overlay { SiriGlowLayer(part: .rim, shape: glowShape, active: siriListening, muted: siriMuted, hidden: !closed, edgeAnchored: !geometry.isFloating, reduceMotion: controller.reduceMotion) }
@@ -181,7 +185,8 @@ private struct CompactConnectionContent: View {
 
         // Now Playing in two wings: a true morph (cover → AirPods, waveform → ring) whose slots ride the
         // island's own spring. Other activities keep the layered cross-fade below.
-        if case let .nowPlaying(info)? = controller.hub.primary,
+        // Not on the floating pill: its Bluetooth shell is wider than the morph's fixed slots (Codex bug scan #8).
+        if case let .nowPlaying(info)? = controller.hub.primary, !geometry.isFloating,
            case let .wings(l, t) = controller.machine.compactStyle, l > 0, t > 0 {
             let device: ConnectionMorphView.Device? = {
                 guard connecting, case let .bluetoothConnected(name, symbol, battery) = controller.machine.currentTransient
@@ -189,7 +194,7 @@ private struct CompactConnectionContent: View {
                 return .init(name: name, symbol: symbol, battery: battery)
             }()
             ConnectionMorphView(info: info, device: device, compactWing: min(l, t),
-                                notchWidth: geometry.notchRect.width)
+                                notchWidth: geometry.notchRect.width, privacy: controller.hub.compactPrivacyUsage)
                 .frame(width: target.width, height: target.height)
                 .allowsHitTesting(!connecting)
         } else {

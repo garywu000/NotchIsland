@@ -476,11 +476,22 @@ final class IslandController: TrayHost {
     func activitiesChanged() {
         let kind = hub.primary?.kind
         // Layout depends on the activity, and on privacy dots (they need a wider right wing).
-        let privacyEmpty = hub.compactPrivacyUsage.isEmpty
-        if kind != lastPrimaryKind || privacyEmpty != lastPrivacyEmpty {
+        // The dot count, not just "any dots": two dots need a wider wing than one (Codex bug scan #2).
+        let dots = Self.dotCount(hub.compactPrivacyUsage)
+        if kind != lastPrimaryKind || dots != lastDotCount {
             lastPrimaryKind = kind
-            lastPrivacyEmpty = privacyEmpty
+            lastDotCount = dots
             applyMeasuredStyle()
+        }
+        // macOS adds its own microphone / camera / screen-recording indicator to the menu bar, which pushes the
+        // status items towards the notch with no notification. Until the next periodic scan the wing then sat
+        // over those icons ("pops out of the black edges, then corrects itself"). Re-measure once the indicator
+        // has slid in, whatever the island's own privacy setting is.
+        let capture = hub.privacy.usage
+        let captureKey = [capture.microphoneOn, capture.cameraOn, capture.screenRecording]
+        if captureKey != lastCaptureKey {
+            lastCaptureKey = captureKey
+            scheduleSettleRescans()
         }
         // A call with nothing else playing still shows the compact island so its privacy dots are visible.
         // While Siri listens the island steps back to exactly the hardware notch, and the glow traces it;
@@ -568,7 +579,21 @@ final class IslandController: TrayHost {
 
 
     @ObservationIgnored private var lastPrimaryKind: LiveActivityKind?
-    @ObservationIgnored private var lastPrivacyEmpty = true
+    @ObservationIgnored private var lastDotCount = 0
+    static func dotCount(_ u: PrivacyUsage) -> Int { [u.cameraOn, u.microphoneOn, u.screenRecording].filter { $0 }.count }
+    @ObservationIgnored private var lastCaptureKey = [false, false, false]
+    @ObservationIgnored private var settleRescans: [DispatchWorkItem] = []
+
+    /// Two quick re-measures after the menu bar changes on its own: one once its slide-in animation has
+    /// mostly settled, and one after it surely has.
+    private func scheduleSettleRescans() {
+        settleRescans.forEach { $0.cancel() }
+        settleRescans = [0.6, 1.8].map { delay in
+            let item = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.refreshMenuBarLayout() } }
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
+            return item
+        }
+    }
 
     /// Natural height of each tab's content, measured by the view.
     @ObservationIgnored private var contentHeights: [ExpandedTab: CGFloat] = [:]
@@ -994,6 +1019,7 @@ final class IslandController: TrayHost {
         timers.removeAll()
         pendingRefresh?.cancel()
         periodicScan?.cancel()
+        settleRescans.forEach { $0.cancel() }
         hitExpiry?.cancel()
         scanTask?.cancel()
         scanGeneration += 1
@@ -1021,6 +1047,7 @@ final class IslandController: TrayHost {
             panel.orderFrontRegardless()
             hub.deliverPendingCapture()
             updateMouseHandling()
+            refreshMenuBarLayout()   // scans were paused while hidden
         }
     }
 
@@ -1047,14 +1074,18 @@ final class IslandController: TrayHost {
         let kind = hub.primary?.kind
         let accessory = !hub.compactPrivacyUsage.isEmpty
         if kind == .nowPlaying {
-            // The iPhone layout: cover on the left, waveform on the right, in two equal wings.
+            // The iPhone layout: cover on the left, waveform on the right, in two equal wings. With privacy dots
+            // the right wing holds the small waveform (14.5 pt), 3 pt, the dots (6 pt each, 3 pt apart) and
+            // ~2 pt either side.
+            let dots = CGFloat(Self.dotCount(hub.compactPrivacyUsage))
+            let needed: CGFloat = dots == 0 ? 28 : max(28, 14.5 + 3 + dots * 6 + (dots - 1) * 3 + 4)
             let leftRoom = g.notchRect.minX - leftMaxX - 12
             let rightRoom = right.map { $0 - g.notchRect.maxX - 12 } ?? 44
             let w = min(44, leftRoom, rightRoom)
-            if w >= 28 { return .wings(leading: w, trailing: w) }
+            if w >= needed { return .wings(leading: w, trailing: w) }
             if let narrow = MenuBarLayout.narrowWings(geometry: g, leftMaxX: leftMaxX, rightMinX: right,
-                                                      minimum: MenuBarLayout.narrowestWing(for: kind, hasAccessory: accessory),
-                                                      maximum: 28) {
+                                                      minimum: max(needed - 9, MenuBarLayout.narrowestWing(for: kind, hasAccessory: accessory)),
+                                                      maximum: max(28, needed)) {
                 return narrow
             }
         }
@@ -1072,16 +1103,22 @@ final class IslandController: TrayHost {
         if style != machine.compactStyle { send(.compactStyleChanged(style)) }
     }
 
+    @ObservationIgnored private var leftReadToken = 0
+
     private func remeasureLeftSide() {
-        guard compactOverride == nil, let right = measuredRightMinX else { return }
+        guard compactOverride == nil, measuredRightMinX != nil else { return }
         let g = geometry
+        // Only the newest read may land: a slow read for the previous app arriving after a quick second switch
+        // used to widen the wing over the new app's menus (Codex bug scan #4).
+        leftReadToken += 1
+        let token = leftReadToken
         let generation = scanGeneration
         Task { [scanner, weak self] in
             let left = await Task.detached(priority: .userInitiated) { scanner.frontmostMenusMaxX(geometry: g) }.value
             await MainActor.run {
-                guard let self, generation == self.scanGeneration || generation + 1 == self.scanGeneration,
+                guard let self, token == self.leftReadToken,
+                      generation == self.scanGeneration || generation + 1 == self.scanGeneration,
                       g == self.geometry, self.compactOverride == nil else { return }
-                _ = right
                 self.measuredLeftMaxX = left
                 self.applyMeasuredStyle()
             }
@@ -1094,7 +1131,9 @@ final class IslandController: TrayHost {
             if machine.compactStyle != forced { send(.compactStyleChanged(forced)) }
             return
         }
-        guard !geometry.isFloating else { return }
+        // Hidden in full screen: nothing to lay out, so no AX walks every 10 s; setFullScreen(false) re-scans
+        // (Codex bug scan #6).
+        guard !geometry.isFloating, !machine.isFullScreen else { periodicScan?.cancel(); return }
         let g = geometry
         scanGeneration += 1
         let generation = scanGeneration

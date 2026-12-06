@@ -392,6 +392,13 @@ final class DebugBridge {
             ForEach([26, 34] as [CGFloat], id: \.self) { w in
                 row(w) { AgentCompactView(session: agent, style: .wings(leading: w, trailing: w), notchWidth: notch) { EmptyView() } }
             }
+            // Now Playing with privacy dots at the narrowest wings the layout allows for one and two dots.
+            let track = NowPlayingInfo(title: "QA", artist: "QA", isPlaying: true, artworkTint: RGB(r: 1, g: 0.5, b: 0.3))
+            let mic = PrivacyUsage(microphoneInUseUnattributed: true)
+            let both = PrivacyUsage(microphoneInUseUnattributed: true, cameraOn: true)
+            ForEach([(28, mic), (37, both), (44, both)] as [(CGFloat, PrivacyUsage)], id: \.0) { w, usage in
+                row(w) { ConnectionMorphView(info: track, device: nil, compactWing: w, notchWidth: notch, privacy: usage) }
+            }
             ForEach([32, 36] as [CGFloat], id: \.self) { w in
                 row(w + 4) { TimerCompactView(info: timer, style: .wings(leading: w, trailing: w), notchWidth: notch) }
                 row(w) { EventCompactView(info: event, style: .wings(leading: w, trailing: w), notchWidth: notch) }
