@@ -531,6 +531,7 @@ final class IslandController: TrayHost {
         machine.notesStayOpen = settings.cameraNotesStayOpen
         updateSharingType()
         hub.updateAppVolumeVisibility()
+        updateExpandedHeight()   // the Simple layout has less chrome
         send(.preferencesChanged(settings.interaction, disabledPopups: settings.disabledPopups))
     }
 
@@ -611,8 +612,12 @@ final class IslandController: TrayHost {
 
     private func updateExpandedHeight() {
         let content = contentHeights[machine.lastTab] ?? 64
+        // Simple layout: no tab row, so about 30 pt less chrome, and no 176 pt floor (it made a tall empty bottom).
+        let simple = hub.settings.simpleLayout && machine.lastTab == .now
+        let chrome: CGFloat = simple ? 66 : 96
         // 420 fits a meeting: in-use row + event row + Now Playing + controls (319 + 96, M7 QA).
-        let h = machine.lastTab == .mirror ? 300 : min(96 + Self.expandedContentBudget, max(176, (content + 96).rounded()))   // tighter chrome (QA #3)
+        let h = machine.lastTab == .mirror ? 300
+            : min(96 + Self.expandedContentBudget, max(simple ? 120 : 176, (content + chrome).rounded()))   // tighter chrome (QA #3)
         guard abs(h - machine.expandedHeight) > 0.5 else { return }
         let animation: Animation = reduceMotion ? .easeOut(duration: 0.18)
             : .spring(response: 0.34, dampingFraction: 0.82)

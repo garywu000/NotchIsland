@@ -41,6 +41,8 @@ final class ActivityHub {
         change(&config)
         settingsStore.value.cameraNotesConfig = config
     }
+    /// Today's remaining events, for the Simple layout (no event content leaves the Mac).
+    var todayEvents: [CalendarEventInfo] = []
     let privacy = PrivacyMonitor()
     var privacyMonitor: PrivacyMonitor { privacy }
     @ObservationIgnored lazy var quickControls = QuickControlsService(privacy: privacy, activityAPI: activityAPI)
@@ -281,6 +283,7 @@ final class ActivityHub {
         applyAlertSettings(settings)
         listen(calendar.updates) { hub, event in
             // The service already applies the one-hour window and dismissals. A debug sample stands in while set.
+            hub.todayEvents = hub.calendar.todaysEvents
             if hub.sampleEvent != nil { return }
             if let event { hub.center.update(.upcomingEvent(event), now: .now) } else { hub.center.remove(.upcomingEvent) }
             hub.changed()

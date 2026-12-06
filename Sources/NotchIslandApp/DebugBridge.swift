@@ -134,6 +134,10 @@ final class DebugBridge {
             island.hub.updates.install()
         case "update-state":
             UserDefaults.standard.set(String(describing: island.hub.updates.state), forKey: "LastUpdateState")
+        case "simple":   // simple:on|off — same as Settings → Layout
+            island.hub.settingsStore?.value.simpleLayout = parts.last == "on"
+        case "render-simple":   // off-screen, sample data only: ~/Library/Caches/NotchIsland/render-simple-<n>.png
+            renderSimple()
         case "render-narrow":   // off-screen: ~/Library/Caches/NotchIsland/render-narrow.png (narrow wings on a crowded menu bar)
             renderNarrow()
         case "render-m8":   // off-screen QA render (works with the display asleep): ~/Library/Caches/NotchIsland/render-m8.png
@@ -372,6 +376,49 @@ final class DebugBridge {
             try? rep.representation(using: .png, properties: [:])?.write(to: dir.appendingPathComponent("render-onboarding-\(page.rawValue).png"))
             window.close()
         }
+    }
+
+    private func renderSimple() {
+        let hub = island.hub
+        let saved = hub.todayEvents
+        let now = Date()
+        hub.todayEvents = [
+            CalendarEventInfo(id: "s1", title: "Design Review", start: now.addingTimeInterval(1800), end: now.addingTimeInterval(5400),
+                              calendarColor: RGB(r: 1, g: 0.42, b: 0.4)),
+            CalendarEventInfo(id: "s2", title: "Engineering Sync", start: now.addingTimeInterval(9000), end: now.addingTimeInterval(12600),
+                              calendarColor: RGB(r: 0.35, g: 0.6, b: 1)),
+        ]
+        defer { hub.todayEvents = saved }
+        let notch = island.geometry.notchRect.width
+        let pairs: [(SimpleWidget, SimpleWidget)] = [(.calendar, .agents), (.timer, .battery), (.system, .calendar)]
+        func save(_ view: some View, _ name: String) {
+            let renderer = ImageRenderer(content: view.environment(\.colorScheme, .dark))
+            renderer.scale = 2
+            guard let image = renderer.nsImage, let tiff = image.tiffRepresentation,
+                  let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) else { return }
+            let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("NotchIsland")
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try? png.write(to: dir.appendingPathComponent(name))
+        }
+        for (i, pair) in pairs.enumerated() {
+            save(SimpleLayoutView(controller: island, topOverride: pair.0, bottomOverride: pair.1)
+                    .frame(width: 480).padding(.vertical, 14)
+                    .background(UnevenRoundedRectangle(bottomLeadingRadius: 28, bottomTrailingRadius: 28).fill(.black))
+                    .padding(20).background(Color(white: 0.82)), "render-simple-\(i + 1).png")
+        }
+        // The AirPods arriving: before, mid-turn (approximated) and settled.
+        let frames = VStack(spacing: 10) {
+            ForEach([false, true], id: \.self) { arrived in
+                HStack(spacing: 0) {
+                    AirPodsGlyph(symbol: "airpods.pro", arrived: arrived).frame(width: 60)
+                    Color.clear.frame(width: notch)
+                    BatteryRing(percent: 82, fill: arrived ? 0.82 : 0.3, color: .green).frame(width: 60)
+                }
+                .frame(height: 38).background(Capsule().fill(.black))
+            }
+        }
+        .padding(20).background(Color(white: 0.82))
+        save(frames, "render-simple-airpods.png")
     }
 
     private func renderNarrow() {

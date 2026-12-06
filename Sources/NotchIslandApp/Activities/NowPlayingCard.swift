@@ -12,6 +12,8 @@ struct NowPlayingCard: View {
     /// One-line layout for a busy Now tab: artwork, title and the transport on one row, then a
     /// thin scrub bar. Same controls, about half the height.
     let condensed: Bool
+    /// Narrowest spacing between transport slots; the Simple layout's half-width column goes below the usual 56.
+    let transportMinStep: CGFloat
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var dragFraction: Double?
@@ -24,7 +26,9 @@ struct NowPlayingCard: View {
          openApp: @escaping (String) -> Void,
          interacted: @escaping () -> Void,
          routes: AudioRouteService? = nil,
-         condensed: Bool = false) {
+         condensed: Bool = false,
+         transportMinStep: CGFloat = 56) {
+        self.transportMinStep = transportMinStep
         self.routes = routes
         self.condensed = condensed
         self.info = info
@@ -287,7 +291,7 @@ struct NowPlayingCard: View {
     /// output picker, matching the reference's balance.
     private var transportRow: some View {
         GeometryReader { geo in
-            let step = min(84, max(56, (geo.size.width - 40) / 4))
+            let step = min(84, max(transportMinStep, (geo.size.width - 40) / 4))
             let mid = geo.size.width / 2
             ZStack {
                 TransportButton(symbol: MediaSymbols.previous, symbolSize: 20, hoverDiameter: 38,
