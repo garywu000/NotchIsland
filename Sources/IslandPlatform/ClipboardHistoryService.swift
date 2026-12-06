@@ -21,7 +21,8 @@ public final class ClipboardHistoryService {
         let pid: pid_t
         let bundleID: String?
     }
-    @ObservationIgnored private var sourceApps: Set<SourceApp> = []
+    /// Apps that were in front since the last check, in the order they came forward.
+    @ObservationIgnored private var sourceApps: [SourceApp] = []
     @ObservationIgnored private var sourceUnknown = false
     @ObservationIgnored var frontmostSource: () -> SourceApp? = {
         NSWorkspace.shared.frontmostApplication.map { SourceApp(pid: $0.processIdentifier, bundleID: $0.bundleIdentifier) }
@@ -104,7 +105,7 @@ public final class ClipboardHistoryService {
         save()
     }
     func recordActivation(_ app: SourceApp?) {
-        if let app { sourceApps.insert(app) }
+        if let app { if !sourceApps.contains(app) { sourceApps.append(app) } }
         else { sourceUnknown = true }
     }
     func resetSources(_ app: SourceApp?) {
@@ -112,12 +113,18 @@ public final class ClipboardHistoryService {
         sourceUnknown = false
         recordActivation(app)
     }
-    private func permittedSource() -> String? {
-        guard !sourceUnknown, sourceApps.count == 1, let app = sourceApps.first,
-              let bundleID = app.bundleID,
-              !settings.clipboardExcludedBundleIDs.contains(where: { $0.caseInsensitiveCompare(bundleID) == .orderedSame })
+    private struct Permit: Equatable { let source: String? }
+    /// A copy is kept only if every app that was in front since the last check is allowed (none excluded, none
+    /// unknown). Copying and then switching apps to paste within half a second used to drop the copy outright
+    /// (user report: "copied and pasted, but it's not in the clipboard"); now it's kept and credited to the
+    /// first of those apps, where the copy most likely happened.
+    private func permittedSource() -> Permit? {
+        guard !sourceUnknown, let first = sourceApps.first,
+              !sourceApps.contains(where: { app in
+                  app.bundleID.map { id in settings.clipboardExcludedBundleIDs.contains { $0.caseInsensitiveCompare(id) == .orderedSame } } ?? false
+              })
         else { return nil }
-        return bundleID
+        return Permit(source: first.bundleID)
     }
     /// Runs the same privacy-checked capture as the timer, right away (after a ⌘C the island noticed).
     public func captureNow() {
@@ -132,9 +139,9 @@ public final class ClipboardHistoryService {
         guard generation != lastChange else { return }
         lastChange = generation
         // Decode into a local snapshot; neither memory history nor disk is touched until validation.
-        let source = permittedSource()
-        let captured = source.flatMap { source in
-            readPasteboardItems().flatMap { self.snapshot(items: $0, source: source) }
+        let permit = permittedSource()
+        let captured = permit.flatMap { permit in
+            readPasteboardItems().flatMap { self.snapshot(items: $0, source: permit.source) }
         }
         let after = frontmostSource()
         recordActivation(after)
@@ -144,8 +151,9 @@ public final class ClipboardHistoryService {
             return
         }
         defer { resetSources(after) }
-        guard before?.pid == after?.pid, let source, permittedSource() == source, let snapshot = captured else { return }
-        add(kind: snapshot.kind, preview: snapshot.preview, payload: snapshot.payload, source: source)
+        // Re-checked after the read: an excluded app that came forward meanwhile still blocks it.
+        guard let permit, permittedSource() == permit, let snapshot = captured else { return }
+        add(kind: snapshot.kind, preview: snapshot.preview, payload: snapshot.payload, source: permit.source)
     }
     func capture(items: [NSPasteboardItem], source: String?) {
         guard let snapshot = snapshot(items: items, source: source) else { return }
@@ -180,7 +188,11 @@ public final class ClipboardHistoryService {
         if !urls.isEmpty {
             return CaptureSnapshot(kind: .files, preview: urls.count == 1 ? urls[0].lastPathComponent : "\(urls.count) files", payload: files)
         }
-        for type in [NSPasteboard.PasteboardType.png, .tiff] {
+        // PNG and TIFF first, then any other image format (JPEG, HEIC, GIF… copied from Photos or a browser).
+        var imageTypes: [NSPasteboard.PasteboardType] = [.png, .tiff]
+        for type in items.flatMap(\.types) where !imageTypes.contains(type)
+            && UTType(type.rawValue)?.conforms(to: .image) == true { imageTypes.append(type) }
+        for type in imageTypes {
             for item in items where item.types.contains(type) {
                 guard let bytes = read(item, type) else { continue }
                 guard let imageSource = CGImageSourceCreateWithData(bytes as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),

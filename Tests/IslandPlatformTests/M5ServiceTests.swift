@@ -244,9 +244,10 @@ import Testing
     service.recordActivation(first)
     process(first)
     #expect(service.entries.isEmpty)
+    // Copy in one allowed app, switch to another to paste before the next check: kept, credited to the first.
     service.recordActivation(second)
     process(second)
-    #expect(service.entries.isEmpty)
+    #expect(service.entries.first?.sourceBundleID == first.bundleID)
     process(second)
     #expect(service.entries.first?.sourceBundleID == second.bundleID)
 }

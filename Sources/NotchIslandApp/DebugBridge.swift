@@ -90,6 +90,8 @@ final class DebugBridge {
         case "external-pill":
             if parts.last == "on" { settings.value.externalPillEnabled = true }
             if parts.last == "off" { settings.value.externalPillEnabled = false }
+        case "open-settings":   // same path as the menu's Settings…, for checking it comes to the front
+            NotificationCenter.default.post(name: .notchIslandOpenSettings, object: nil)
         case "settings-diagnostics":
             let value = settings.value
             UserDefaults.standard.set("hover=\(value.hoverDelay), volume=\(value.shows(.volume)), brightness=\(value.shows(.brightness)), nowPlaying=\(value.nowPlayingEnabled), onboarding=\(value.onboardingCompleted)", forKey: "LastSettingsDiagnostics")

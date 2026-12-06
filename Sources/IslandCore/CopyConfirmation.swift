@@ -1,6 +1,6 @@
 import Foundation
 
-/// ⌘C confirmation: a check appears only when the shortcut was pressed **and** the clipboard actually changed
+/// Copy confirmation: a check appears only when ⌘C was pressed (or something clicked) **and** the clipboard actually changed
 /// soon after, so ⌘C with nothing selected (or an app that ignores it) shows nothing.
 public struct CopyDetector: Sendable, Equatable {
     /// How long after ⌘C the clipboard may change and still count (some apps write a beat late).
@@ -19,9 +19,14 @@ public struct CopyDetector: Sendable, Equatable {
 
     public var isWaiting: Bool { pending != nil }
 
-    /// ⌘C was pressed; remember the clipboard as it was.
+    /// ⌘C was pressed or something was clicked; remember the clipboard as it was. A second gesture while still
+    /// waiting keeps the first baseline (so ⌘C then a quick click can't hide the copy) and restarts the window.
     public mutating func copyPressed(changeCount: Int, at now: Date) {
-        pending = (changeCount, now)
+        if let pending, now.timeIntervalSince(pending.at) <= Self.window {
+            self.pending = (pending.changeCount, now)
+        } else {
+            pending = (changeCount, now)
+        }
     }
 
     /// Called while waiting. True once, when the clipboard changed inside the window; the wait ends on a
