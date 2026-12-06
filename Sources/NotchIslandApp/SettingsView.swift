@@ -44,13 +44,11 @@ final class SettingsWindow {
     private var window: NSWindow?
     private let router = SettingsRouter()
 
+    private var closeObserver: NSObjectProtocol?
+
     func show(store: SettingsStore, hub: ActivityHub, section: SettingsSection? = nil) {
         router.navigate(to: section)
-        if let window {
-            window.makeKeyAndOrderFront(nil)
-            NSApp.activate()
-            return
-        }
+        if let window { bringForward(window); return }
         let w = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 520, height: 640),
                          styleMask: [.titled, .closable, .miniaturizable],
                          backing: .buffered, defer: false)
@@ -59,8 +57,56 @@ final class SettingsWindow {
         w.contentView = NSHostingView(rootView: SettingsView(store: store, hub: hub, router: router))
         w.center()
         window = w
-        w.makeKeyAndOrderFront(nil)
-        NSApp.activate()
+        closeObserver = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: w, queue: .main) { _ in
+            // Back to a menu-bar-only app: the Dock icon goes away with the window.
+            MainActor.assumeIsolated { _ = NSApp.setActivationPolicy(.accessory) }
+        }
+        bringForward(w)
+    }
+
+    /// A menu-bar-only app isn't allowed to put itself in front, so Settings used to open behind other windows
+    /// (user report). While Settings is open the app becomes a regular app (Dock icon, ⌘Tab, a menu bar with
+    /// Edit for copy and paste), which macOS lets come forward; closing Settings turns that off again.
+    private func bringForward(_ w: NSWindow) {
+        if NSApp.activationPolicy() != .regular {
+            _ = NSApp.setActivationPolicy(.regular)
+            Self.installMainMenu()
+        }
+        // After the status menu has closed, or the activation can be lost to the app that was in front.
+        DispatchQueue.main.async {
+            NSApp.activate()
+            w.makeKeyAndOrderFront(nil)
+            w.orderFrontRegardless()
+        }
+    }
+
+    private static func installMainMenu() {
+        guard NSApp.mainMenu == nil else { return }
+        let main = NSMenu()
+        func submenu(_ title: String, _ items: [NSMenuItem]) {
+            let holder = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            let menu = NSMenu(title: title)
+            items.forEach(menu.addItem)
+            holder.submenu = menu
+            main.addItem(holder)
+        }
+        submenu("NotchIsland", [
+            NSMenuItem(title: "Quit NotchIsland", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"),
+        ])
+        submenu("Edit", [
+            NSMenuItem(title: "Undo", action: Selector(("undo:")), keyEquivalent: "z"),
+            NSMenuItem(title: "Redo", action: Selector(("redo:")), keyEquivalent: "Z"),
+            .separator(),
+            NSMenuItem(title: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x"),
+            NSMenuItem(title: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c"),
+            NSMenuItem(title: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v"),
+            NSMenuItem(title: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a"),
+        ])
+        submenu("Window", [
+            NSMenuItem(title: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w"),
+            NSMenuItem(title: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m"),
+        ])
+        NSApp.mainMenu = main
     }
 }
 

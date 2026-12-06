@@ -67,6 +67,15 @@ struct CopyConfirmationTests {
         #expect(r8)
     }
 
+    /// ⌘C, the clipboard changes, then a click lands before the next check: the copy still counts.
+    @Test func aQuickSecondGestureKeepsTheFirstBaseline() {
+        var d = CopyDetector()
+        d.copyPressed(changeCount: 5, at: t0)
+        d.copyPressed(changeCount: 6, at: t0.addingTimeInterval(0.03))
+        let confirmed = d.check(changeCount: 6, at: t0.addingTimeInterval(0.05))
+        #expect(confirmed)
+    }
+
     @Test func popupIsASmallQuietBloom() {
         let kind = TransientEvent.copied(sequence: 1).kind
         #expect(kind == .copied)
