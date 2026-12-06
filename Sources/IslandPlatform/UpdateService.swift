@@ -32,6 +32,8 @@ public final class UpdateService {
     public private(set) var state: State = .idle
     /// Called when a background check finds a version not announced before.
     @ObservationIgnored public var onNewRelease: (@MainActor (AppRelease) -> Void)?
+    /// How often the background check runs: daily, or every 6 hours when updates install themselves.
+    @ObservationIgnored public var automaticInterval: TimeInterval = 24 * 60 * 60
     /// Release hotkeys and save state right before the new copy opens; `resume` undoes it on failure.
     @ObservationIgnored public var handOff: @MainActor () -> Void = {}
     @ObservationIgnored public var resume: @MainActor () -> Void = {}
@@ -93,7 +95,7 @@ public final class UpdateService {
         guard automaticChecks else { return }
         let defaults = UserDefaults.standard
         if let last = defaults.object(forKey: Self.lastAutomaticCheckKey) as? Date,
-           Date.now.timeIntervalSince(last) < 24 * 60 * 60, last <= .now { return }
+           Date.now.timeIntervalSince(last) < automaticInterval, last <= .now { return }
         guard check(userInitiated: false) else { return }
         defaults.set(Date.now, forKey: Self.lastAutomaticCheckKey)
     }

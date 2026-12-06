@@ -134,6 +134,12 @@ final class DebugBridge {
             island.hub.updates.install()
         case "update-state":
             UserDefaults.standard.set(String(describing: island.hub.updates.state), forKey: "LastUpdateState")
+        case "waveform":   // waveform:on|off — in memory only, for A/B measurements
+            LiveWaveform.shared.enabled = parts.last == "on"
+        case "waveform-diagnostics":   // live waveform: tap state and the latest bar levels (numbers only)
+            let w = LiveWaveform.shared
+            let levels = w.frame().map { $0.map { String(format: "%.2f", $0) }.joined(separator: " ") } ?? "none"
+            UserDefaults.standard.set("enabled=\(w.enabled) permitted=\(w.permitted) live=\(w.isLive) playing=\(w.source.playing) viewers=\(w.viewerCount) app=\(w.source.bundleID ?? "nil") levels=\(levels)", forKey: "LastWaveformDiagnostics")
         case "simple":   // simple:on|off — same as Settings → Layout
             island.hub.settingsStore?.value.simpleLayout = parts.last == "on"
         case "render-simple":   // off-screen, sample data only: ~/Library/Caches/NotchIsland/render-simple-<n>.png

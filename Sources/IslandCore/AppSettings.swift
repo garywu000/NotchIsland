@@ -26,6 +26,8 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public var clipboardLimit: Int = 30
     /// Checks GitHub once a day for a newer release (the app's only network request; can be turned off).
     public var updateChecksEnabled = true
+    /// Install found updates by itself at a quiet moment (away from the Mac, nothing playing), then reopen.
+    public var autoInstallUpdates = true
     /// The newest version the island already announced, so each release pops up once.
     public var announcedUpdateVersion: String?
     public var clipboardPersistHistory: Bool = false
@@ -63,6 +65,8 @@ public struct AppSettings: Codable, Sendable, Equatable {
     /// Simple layout: opening the island shows one card, the player on the left and two chosen widgets on the right,
     /// instead of the tabbed Now view.
     public var simpleLayout = false
+    /// The Now Playing waveform follows the real audio (needs System Audio Recording, as per-app volume does).
+    public var liveWaveform = true
     public var simpleTopWidget: SimpleWidget = .calendar
     public var simpleBottomWidget: SimpleWidget = .agents
 
@@ -71,10 +75,10 @@ public struct AppSettings: Codable, Sendable, Equatable {
     private enum CodingKeys: String, CodingKey {
         case alertThermal, alertMemory, alertStuckApp, alertIgnoredApps, alertSpaceSwitch, spaceLabels, hideNowPlayingDuringFocus
         case agentsEnabled, systemStatsEnabled, siriGlowEnabled
-        case updateChecksEnabled, announcedUpdateVersion
+        case updateChecksEnabled, announcedUpdateVersion, autoInstallUpdates
         case dropActions, dropGridEnabled, trashOnDropGrid, didAddTrashTile, folderWatches
         case cameraNotesConfig, cameraNotesAutoPromoteInMeetings, cameraNotesStayOpen, perAppVolumeEnabled, rememberAppLevels
-        case simpleLayout, simpleTopWidget, simpleBottomWidget
+        case simpleLayout, simpleTopWidget, simpleBottomWidget, liveWaveform
         case privacyIndicatorEnabled, quickControls, focusShortcutName, keepAwakeDefaultMinutes
         case version, hoverDelay, disabledPopups, nowPlayingEnabled, onboardingCompleted, externalPillEnabled
         case clipboardEnabled, clipboardLimit, clipboardPersistHistory, clipboardPasteDirectly, clipboardExcludedBundleIDs, activityAPIEnabled, screenshotsEnabled, screenshotTidyDays, screenshotsManaged, screenshotPreviousDefaults, meetingAlertMinutes, watchedCalendarIDs
@@ -112,6 +116,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
         clipboardEnabled = try c.decodeIfPresent(Bool.self, forKey: .clipboardEnabled) ?? clipboardEnabled
         clipboardLimit = try c.decodeIfPresent(Int.self, forKey: .clipboardLimit) ?? clipboardLimit
         updateChecksEnabled = try c.decodeIfPresent(Bool.self, forKey: .updateChecksEnabled) ?? updateChecksEnabled
+        autoInstallUpdates = try c.decodeIfPresent(Bool.self, forKey: .autoInstallUpdates) ?? autoInstallUpdates
         announcedUpdateVersion = try c.decodeIfPresent(String.self, forKey: .announcedUpdateVersion)
         clipboardPersistHistory = try c.decodeIfPresent(Bool.self, forKey: .clipboardPersistHistory) ?? clipboardPersistHistory
         clipboardPasteDirectly = try c.decodeIfPresent(Bool.self, forKey: .clipboardPasteDirectly) ?? clipboardPasteDirectly
@@ -136,6 +141,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
         perAppVolumeEnabled = try c.decodeIfPresent(Bool.self, forKey: .perAppVolumeEnabled) ?? perAppVolumeEnabled
         rememberAppLevels = try c.decodeIfPresent(Bool.self, forKey: .rememberAppLevels) ?? rememberAppLevels
         simpleLayout = try c.decodeIfPresent(Bool.self, forKey: .simpleLayout) ?? simpleLayout
+        liveWaveform = try c.decodeIfPresent(Bool.self, forKey: .liveWaveform) ?? liveWaveform
         // try?: a widget added by a newer version must not make an older one throw away every setting.
         simpleTopWidget = (try? c.decodeIfPresent(SimpleWidget.self, forKey: .simpleTopWidget)) ?? simpleTopWidget
         simpleBottomWidget = (try? c.decodeIfPresent(SimpleWidget.self, forKey: .simpleBottomWidget)) ?? simpleBottomWidget

@@ -376,7 +376,7 @@ final class ActivityHub {
 
     var showCalendarConnect: Bool { calendarAccess == .notAsked && !calendarPromptDismissed }
 
-    @ObservationIgnored private var liveNowPlaying: NowPlayingInfo?
+    @ObservationIgnored private(set) var liveNowPlaying: NowPlayingInfo?
     /// Debug/QA can show a sample or an empty island. Keep receiving real updates underneath.
     @ObservationIgnored var sampleNowPlaying: NowPlayingInfo? { didSet { refreshNowPlaying() } }
     @ObservationIgnored var hidesNowPlayingForIdleCheck = false { didSet { refreshNowPlaying() } }
@@ -394,6 +394,8 @@ final class ActivityHub {
         let live = settings.nowPlayingEnabled && !hidesNowPlayingForIdleCheck ? liveNowPlaying : nil
         let displayed = sampleNowPlaying ?? live
         let activity = displayed.map(LiveActivity.nowPlaying)
+        // Samples have no real audio behind them: the bars keep their built-in animation.
+        LiveWaveform.shared.setSource(bundleID: sampleNowPlaying == nil ? live?.bundleID : nil, playing: live?.isPlaying == true)
         guard center.activities[.nowPlaying] != activity else { return }
         if let activity { center.update(activity, now: .now) } else { center.remove(.nowPlaying) }
         changed()
@@ -410,10 +412,13 @@ final class ActivityHub {
     func applySettings(_ value: AppSettings) {
         let previous = settings
         settings = value
+        LiveWaveform.shared.enabled = value.liveWaveform
         if !value.privacyIndicatorEnabled || !value.shows(.privacy) { pendingCaptures.removeAll() }
         if previous.siriGlowEnabled != value.siriGlowEnabled { changed() }
         agents.enabled = value.agentsEnabled
+        updates.automaticInterval = value.autoInstallUpdates ? 6 * 60 * 60 : 24 * 60 * 60
         if value.updateChecksEnabled { updates.startAutomaticChecks() } else { updates.stopAutomaticChecks() }
+        if !value.autoInstallUpdates || !value.updateChecksEnabled { cancelQuietInstall() }
         if !value.systemStatsEnabled { systemStats.stop() }
         noteEditor.updateSharing(hideFromScreenShare: value.cameraNotesConfig.hideFromScreenShare)
         if previous.rememberAppLevels != value.rememberAppLevels { appVolume.rememberLevels = value.rememberAppLevels }

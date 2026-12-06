@@ -111,3 +111,103 @@ OSStatus audio_tap_io_proc(AudioObjectID device, const AudioTimeStamp *now, cons
     atomic_fetch_add(&ctx->heartbeat, 1);
     return noErr;
 }
+
+// MARK: Level meter (live waveform)
+
+// Six bands from five one-pole low-passes (~90 Hz, 250 Hz, 700 Hz, 1.8 kHz, 4.5 kHz): bass, low-mid, mid,
+// upper-mid, presence, air. Per sample that's five multiply-adds and six squares — far cheaper than an FFT, and
+// the coefficients are computed once per tap, not per buffer.
+#define LEVEL_BANDS 6
+#define LEVEL_POLES 5
+
+struct AudioLevelContext {
+    AudioTapFormatConfig config;
+    _Atomic bool active;
+    _Atomic uint64_t counter;
+    _Atomic float level[LEVEL_BANDS];
+    float coef[LEVEL_POLES];
+    float state[LEVEL_POLES];
+};
+
+static void coefficients(double rate, float *a) {
+    static const double cut[LEVEL_POLES] = { 90, 250, 700, 1800, 4500 };
+    for (int i = 0; i < LEVEL_POLES; ++i) a[i] = (float)(1 - exp(-2 * M_PI * cut[i] / rate));
+}
+
+static inline void split(float x, const float *a, float *state, double *energy) {
+    float prev = 0;
+    for (int i = 0; i < LEVEL_POLES; ++i) {
+        state[i] += a[i] * (x - state[i]);
+        float band = state[i] - prev;
+        energy[i] += (double)band * band;
+        prev = state[i];
+    }
+    float top = x - prev;
+    energy[LEVEL_POLES] += (double)top * top;
+}
+
+void audio_level_analyze(const float *samples, uint32_t frames, uint32_t channels, double rate, float *state, float *rms) {
+    float a[LEVEL_POLES]; coefficients(rate > 0 ? rate : 48000, a);
+    double energy[LEVEL_BANDS] = { 0 };
+    for (uint32_t f = 0; f < frames; ++f) {
+        float x = samples[f * channels];
+        if (channels > 1) x = (x + samples[f * channels + 1]) / 2;
+        split(x, a, state, energy);
+    }
+    for (int b = 0; b < LEVEL_BANDS; ++b) rms[b] = frames ? (float)sqrt(energy[b] / frames) : 0;
+}
+
+AudioLevelContext *audio_level_context_create(AudioTapFormatConfig config) {
+    if (!config.tap_channels || !isfinite(config.sample_rate) || config.sample_rate < 1 || config.sample_rate > 1000000) return NULL;
+    AudioLevelContext *ctx = calloc(1, sizeof(*ctx));
+    if (!ctx) return NULL;
+    ctx->config = config;
+    coefficients(config.sample_rate, ctx->coef);
+    atomic_init(&ctx->active, true);
+    atomic_init(&ctx->counter, 0);
+    for (int b = 0; b < LEVEL_BANDS; ++b) atomic_init(&ctx->level[b], 0);
+    return ctx;
+}
+void audio_level_context_destroy(AudioLevelContext *ctx) { free(ctx); }
+void audio_level_context_set_active(AudioLevelContext *ctx, bool active) { atomic_store(&ctx->active, active); }
+uint64_t audio_level_context_read(const AudioLevelContext *ctx, float *out) {
+    for (int b = 0; b < LEVEL_BANDS; ++b) out[b] = atomic_load(&((AudioLevelContext *)ctx)->level[b]);
+    return atomic_load(&ctx->counter);
+}
+
+static OSStatus audio_level_io_proc(AudioObjectID device, const AudioTimeStamp *now, const AudioBufferList *input,
+    const AudioTimeStamp *input_time, AudioBufferList *output, const AudioTimeStamp *output_time, void *data) {
+    for (uint32_t i = 0; output && i < output->mNumberBuffers; ++i) {
+        AudioBuffer *b = &output->mBuffers[i];
+        if (b->mData) memset(b->mData, 0, b->mDataByteSize);
+    }
+    AudioLevelContext *ctx = data;
+    if (!input || !ctx || !atomic_load(&ctx->active)) return noErr;
+    AudioTapFormatConfig c = ctx->config;
+    const AudioBuffer *left = channel_buffer(input, c.tap_stream_index, c.tap_non_interleaved, 0);
+    uint32_t count = frames(left);
+    if (!count) return noErr;
+    double energy[LEVEL_BANDS] = { 0 };
+    // Direct pointer walks instead of a per-sample lookup: interleaved (L R L R…) or planar (L… then R…).
+    const float *l = left->mData;
+    uint32_t stride = c.tap_non_interleaved ? 1 : left->mNumberChannels;
+    const float *r = NULL;
+    if (c.tap_channels > 1) {
+        if (!c.tap_non_interleaved && left->mNumberChannels > 1) r = l + 1;
+        else if (c.tap_non_interleaved) {
+            const AudioBuffer *rb = channel_buffer(input, c.tap_stream_index, true, 1);
+            if (frames(rb) >= count) r = rb->mData;
+        }
+    }
+    for (uint32_t f = 0; f < count; ++f) {
+        float x = r ? (l[f * stride] + r[f * stride]) * 0.5f : l[f * stride];
+        split(x, ctx->coef, ctx->state, energy);
+    }
+    for (int b = 0; b < LEVEL_BANDS; ++b) atomic_store(&ctx->level[b], (float)sqrt(energy[b] / count));
+    atomic_fetch_add(&ctx->counter, 1);
+    return noErr;
+}
+
+OSStatus audio_level_create_io_proc(AudioObjectID device, AudioLevelContext *ctx, AudioDeviceIOProcID *proc) {
+    return AudioDeviceCreateIOProcID(device, audio_level_io_proc, ctx, proc);
+}
