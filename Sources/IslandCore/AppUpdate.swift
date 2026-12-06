@@ -115,3 +115,30 @@ extension AppUpdateRules {
         return url.scheme == "https" && url.host == "api.github.com"
     }
 }
+
+/// When a background update may install itself without bothering anyone. The person must have stepped away (no
+/// keyboard, mouse or trackpad input): 2 minutes, or 10 while music plays (it keeps playing in its own app; the island
+/// only blinks off for a few seconds). An open island doesn't block it — most people keep it showing (user, 2026-12-06).
+/// A call or recording (mic/camera/screen in use) or a file being dragged always waits.
+public struct QuietInstallRule: Sendable, Equatable {
+    public var minimumIdle: TimeInterval = 120
+    public var minimumIdleWhilePlaying: TimeInterval = 600
+    public init() {}
+
+    public struct Moment: Sendable, Equatable {
+        public var idleSeconds: TimeInterval
+        public var islandOpen: Bool
+        public var mediaPlaying: Bool
+        public var captureActive: Bool
+        public var dragging: Bool
+        public init(idleSeconds: TimeInterval, islandOpen: Bool, mediaPlaying: Bool, captureActive: Bool, dragging: Bool) {
+            self.idleSeconds = idleSeconds; self.islandOpen = islandOpen; self.mediaPlaying = mediaPlaying
+            self.captureActive = captureActive; self.dragging = dragging
+        }
+    }
+
+    public func allows(_ m: Moment) -> Bool {
+        guard m.idleSeconds.isFinite, !m.captureActive, !m.dragging else { return false }
+        return m.idleSeconds >= (m.mediaPlaying ? minimumIdleWhilePlaying : minimumIdle)
+    }
+}

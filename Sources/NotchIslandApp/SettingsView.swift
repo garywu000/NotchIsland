@@ -128,6 +128,20 @@ struct SettingsView: View {
                     Toggle("Show floating pill on external displays", isOn: $store.value.externalPillEnabled)
                     Toggle("Show Now Playing", isOn: $store.value.nowPlayingEnabled)
                     VStack(alignment: .leading, spacing: 4) {
+                        Toggle("Live waveform", isOn: $store.value.liveWaveform)
+                            .disabled(!store.value.nowPlayingEnabled)
+                        Text("The bars follow the music, like on iPhone. Measured on your Mac with System Audio Recording, the permission App Volume uses; nothing is recorded or sent anywhere.")
+                            .font(.caption).foregroundStyle(.secondary)
+                        if store.value.liveWaveform && !LiveWaveform.shared.permitted {
+                            Button("Allow Audio Access…") {
+                                // Same consent as per-app volume; macOS asks once when the waveform first listens.
+                                UserDefaults.standard.set(true, forKey: LiveWaveform.consentKey)
+                                LiveWaveform.shared.enabled = store.value.liveWaveform
+                            }
+                            .controlSize(.small)
+                        }
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
                         Toggle("Hide Now Playing during Focus", isOn: $store.value.hideNowPlayingDuringFocus)
                             .disabled(!store.value.nowPlayingEnabled)
                         Text("Keeps the closed island quiet while any Focus is on. Media controls stay available when you open the island.")
@@ -674,7 +688,11 @@ struct SettingsView: View {
             LabeledContent(name, value: "Version \(version) (build \(build))")
             UpdateRow(updates: hub.updates)
             Toggle("Check for updates automatically", isOn: $store.value.updateChecksEnabled)
-            Text("Once a day, Notch Island asks GitHub for the latest release. That's its only network request.")
+            Toggle("Install updates automatically", isOn: $store.value.autoInstallUpdates)
+                .disabled(!store.value.updateChecksEnabled)
+            Text(store.value.updateChecksEnabled && store.value.autoInstallUpdates
+                 ? "Every few hours Notch Island asks GitHub for the latest release, its only network request. A new version installs itself a couple of minutes after you step away (never during a call), then reopens with your settings and permissions."
+                 : "Once a day, Notch Island asks GitHub for the latest release. That's its only network request.")
                 .font(.caption).foregroundStyle(.secondary)
             Button("Quit Notch Island") { NSApp.terminate(nil) }
             Button("Uninstall…", role: .destructive, action: confirmUninstall)

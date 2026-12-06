@@ -352,3 +352,82 @@ private func float32(_ f: AudioStreamBasicDescription) -> Bool {
     }
     isolated deinit { stop() }
 }
+
+// MARK: Live waveform
+
+extension HALAudioProcessBackend {
+    /// A listen-only tap for the waveform: never mutes or reroutes the app (`.unmuted`, no output sub-device).
+    public func makeLevelTap(for entry: AudioProcessEntry) throws -> HALLevelTap {
+        guard Self.liveGateVerified else { throw AudioProcessError.liveGateFailed }
+        let description = CATapDescription(stereoMixdownOfProcesses: entry.objectIDs)
+        description.bundleIDs = entry.bundleIDs
+        description.isProcessRestoreEnabled = !entry.bundleIDs.isEmpty
+        description.isPrivate = true
+        description.muteBehavior = .unmuted
+        return try HALLevelTap(description: description)
+    }
+}
+
+/// Six band levels of one app's audio, read by the waveform about 30 times a second.
+@MainActor public final class HALLevelTap {
+    private var tap: AudioObjectID = 0
+    private var aggregate: AudioObjectID = 0
+    private var proc: AudioDeviceIOProcID?
+    private var context: OpaquePointer?
+    private var started = false
+
+    public init(description: CATapDescription) throws {
+        do {
+            try check("create process tap", AudioHardwareCreateProcessTap(description, &tap))
+            let composition: [String: Any] = [
+                kAudioAggregateDeviceNameKey: "NotchIsland Waveform",
+                kAudioAggregateDeviceUIDKey: UUID().uuidString,
+                kAudioAggregateDeviceIsPrivateKey: true,
+                kAudioAggregateDeviceTapAutoStartKey: true,
+                kAudioAggregateDeviceTapListKey: [[kAudioSubTapUIDKey: description.uuid.uuidString, kAudioSubTapDriftCompensationKey: true]]
+            ]
+            try check("create private aggregate", AudioHardwareCreateAggregateDevice(composition as CFDictionary, &aggregate))
+            let inStreams = list(aggregate, kAudioDevicePropertyStreams, scope: kAudioDevicePropertyScopeInput)
+            guard let inputStream = inStreams.last, let f = format(inputStream, kAudioStreamPropertyVirtualFormat), float32(f)
+            else { throw AudioProcessError.formatMismatch("waveform tap input missing or not Float32") }
+            var index: UInt32 = 0
+            for stream in inStreams.dropLast() {
+                guard let g = format(stream, kAudioStreamPropertyVirtualFormat) else { throw AudioProcessError.unsupportedFormat }
+                index += g.mFormatFlags & kAudioFormatFlagIsNonInterleaved != 0 ? g.mChannelsPerFrame : 1
+            }
+            let config = AudioTapFormatConfig(tap_stream_index: index, output_stream_index: 0, tap_channels: f.mChannelsPerFrame,
+                                              output_channels: 0, sample_rate: f.mSampleRate,
+                                              tap_non_interleaved: f.mFormatFlags & kAudioFormatFlagIsNonInterleaved != 0,
+                                              output_non_interleaved: false)
+            guard let context = audio_level_context_create(config) else { throw AudioProcessError.unsupportedFormat }
+            self.context = context
+            try check("create IOProc", audio_level_create_io_proc(aggregate, context, &proc))
+            if inStreams.count > 1, let proc {
+                try check("disable hardware input streams", audio_tap_disable_hardware_inputs(aggregate, proc, UInt32(inStreams.count)))
+            }
+            try check("start IOProc", AudioDeviceStart(aggregate, proc))
+            started = true
+        } catch {
+            stop()
+            throw error
+        }
+    }
+
+    /// Band levels and a counter that stops advancing when no audio arrives.
+    public func read() -> (levels: [Float], counter: UInt64) {
+        guard let context else { return ([Float](repeating: 0, count: 6), 0) }
+        var out = [Float](repeating: 0, count: 6)
+        let counter = out.withUnsafeMutableBufferPointer { audio_level_context_read(context, $0.baseAddress!) }
+        return (out, counter)
+    }
+
+    public func stop() {
+        if let context { audio_level_context_set_active(context, false) }
+        if started { AudioDeviceStop(aggregate, proc); started = false }
+        if let proc { AudioDeviceDestroyIOProcID(aggregate, proc); self.proc = nil }
+        if aggregate != 0 { AudioHardwareDestroyAggregateDevice(aggregate); aggregate = 0 }
+        if tap != 0 { AudioHardwareDestroyProcessTap(tap); tap = 0 }
+        if let context { audio_level_context_destroy(context); self.context = nil }
+    }
+    isolated deinit { stop() }
+}

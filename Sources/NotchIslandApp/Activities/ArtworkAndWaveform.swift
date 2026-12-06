@@ -109,9 +109,14 @@ struct WaveformView: View {
     }
 
     var body: some View {
+        // Six thinner bars in the footprint the four used to take, so every wing keeps its size: the extra bars make
+        // the live waveform read as more precise (user request).
+        let total = 4 * barWidth + 3 * spacing
+        let gap = spacing * 0.75
+        let bar = (total - CGFloat(WaveformBars.count - 1) * gap) / CGFloat(WaveformBars.count)
         WaveformBars(playing: isPlaying, reduced: reduceMotion, color: NSColor(tint),
-                     width: barWidth, spacing: spacing, height: maxHeight)
-            .frame(width: 4 * barWidth + 3 * spacing, height: maxHeight)
+                     width: bar, spacing: gap, height: maxHeight)
+            .frame(width: total, height: maxHeight)
             .opacity(isPlaying ? 1 : 0.5)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.32), value: isPlaying)
             .accessibilityHidden(true)
@@ -128,14 +133,16 @@ private struct WaveformBars: NSViewRepresentable {
     func makeNSView(context: Context) -> Bars { Bars() }
     func updateNSView(_ view: Bars, context: Context) { view.update(self) }
 
+    static let count = 6
+
     final class Bars: NSView {
-        private let bars = (0..<4).map { _ in CALayer() }
+        private let bars = (0..<WaveformBars.count).map { _ in CALayer() }
         private var animatedSize: CGSize?
-        private static let peaks = [0.78, 1, 0.92, 0.72]
-        private static let resting = [0.45, 0.92, 0.60, 0.78]
-        private static let levels: [[Double]] = (0..<4).map { index in
+        private static let peaks = [0.72, 0.95, 1, 0.88, 0.80, 0.62]
+        private static let resting = [0.40, 0.75, 0.95, 0.55, 0.70, 0.45]
+        private static let levels: [[Double]] = (0..<WaveformBars.count).map { index in
             // Integral harmonics give the loop the same value and slope at both ends.
-            let phase = [0.2, 2.3, 4.1, 5.6][index]
+            let phase = [0.2, 2.3, 4.1, 5.6, 1.1, 3.3][index]
             return (0...180).map { sample in
                 let t = Double(sample) * 2 * .pi / 180
                 let a = 0.55 * sin(t * Double(5 + index) + phase)
@@ -145,15 +152,90 @@ private struct WaveformBars: NSViewRepresentable {
             }
         }
 
+        private var spec: WaveformBars?
+        private var link: CADisplayLink?
+        private var showingLive = false
+        private var occlusionObserver: NSObjectProtocol?
+
         override init(frame: NSRect) {
             super.init(frame: frame)
             wantsLayer = true
             bars.forEach { layer?.addSublayer($0) }
         }
         required init?(coder: NSCoder) { nil }
+        isolated deinit {
+            link?.invalidate()
+            if let occlusionObserver { NotificationCenter.default.removeObserver(occlusionObserver) }
+            LiveWaveform.shared.removeViewer(ObjectIdentifier(self))
+        }
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let occlusionObserver { NotificationCenter.default.removeObserver(occlusionObserver) }
+            occlusionObserver = window.map { w in
+                NotificationCenter.default.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: w, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.reconcileLive() }
+                }
+            }
+            reconcileLive()
+        }
+
+        /// Live levels only while this bar set is on screen and playing (and motion isn't reduced): then it counts as a
+        /// viewer, which is what keeps the audio tap running, and a 30 fps display link drives the heights.
+        private func reconcileLive() {
+            let visible = window?.occlusionState.contains(.visible) == true
+            let wanted = visible && spec?.playing == true && spec?.reduced == false
+            if wanted {
+                LiveWaveform.shared.addViewer(ObjectIdentifier(self))
+                if link == nil {
+                    let l = displayLink(target: self, selector: #selector(tick))
+                    l.preferredFrameRateRange = CAFrameRateRange(minimum: 20, maximum: 30, preferred: 30)
+                    l.add(to: .main, forMode: .common)
+                    link = l
+                }
+            } else {
+                LiveWaveform.shared.removeViewer(ObjectIdentifier(self))
+                link?.invalidate(); link = nil
+                if showingLive { showingLive = false; animatedSize = nil; if let spec { update(spec) } }
+            }
+        }
+
+        @objc private func tick() {
+            guard let spec else { return }
+            guard let levels = LiveWaveform.shared.frame() else {
+                // No live audio (not permitted, silent, or still starting): hand back to the built-in loop.
+                if showingLive { showingLive = false; animatedSize = nil; update(spec) }
+                return
+            }
+            CATransaction.begin()
+            CATransaction.setAnimationDuration(1.0 / 30)
+            CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .linear))
+            for (i, bar) in bars.enumerated() {
+                if !showingLive { bar.removeAnimation(forKey: "playing"); bar.removeAnimation(forKey: "settling") }
+                let base = spec.width
+                // A little life even in quiet passages, never taller than the loop's own peak.
+                let h = base + max(0.06, CGFloat(levels[i])) * (Self.peaks[i] * spec.height - base)
+                bar.bounds = CGRect(x: 0, y: 0, width: base, height: h)
+            }
+            CATransaction.commit()
+            showingLive = true
+        }
+
         func update(_ spec: WaveformBars) {
+            self.spec = spec
+            defer { reconcileLive() }
+            if showingLive && spec.playing && !spec.reduced {
+                // Live levels own the heights; only colour and geometry follow the spec here.
+                CATransaction.begin(); CATransaction.setDisableActions(true)
+                for (i, bar) in bars.enumerated() {
+                    bar.cornerRadius = spec.width / 2
+                    bar.backgroundColor = spec.color.cgColor
+                    bar.position = CGPoint(x: spec.width / 2 + CGFloat(i) * (spec.width + spec.spacing), y: spec.height / 2)
+                }
+                CATransaction.commit()
+                return
+            }
             let size = CGSize(width: spec.width, height: spec.height)
             let animate = spec.playing && !spec.reduced
             CATransaction.begin()
