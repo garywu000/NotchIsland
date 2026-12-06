@@ -96,6 +96,27 @@ struct SettingsView: View {
     var body: some View {
         ScrollViewReader { proxy in
             Form {
+                Section {
+                    Picker("Layout", selection: $store.value.simpleLayout) {
+                        Text("Standard").tag(false)
+                        Text("Simple").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                    if store.value.simpleLayout {
+                        Picker("Top right", selection: $store.value.simpleTopWidget) {
+                            ForEach(SimpleWidget.allCases) { Label($0.title, systemImage: $0.symbol).tag($0) }
+                        }
+                        Picker("Bottom right", selection: $store.value.simpleBottomWidget) {
+                            ForEach(SimpleWidget.allCases) { Label($0.title, systemImage: $0.symbol).tag($0) }
+                        }
+                    }
+                } header: {
+                    Text("Layout")
+                } footer: {
+                    Text(store.value.simpleLayout
+                         ? "Opening the island shows one card: the player on the left and the two widgets you pick on the right."
+                         : "Opening the island shows tabs for Now Playing, the menu bar, the shelf and more.")
+                }
                 Section("Interaction") {
                     LabeledContent("Hover to open") {
                         Slider(value: $store.value.hoverDelay, in: 0.15...1, step: 0.05)

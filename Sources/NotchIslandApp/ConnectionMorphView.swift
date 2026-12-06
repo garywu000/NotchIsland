@@ -51,12 +51,9 @@ struct ConnectionMorphView: View {
                             size: tight ? max(12, min(17, compactWing - 5)) : 20, cornerRadius: tight ? 4 : 5)
                     .morph(visible: !connecting, reduceMotion: reduceMotion)
                     .animation(incoming(!connecting), value: connecting)
-                Image(systemName: Self.validSymbol(device?.symbol))
-                    .font(.system(size: 21, weight: .regular))
-                    .foregroundStyle(.white)
-                    .rotationEffect(.degrees(connecting || reduceMotion ? 0 : -24))
-                    .morph(visible: connecting, reduceMotion: reduceMotion)
-                    .animation(incoming(connecting), value: connecting)
+                AirPodsGlyph(symbol: Self.validSymbol(device?.symbol), arrived: connecting)
+                    .animation(reduceMotion ? .easeOut(duration: 0.18)
+                               : connecting ? .spring(response: 0.55, dampingFraction: 0.74) : .easeOut(duration: 0.24), value: connecting)
             }
             .frame(width: wing)
 
@@ -92,20 +89,7 @@ struct ConnectionMorphView: View {
     }
 
     private var ring: some View {
-        ZStack {
-            Circle().stroke(ringColor.opacity(0.25), lineWidth: 3)
-            Circle()
-                .trim(from: 0, to: fill)
-                .stroke(ringColor, style: StrokeStyle(lineWidth: 3, lineCap: .round))
-                .rotationEffect(.degrees(-90))
-            if let battery = device?.battery {
-                Text("\(min(100, max(0, battery)))")
-                    .font(.system(size: 8, weight: .semibold, design: .rounded))
-                    .monospacedDigit()
-                    .foregroundStyle(.white.opacity(0.9))
-            }
-        }
-        .frame(width: 21, height: 21)
+        BatteryRing(percent: device?.battery, fill: fill, color: ringColor)
     }
 
     /// The ring starts empty and fills once the island has (nearly) settled, like the iPhone.

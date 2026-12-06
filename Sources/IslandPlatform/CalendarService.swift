@@ -9,6 +9,8 @@ public final class CalendarService {
     public var updates: AsyncStream<CalendarEventInfo?> { stream.stream }
     public private(set) var inProgressMeeting: CalendarEventInfo?
     public private(set) var upcomingMeeting: CalendarEventInfo?
+    /// Today's timed events that haven't ended yet, soonest first (the Simple layout's Calendar widget).
+    public private(set) var todaysEvents: [CalendarEventInfo] = []
     private var observer: NSObjectProtocol?
     private var timer: Timer?
     public var watchedCalendarIDs: Set<String>? { didSet { refresh() } }
@@ -77,6 +79,7 @@ public final class CalendarService {
         observer = nil
         inProgressMeeting = nil
         upcomingMeeting = nil
+        todaysEvents = []
     }
 
     isolated deinit { stop(); stream.continuation.finish() }
@@ -86,6 +89,7 @@ public final class CalendarService {
         inProgressMeeting = nil
         upcomingMeeting = nil
         dismissedMeeting = nil
+        todaysEvents = []
         guard EKEventStore.authorizationStatus(for: .event) == .fullAccess else {
             stream.continuation.yield(nil)
             return
@@ -111,6 +115,7 @@ public final class CalendarService {
                                      calendarColor: color,
                                      joinURL: Self.joinURL(url: event.url, location: event.location, notes: event.notes), notes: event.notes)
         }
+        todaysEvents = infos.filter { $0.end > now && $0.start < endOfToday }
         inProgressMeeting = infos.first { $0.start <= now && $0.end > now && $0.joinURL != nil }
         upcomingMeeting = infos.first { $0.start > now && $0.joinURL != nil }
         // Any timed event, from an hour before until it ends; nothing otherwise (user, 2026-11-30).

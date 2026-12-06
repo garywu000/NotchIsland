@@ -26,37 +26,11 @@ struct DeviceConnectedView: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            Image(systemName: validSymbol)
-                .font(.system(size: 21, weight: .regular))
-                .foregroundStyle(.white)
-                // Swings in from slightly below and turned, like the iPhone's AirPods render settling.
-                .scaleEffect(arrived ? 1 : 0.55)
-                .rotationEffect(.degrees(arrived ? 0 : -28))
-                .offset(y: arrived ? 0 : 5)
-                .opacity(arrived ? 1 : 0)
+            AirPodsGlyph(symbol: validSymbol, arrived: arrived)
                 .frame(width: wing)
             Color.clear.frame(width: notchWidth)
-            ZStack {
-                Circle().stroke(ringColor.opacity(0.25), lineWidth: 3)
-                Circle()
-                    .trim(from: 0, to: fill)
-                    .stroke(ringColor, style: StrokeStyle(lineWidth: 3, lineCap: .round))
-                    .rotationEffect(.degrees(-90))
-                if let batteryPercent {
-                    Text("\(min(100, max(0, batteryPercent)))")
-                        .font(.system(size: 8, weight: .semibold, design: .rounded))
-                        .monospacedDigit()
-                        .foregroundStyle(.white.opacity(0.9))
-                        .opacity(arrived ? 1 : 0)
-                } else {
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 9, weight: .bold))
-                        .foregroundStyle(.white.opacity(0.65))
-                        .opacity(arrived ? 1 : 0)
-                }
-            }
-            .frame(width: 21, height: 21)
-            .frame(width: wing)
+            BatteryRing(percent: batteryPercent, fill: fill, color: ringColor, showsMark: arrived)
+                .frame(width: wing)
         }
         .frame(maxHeight: .infinity)
         .accessibilityElement(children: .ignore)
@@ -67,8 +41,57 @@ struct DeviceConnectedView: View {
         }
         .onAppear {
             if reduceMotion { arrived = true; fill = level; return }
-            withAnimation(.spring(response: 0.42, dampingFraction: 0.88).delay(0.04)) { arrived = true }
-            withAnimation(.easeOut(duration: 0.85).delay(0.22)) { fill = level }
+            // The device turns to face you with a little settle (as on iPhone), then the ring sweeps to the level.
+            withAnimation(.spring(response: 0.55, dampingFraction: 0.74).delay(0.05)) { arrived = true }
+            withAnimation(.timingCurve(0.3, 0, 0.2, 1, duration: 0.9).delay(0.28)) { fill = level }
         }
+    }
+}
+
+/// The connected device as on iPhone: a bright, softly shaded render that turns in 3D to face you as it arrives.
+struct AirPodsGlyph: View {
+    let symbol: String
+    let arrived: Bool
+    var size: CGFloat = 23
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.system(size: size, weight: .regular))
+            .symbolRenderingMode(.hierarchical)
+            // White plastic under a studio light: bright on top, a touch of silver underneath, a faint bloom.
+            .foregroundStyle(LinearGradient(colors: [.white, Color(white: 0.80)], startPoint: .top, endPoint: .bottom))
+            .shadow(color: .white.opacity(0.22), radius: 2.5)
+            .rotation3DEffect(.degrees(arrived || reduceMotion ? 0 : 72), axis: (x: 0, y: 1, z: 0), perspective: 0.55)
+            .rotationEffect(.degrees(arrived || reduceMotion ? 0 : -10))
+            .scaleEffect(arrived ? 1 : (reduceMotion ? 0.95 : 0.6))
+            .blur(radius: arrived || reduceMotion ? 0 : 3)
+            .opacity(arrived ? 1 : 0)
+    }
+}
+
+/// iPhone-style battery ring: a thick ring on a dark track, no number inside (VoiceOver reads the level).
+struct BatteryRing: View {
+    let percent: Int?
+    let fill: CGFloat
+    let color: Color
+    var showsMark = true
+
+    var body: some View {
+        ZStack {
+            Circle().stroke(.white.opacity(0.16), lineWidth: 3.4)
+            Circle()
+                .trim(from: 0, to: fill)
+                .stroke(color, style: StrokeStyle(lineWidth: 3.4, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+                .shadow(color: color.opacity(0.45), radius: 2)
+            if percent == nil {
+                Image(systemName: "checkmark")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(.white.opacity(0.65))
+                    .opacity(showsMark ? 1 : 0)
+            }
+        }
+        .frame(width: 22, height: 22)
     }
 }

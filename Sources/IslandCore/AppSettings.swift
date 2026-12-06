@@ -60,6 +60,11 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public var cameraNotesStayOpen = true
     public var perAppVolumeEnabled = true
     public var rememberAppLevels = false
+    /// Simple layout: opening the island shows one card, the player on the left and two chosen widgets on the right,
+    /// instead of the tabbed Now view.
+    public var simpleLayout = false
+    public var simpleTopWidget: SimpleWidget = .calendar
+    public var simpleBottomWidget: SimpleWidget = .agents
 
     public init() {}
 
@@ -69,6 +74,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
         case updateChecksEnabled, announcedUpdateVersion
         case dropActions, dropGridEnabled, trashOnDropGrid, didAddTrashTile, folderWatches
         case cameraNotesConfig, cameraNotesAutoPromoteInMeetings, cameraNotesStayOpen, perAppVolumeEnabled, rememberAppLevels
+        case simpleLayout, simpleTopWidget, simpleBottomWidget
         case privacyIndicatorEnabled, quickControls, focusShortcutName, keepAwakeDefaultMinutes
         case version, hoverDelay, disabledPopups, nowPlayingEnabled, onboardingCompleted, externalPillEnabled
         case clipboardEnabled, clipboardLimit, clipboardPersistHistory, clipboardPasteDirectly, clipboardExcludedBundleIDs, activityAPIEnabled, screenshotsEnabled, screenshotTidyDays, screenshotsManaged, screenshotPreviousDefaults, meetingAlertMinutes, watchedCalendarIDs
@@ -129,6 +135,10 @@ public struct AppSettings: Codable, Sendable, Equatable {
         cameraNotesStayOpen = try c.decodeIfPresent(Bool.self, forKey: .cameraNotesStayOpen) ?? cameraNotesStayOpen
         perAppVolumeEnabled = try c.decodeIfPresent(Bool.self, forKey: .perAppVolumeEnabled) ?? perAppVolumeEnabled
         rememberAppLevels = try c.decodeIfPresent(Bool.self, forKey: .rememberAppLevels) ?? rememberAppLevels
+        simpleLayout = try c.decodeIfPresent(Bool.self, forKey: .simpleLayout) ?? simpleLayout
+        // try?: a widget added by a newer version must not make an older one throw away every setting.
+        simpleTopWidget = (try? c.decodeIfPresent(SimpleWidget.self, forKey: .simpleTopWidget)) ?? simpleTopWidget
+        simpleBottomWidget = (try? c.decodeIfPresent(SimpleWidget.self, forKey: .simpleBottomWidget)) ?? simpleBottomWidget
         clipboardLimit = min(100, max(10, clipboardLimit))
     }
 
@@ -188,6 +198,30 @@ extension AppSettings {
         guard action.kind == .trash else { return }
         for index in folderWatches.indices where folderWatches[index].actionID == action.id {
             folderWatches[index].enabled = false
+        }
+    }
+}
+
+/// What a slot on the right of the Simple layout shows.
+public enum SimpleWidget: String, Codable, CaseIterable, Sendable, Identifiable {
+    case calendar, agents, timer, battery, system
+    public var id: String { rawValue }
+    public var title: String {
+        switch self {
+        case .calendar: "Calendar"
+        case .agents: "Claude & Codex"
+        case .timer: "Timer"
+        case .battery: "Battery"
+        case .system: "CPU & Memory"
+        }
+    }
+    public var symbol: String {
+        switch self {
+        case .calendar: "calendar"
+        case .agents: "sparkle"
+        case .timer: "timer"
+        case .battery: "battery.75percent"
+        case .system: "cpu"
         }
     }
 }

@@ -241,6 +241,8 @@ private struct ExpandedView: View {
 
     private var hasTimer: Bool { controller.hub.center.activities[.timer] != nil }
     private var bluetoothShowing: Bool { controller.machine.currentTransient?.kind == .bluetooth }
+    /// The Simple layout replaces the tabbed Now view (other tabs, opened by a drag or a shortcut, stay as they are).
+    private var simple: Bool { controller.hub.settings.simpleLayout && tab == .now }
 
     var body: some View {
         let notchWidth = controller.geometry.notchRect.width
@@ -267,7 +269,13 @@ private struct ExpandedView: View {
             .foregroundStyle(.white.opacity(0.85))
             .padding(.horizontal, 22)
             .frame(height: controller.geometry.menuBarHeight)
-            .opacity(bluetoothShowing ? 0 : 1)
+            .opacity(bluetoothShowing || (simple && controller.machine.currentTransient != nil) ? 0 : 1)
+            .overlay {
+                if simple, let event = controller.machine.currentTransient, event.kind != .bluetooth {
+                    TransientBanner(event: event, controller: event.kind.acceptsClicks || event.kind == .volume ? controller : nil)
+                        .id(event.presentationID).transition(.opacity)
+                }
+            }
             .overlay {
                 if case let .bluetoothConnected(name, symbol, battery) = controller.machine.currentTransient {
                     DeviceConnectedView(name: name, symbol: symbol, batteryPercent: battery, notchWidth: notchWidth)
@@ -277,6 +285,8 @@ private struct ExpandedView: View {
             }
             .animation(.easeOut(duration: 0.18), value: bluetoothShowing)
 
+            // Simple layout: no tab row; pop-ups while open show over the header instead.
+            if !simple {
             HStack(spacing: 6) {
                 ForEach(controller.geometry.tabs, id: \.self) { t in
                     Button { controller.send(.selectTab(t)) } label: {
@@ -381,6 +391,7 @@ private struct ExpandedView: View {
                 }
             }
             .animation(.easeOut(duration: 0.18), value: controller.machine.currentTransient)
+            }
 
             tabContent
                 .id(tab)
@@ -423,7 +434,9 @@ private struct ExpandedView: View {
 
 extension ExpandedView {
     @ViewBuilder var tabContent: some View {
-        if tab == .now {
+        if simple {
+            SimpleLayoutView(controller: controller)
+        } else if tab == .now {
             let hub = controller.hub
             NowTabView(activities: hub.ordered, showCalendarConnect: hub.showCalendarConnect,
                        showTimerPresets: showTimerPresets, actions: NowTabActions(
