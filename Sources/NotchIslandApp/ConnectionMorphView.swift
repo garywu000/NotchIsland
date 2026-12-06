@@ -16,11 +16,14 @@ struct ConnectionMorphView: View {
     let device: Device?          // nil = Now Playing compact
     let compactWing: CGFloat     // Now Playing wing width on this menu bar
     let notchWidth: CGFloat
+    /// Microphone / camera / screen-recording dots beside the waveform, like the iPhone's orange dot.
+    var privacy: PrivacyUsage = .init()
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var fill: CGFloat = 0
 
     private var connecting: Bool { device != nil }
+    private var showsDots: Bool { !privacy.isEmpty }
     /// Crowded menu bar (wings under 28 pt): cover (16 pt) and waveform (14.5 pt) shrink so each keeps
     /// a ~2.5 pt margin inside its wing, mirroring each other (user request: symmetric, not cramped).
     private var tight: Bool { compactWing < 28 }
@@ -59,12 +62,17 @@ struct ConnectionMorphView: View {
 
             Color.clear.frame(width: notchWidth)   // the camera
 
-            // Trailing wing: waveform ⇄ battery ring
+            // Trailing wing: waveform ⇄ battery ring, with the privacy dots beside the waveform. The dots used to be
+            // left out here, so a call with music playing showed no microphone dot at all.
             ZStack {
-                WaveformView(isPlaying: info.isPlaying && !connecting, tint: tint,
-                             barWidth: tight ? 2.5 : 3, spacing: tight ? 1.5 : 2, maxHeight: tight ? 13 : 14)
-                    .morph(visible: !connecting, reduceMotion: reduceMotion)
-                    .animation(incoming(!connecting), value: connecting)
+                HStack(spacing: 3) {
+                    WaveformView(isPlaying: info.isPlaying && !connecting, tint: tint,
+                                 barWidth: tight || showsDots ? 2.5 : 3, spacing: tight || showsDots ? 1.5 : 2,
+                                 maxHeight: tight ? 13 : (showsDots ? 12 : 14))
+                    if showsDots { PrivacyDotsView(usage: privacy).fixedSize() }
+                }
+                .morph(visible: !connecting, reduceMotion: reduceMotion)
+                .animation(incoming(!connecting), value: connecting)
                 ring
                     .morph(visible: connecting, reduceMotion: reduceMotion)
                     .animation(incoming(connecting), value: connecting)

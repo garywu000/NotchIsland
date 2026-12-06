@@ -88,7 +88,8 @@ public enum AudioCapturePermissionState: Hashable, Sendable {
         else { suspendIfIdle() }
     }
     private func suspendIfIdle() {
-        guard timer != nil, !mixerVisible, taps.isEmpty, levels.isEmpty, !rememberLevels, !sample else { return }
+        // Nothing tapped and nothing to restore: stop polling, even with Remember App Levels on (Codex bug scan #9).
+        guard timer != nil, !mixerVisible, taps.isEmpty, levels.isEmpty, !sample else { return }
         stop()
     }
 

@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<!-- The DMG window's background (660 × 400 pt), in the product page's language: black, one studio light from the top,
+     the island at the top edge. Rendered by scripts/dmg/render-background.sh into background.tiff (1x + 2x).
+     Finder draws the Notch Island and Applications icons on top, at (170, 205) and (490, 205): keep in sync with
+     scripts/dmg/settings.py. -->
+<html><head><meta charset="utf-8"><style>
+  html, body { margin: 0; width: 660px; height: 400px; overflow: hidden; background: #000;
+    font-family: -apple-system, "SF Pro Display", "Helvetica Neue", sans-serif; color: #F5F5F7; }
+  .stage { position: absolute; inset: 0;
+    background: radial-gradient(520px 300px at 330px -40px, rgba(255,255,255,.10), transparent 70%),
+                radial-gradient(200px 90px at 330px 26px, rgba(10,132,255,.22), transparent 75%),
+                radial-gradient(150px 150px at 170px 205px, rgba(10,132,255,.16), transparent 72%); }
+  svg { position: absolute; inset: 0; }
+  .island { position: absolute; top: -1px; left: 226px; width: 208px; height: 37px; background: #000;
+    border: 1px solid rgba(255,255,255,.14); border-top: none; border-radius: 0 0 16px 16px; box-sizing: border-box;
+    display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 12.5px; font-weight: 600; }
+  .island i { width: 8px; height: 8px; border-radius: 50%; background: #30D158; box-shadow: 0 0 6px rgba(48,209,88,.8); }
+  .title { position: absolute; top: 60px; width: 100%; text-align: center; font-size: 21px; font-weight: 650; letter-spacing: -.015em; }
+  .sub { position: absolute; top: 91px; width: 100%; text-align: center; font-size: 12.5px; color: #98989D; }
+  .foot { position: absolute; bottom: 18px; width: 100%; text-align: center; font-size: 11px; color: #6E6E73; letter-spacing: .02em; }
+  .foot b { color: #A1A1A6; font-weight: 600; }
+</style></head><body><div class="stage">
+  <svg viewBox="0 0 660 400" aria-hidden="true">
+    <defs>
+      <linearGradient id="fade" gradientUnits="userSpaceOnUse" x1="262" y1="0" x2="398" y2="0">
+        <stop offset="0" stop-color="#0A84FF" stop-opacity="0"/><stop offset=".4" stop-color="#409CFF" stop-opacity=".85"/>
+        <stop offset="1" stop-color="#64D2FF"/></linearGradient>
+    </defs>
+    <g fill="none" stroke-linecap="round">
+      <circle cx="170" cy="205" r="78" stroke="rgba(64,156,255,.30)" stroke-width="1"/>
+      <circle cx="170" cy="205" r="98" stroke="rgba(64,156,255,.13)" stroke-width="1"/>
+      <circle cx="490" cy="205" r="78" stroke="rgba(255,255,255,.22)" stroke-width="1.2" stroke-dasharray="3 6"/>
+      <path d="M262 205 H394" stroke="url(#fade)" stroke-width="2.2"/>
+      <path d="M386 196 L398 205 L386 214" stroke="#64D2FF" stroke-width="2.2" stroke-linejoin="round"/>
+    </g>
+    <!-- Finder draws icon labels in dark text on picture backgrounds: give them a light plate. -->
+    <rect x="118" y="269" width="104" height="21" rx="10.5" fill="rgba(206,208,214,.9)"/>
+    <rect x="430" y="269" width="120" height="21" rx="10.5" fill="rgba(206,208,214,.9)"/>
+  </svg>
+  <div class="island"><i></i>Ready to install</div>
+  <div class="title">Drag Notch Island to Applications</div>
+  <div class="sub">Then open it from Applications or Spotlight.</div>
+  <div class="foot">Updates itself in one click · <b>garywu000.github.io/NotchIsland</b></div>
+</div></body></html>
