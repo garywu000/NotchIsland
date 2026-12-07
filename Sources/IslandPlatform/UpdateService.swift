@@ -30,8 +30,10 @@ public final class UpdateService {
     private static let readinessTimeout: TimeInterval = 45
 
     public private(set) var state: State = .idle
-    /// Called when a background check finds a version not announced before.
-    @ObservationIgnored public var onNewRelease: (@MainActor (AppRelease) -> Void)?
+    /// Called when a check finds a newer version: a background one, or Check for Updates (the second argument).
+    /// A manual check used to only show the button, so an update found that way waited hours for the next background
+    /// check before installing itself (a friend's report on 0.5.3).
+    @ObservationIgnored public var onNewRelease: (@MainActor (AppRelease, _ userInitiated: Bool) -> Void)?
     /// How often the background check runs: daily, or every 6 hours when updates install themselves.
     @ObservationIgnored public var automaticInterval: TimeInterval = 24 * 60 * 60
     /// Release hotkeys and save state right before the new copy opens; `resume` undoes it on failure.
@@ -130,7 +132,7 @@ public final class UpdateService {
             }
             guard let self else { return }
             self.state = result
-            if case let .available(release) = result, !userInitiated { self.onNewRelease?(release) }
+            if case let .available(release) = result { self.onNewRelease?(release, userInitiated) }
         }
         return true
     }

@@ -74,6 +74,10 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public var liveWaveform = true
     public var simpleTopWidget: SimpleWidget = .calendar
     public var simpleBottomWidget: SimpleWidget = .agents
+    /// Prototype: repeat macOS notification banners (and incoming calls) in the island. Off by default.
+    public var mirrorNotifications = false
+    /// Apps whose notifications are repeated (names or bundle IDs); empty means all. Calls always come through.
+    public var mirrorNotificationApps: [String] = []
 
     public init() {}
 
@@ -83,7 +87,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
         case updateChecksEnabled, announcedUpdateVersion, autoInstallUpdates, screenshotsDesktopRestored, desktopAccessNudged
         case dropActions, dropGridEnabled, trashOnDropGrid, didAddTrashTile, folderWatches
         case cameraNotesConfig, cameraNotesAutoPromoteInMeetings, cameraNotesStayOpen, perAppVolumeEnabled, rememberAppLevels
-        case simpleLayout, simpleTopWidget, simpleBottomWidget, liveWaveform
+        case simpleLayout, simpleTopWidget, simpleBottomWidget, liveWaveform, mirrorNotifications, mirrorNotificationApps
         case privacyIndicatorEnabled, quickControls, focusShortcutName, keepAwakeDefaultMinutes
         case version, hoverDelay, disabledPopups, nowPlayingEnabled, onboardingCompleted, externalPillEnabled
         case clipboardEnabled, clipboardLimit, clipboardPersistHistory, clipboardPasteDirectly, clipboardExcludedBundleIDs, activityAPIEnabled, screenshotsEnabled, screenshotTidyDays, screenshotsManaged, screenshotPreviousDefaults, meetingAlertMinutes, watchedCalendarIDs
@@ -149,6 +153,8 @@ public struct AppSettings: Codable, Sendable, Equatable {
         rememberAppLevels = try c.decodeIfPresent(Bool.self, forKey: .rememberAppLevels) ?? rememberAppLevels
         simpleLayout = try c.decodeIfPresent(Bool.self, forKey: .simpleLayout) ?? simpleLayout
         liveWaveform = try c.decodeIfPresent(Bool.self, forKey: .liveWaveform) ?? liveWaveform
+        mirrorNotifications = try c.decodeIfPresent(Bool.self, forKey: .mirrorNotifications) ?? mirrorNotifications
+        mirrorNotificationApps = try c.decodeIfPresent([String].self, forKey: .mirrorNotificationApps) ?? mirrorNotificationApps
         // try?: a widget added by a newer version must not make an older one throw away every setting.
         simpleTopWidget = (try? c.decodeIfPresent(SimpleWidget.self, forKey: .simpleTopWidget)) ?? simpleTopWidget
         simpleBottomWidget = (try? c.decodeIfPresent(SimpleWidget.self, forKey: .simpleBottomWidget)) ?? simpleBottomWidget
@@ -156,10 +162,15 @@ public struct AppSettings: Codable, Sendable, Equatable {
     }
 
     public func shows(_ kind: TransientKind) -> Bool {
-        (kind != .spaceSwitch || alertSpaceSwitch) && !disabledPopups.contains(kind.rawValue)
+        (kind != .spaceSwitch || alertSpaceSwitch) && (kind != .notification || mirrorNotifications) && !disabledPopups.contains(kind.rawValue)
     }
 
     public mutating func setPopup(_ kind: TransientKind, enabled: Bool) {
+        if kind == .notification {
+            mirrorNotifications = enabled
+            disabledPopups.remove(kind.rawValue)
+            return
+        }
         if kind == .spaceSwitch {
             alertSpaceSwitch = enabled
             disabledPopups.remove(kind.rawValue)

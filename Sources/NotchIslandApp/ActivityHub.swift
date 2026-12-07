@@ -153,6 +153,7 @@ final class ActivityHub {
     @ObservationIgnored let systemAlerts = SystemAlertMonitor()
     @ObservationIgnored let capsLock = CapsLockWatcher()
     @ObservationIgnored let copies = CopyWatcher()
+    @ObservationIgnored let notificationMirror = NotificationMirrorWatcher()
     @ObservationIgnored let spaces = SpaceSwitchWatcher()
     @ObservationIgnored var lastAlertPolicy: SystemAlertPolicy?
     /// Debug: forces the Focus state (`focus-sample:on|off`); nil follows the real Focus.
@@ -270,6 +271,7 @@ final class ActivityHub {
         for watcher in [power.events, bluetooth.events, inputSource.events, systemAlerts.events, capsLock.events] {
             listen(watcher) { hub, e in hub.island?.showTransient(e) }
         }
+        listen(notificationMirror.events) { hub, e in hub.island?.showTransient(e) }
         listen(copies.events) { hub, e in
             hub.clipboard.captureNow()   // record this copy now, before another one can replace it
             hub.island?.showTransient(e)
@@ -311,6 +313,7 @@ final class ActivityHub {
                 // Accessibility granted while running → Caps Lock starts working without a relaunch.
                 if !self.settings.disabledPopups.contains(TransientKind.capsLock.rawValue) { self.capsLock.start() }
                 if !self.settings.disabledPopups.contains(TransientKind.copied.rawValue) { self.copies.start() }
+                if self.settings.mirrorNotifications { self.notificationMirror.start() }
                 if CBManager.authorization == .allowedAlways { self.bluetooth.start() }
                 self.changed()
             }
@@ -339,7 +342,7 @@ final class ActivityHub {
         tasks.removeAll()
         nowPlaying?.stop()
         keys.stop(); power.stop(); bluetooth.stop(); inputSource.stop(); calendar.stop()
-        systemAlerts.stop(); capsLock.stop(); copies.stop(); spaces.stop()
+        systemAlerts.stop(); capsLock.stop(); copies.stop(); spaces.stop(); notificationMirror.stop()
         timerFinish?.cancel()
         tick?.invalidate()
     }

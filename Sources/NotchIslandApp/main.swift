@@ -41,12 +41,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self?.shortcut.stop()   // the new copy needs the exclusive hotkeys
         }
         hub.updates.resume = { [weak self] in self?.updateShortcut() }
-        hub.updates.onNewRelease = { [weak self] release in
+        hub.updates.onNewRelease = { [weak self] release, userInitiated in
             guard let self else { return }
             // Automatic: no announcement, it installs itself at the next quiet moment.
             if self.settings.value.autoInstallUpdates { self.hub.scheduleQuietInstall(); return }
-            // Each release is announced once in the island; Settings → About and the menu keep offering it.
-            guard self.settings.value.announcedUpdateVersion != release.version else { return }
+            // Each release is announced once in the island; Settings → About and the menu keep offering it. A manual
+            // check already shows it in Settings.
+            guard !userInitiated, self.settings.value.announcedUpdateVersion != release.version else { return }
             self.settings.value.announcedUpdateVersion = release.version
             self.hub.island?.showTransient(.notice(title: "Update \(release.version) available", symbol: "arrow.down.circle.fill"))
         }
