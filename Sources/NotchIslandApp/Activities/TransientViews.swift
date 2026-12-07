@@ -70,7 +70,7 @@ struct TransientBanner: View {
     private var bannerWidth: CGFloat {
         switch event.kind {
         case .volume, .brightness: 240
-        case .systemAlert: 420
+        case .systemAlert, .notification: 420
         case .capsLock, .spaceSwitch: 224
         case .copied: 132
         case .meeting: 360
@@ -108,6 +108,9 @@ enum TransientAnnouncement {
         case let .systemAlert(alert): return SystemAlertCopy.announcement(alert)
         case let .capsLock(on): return SystemAlertCopy.capsLock(on: on)
         case .copied: return "Copied"
+        case let .appNotification(note):
+            return [note.isCall ? "Call from \(note.title.isEmpty ? note.app : note.title)" : note.app,
+                    note.isCall ? "" : note.title, note.body].filter { !$0.isEmpty }.joined(separator: ", ")
         case let .spaceSwitch(index, _, label): return SystemAlertCopy.spaceAnnouncement(index: index, label: label)
         case let .volume(level, muted):
             if level < 0 { return "Volume unavailable" }
@@ -311,6 +314,8 @@ private struct TransientContentRow: View {
                 CapsLockRow(on: on, compact: compactBanner)
             case let .copied(sequence):
                 CopiedRow(sequence: sequence)
+            case let .appNotification(note):
+                NotificationRow(note: note, compact: compactBanner, hub: controller?.hub, onDismiss: onDismiss)
             case let .spaceSwitch(index, count, label):
                 SpaceSwitchRow(index: index, count: count, label: label, compact: compactBanner)
             case let .brightness(level):

@@ -108,6 +108,8 @@ public enum TransientEvent: Sendable, Equatable {
     case captureStarted(PrivacyStart)
     /// ⌘C copied something; the sequence replays the check when you copy again while it shows.
     case copied(sequence: Int)
+    /// A macOS notification banner repeated in the island (prototype, off by default).
+    case appNotification(MirroredNotification)
 
     public static func captureStarted(_ usage: PrivacyUsage) -> Self {
         .captureStarted(PrivacyStart(usage: usage, newlyStarted: PrivacyPresentation.activeDevices(usage)))
@@ -119,6 +121,7 @@ public enum TransientEvent: Sendable, Equatable {
         case .capsLock: .capsLock
         case .spaceSwitch: .spaceSwitch
         case .copied: .copied
+        case .appNotification: .notification
         case .volume: .volume; case .brightness: .brightness; case .charging: .charging
         case .fullyCharged, .notCharging, .notice: .charging   // 272 pt, 2.5 s, passive tier
         case .lowBattery: .lowBattery; case .bluetoothConnected: .bluetooth
@@ -130,7 +133,7 @@ public enum TransientEvent: Sendable, Equatable {
 
 public enum TransientKind: String, Sendable, CaseIterable {
     case volume, brightness, charging, lowBattery, bluetooth, inputSource, timerFinished, screenshot, meeting, activity, privacy
-    case systemAlert, capsLock, spaceSwitch, copied
+    case systemAlert, capsLock, spaceSwitch, copied, notification
 }
 
 // Design review decisions #3/#4 (shared so layout and views agree).
@@ -139,7 +142,7 @@ public extension TransientKind {
     var islandWidth: CGFloat {
         switch self {
         case .volume, .brightness, .inputSource, .capsLock, .spaceSwitch: 224
-        case .systemAlert: 420   // two lines + two pills + close without truncating (visual QA)
+        case .systemAlert, .notification: 420   // two lines + two pills + close without truncating (visual QA)
         case .meeting: 360
         case .bluetooth: 305                     // notch + 60 pt each side: iPhone-style AirPods bloom
         case .copied: 299                        // a small sideways bloom: check left, "Copied" right
@@ -151,17 +154,17 @@ public extension TransientKind {
     /// (like the iPhone) and only 6 pt down.
     /// Two-line pop-ups (privacy) get a 46 pt band so the row sits centred instead of pressed to the bottom.
     var extraHeight: CGFloat {
-        switch self { case .screenshot: 88; case .bluetooth, .copied: 6; case .privacy, .systemAlert: 46; default: 32 }
+        switch self { case .screenshot: 88; case .bluetooth, .copied: 6; case .privacy, .systemAlert, .notification: 46; default: 32 }
     }
     var bottomRadius: CGFloat { self == .bluetooth || self == .copied ? 14 : 22 }
     /// Interactive pop-ups receive clicks inside the island.
-    var acceptsClicks: Bool { [.timerFinished, .screenshot, .meeting, .activity, .privacy, .systemAlert].contains(self) }
-    var hasInteractiveControls: Bool { [.meeting, .privacy, .screenshot, .activity, .systemAlert].contains(self) }
+    var acceptsClicks: Bool { [.timerFinished, .screenshot, .meeting, .activity, .privacy, .systemAlert, .notification].contains(self) }
+    var hasInteractiveControls: Bool { [.meeting, .privacy, .screenshot, .activity, .systemAlert, .notification].contains(self) }
     /// Higher tiers are never cut short by lower ones while still showing.
     var tier: Int {
         switch self {
         case .timerFinished, .lowBattery, .meeting, .systemAlert: 3
-        case .volume, .brightness, .inputSource, .capsLock, .spaceSwitch, .screenshot, .activity, .privacy: 2
+        case .volume, .brightness, .inputSource, .capsLock, .spaceSwitch, .screenshot, .activity, .privacy, .notification: 2
         case .charging, .bluetooth: 1
         case .copied: 0   // a confirmation never cuts anything else short
         }

@@ -22,6 +22,8 @@ extension ActivityHub {
         if settings.alertThermal || settings.alertMemory || settings.alertStuckApp { systemAlerts.start() } else { systemAlerts.stop() }
         if settings.disabledPopups.contains(TransientKind.capsLock.rawValue) { capsLock.stop() } else { capsLock.start() }
         if settings.disabledPopups.contains(TransientKind.copied.rawValue) { copies.stop() } else { copies.start() }
+        notificationMirror.apps = settings.mirrorNotificationApps
+        if settings.mirrorNotifications { notificationMirror.start() } else { notificationMirror.stop() }
         spaces.labels = settings.spaceLabels
         if settings.alertSpaceSwitch { spaces.start() } else { spaces.stop() }
     }

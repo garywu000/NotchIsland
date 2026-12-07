@@ -1,0 +1,251 @@
+import AppKit
+import ApplicationServices
+import IslandCore
+
+/// Prototype: notices macOS notification banners as they appear and reports each one once, so the island can show it
+/// too. It reads the banner through Accessibility (the permission the island already has): the app name, title and
+/// body the banner itself shows, nothing from the notification database, and nothing is stored.
+///
+/// Cost: an Accessibility observer on the Notification Center process wakes it when a banner window appears; a light
+/// check every 1.5 s backs that up (macOS doesn't always send the event). Off unless Settings turns it on.
+@MainActor
+public final class NotificationMirrorWatcher {
+    private let stream = AsyncStream<TransientEvent>.makeStream()
+    public var events: AsyncStream<TransientEvent> { stream.stream }
+
+    /// Settings → apps to repeat (empty = all).
+    public var apps: [String] = []
+
+    private var observer: AXObserver?
+    private var observedPID: pid_t = 0
+    private var poll: Timer?
+    private var scanQueued = false
+    /// Banners already reported (by Accessibility id), so a banner that stays on screen is shown once.
+    private var seen: [String] = []
+    /// The live banner elements, so the island's buttons can press the real ones.
+    private var elements: [String: AXUIElement] = [:]
+    private var seeded = false
+    public private(set) var lastScanMicroseconds = 0
+    public private(set) var lastFound = 0
+    /// How many banners were repeated since launch (debug; no content kept).
+    public private(set) var reportedCount = 0
+    /// Debug: Accessibility events received, and the last few distinct shapes of Notification Center's windows
+    /// (roles, subroles and ids only — never any text), to see where a banner lives when one is missed.
+    public private(set) var eventCount = 0
+    public private(set) var shapes: [String] = []
+    public var tracing = false
+
+    public init() {}
+
+    public var isRunning: Bool { poll != nil }
+
+    public func start() {
+        guard poll == nil, AXIsProcessTrusted() else { return }
+        seeded = false
+        attach()
+        poll = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.queueScan() }
+        }
+        queueScan()
+    }
+
+    public func stop() {
+        poll?.invalidate(); poll = nil
+        if let observer { CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .defaultMode) }
+        observer = nil; observedPID = 0
+        elements.removeAll()
+    }
+
+    // MARK: Actions from the island
+
+    /// Opens the notification the way clicking the macOS banner does.
+    public func open(_ note: MirroredNotification) {
+        guard let element = elements[note.id] else { activateApp(note); return }
+        if let show = actionNames(element).first(where: { MirroredNotificationParser.actionName($0) == "Show" }) {
+            if AXUIElementPerformAction(element, show as CFString) == .success { return }
+        }
+        if AXUIElementPerformAction(element, kAXPressAction as CFString) != .success { activateApp(note) }
+    }
+
+    /// Presses one of the banner's own buttons (a call's Accept or Decline). Returns false if the banner is gone.
+    @discardableResult
+    public func perform(_ action: String, on note: MirroredNotification) -> Bool {
+        guard let element = elements[note.id] else { return false }
+        if actionNames(element).contains(action) {
+            return AXUIElementPerformAction(element, action as CFString) == .success
+        }
+        // Calls may draw Accept / Decline as buttons inside the banner instead of actions on it.
+        for button in descendants(of: element, role: kAXButtonRole as String, depth: 6)
+        where label(of: button) == MirroredNotificationParser.actionName(action) {
+            return AXUIElementPerformAction(button, kAXPressAction as CFString) == .success
+        }
+        return false
+    }
+
+    private func activateApp(_ note: MirroredNotification) {
+        let app = NSWorkspace.shared.runningApplications.first {
+            $0.bundleIdentifier == note.bundleID || $0.localizedName == note.app
+        }
+        app?.activate()
+    }
+
+    // MARK: Watching
+
+    private func ncPID() -> pid_t? {
+        NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.notificationcenterui").first?.processIdentifier
+    }
+
+    private func attach() {
+        guard let pid = ncPID(), pid != observedPID else { return }
+        if let observer { CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .defaultMode) }
+        observer = nil
+        var created: AXObserver?
+        let callback: AXObserverCallback = { _, _, _, refcon in
+            guard let refcon else { return }
+            let watcher = Unmanaged<NotificationMirrorWatcher>.fromOpaque(refcon).takeUnretainedValue()
+            MainActor.assumeIsolated { watcher.eventCount += 1; watcher.queueScan() }
+        }
+        guard AXObserverCreate(pid, callback, &created) == .success, let created else { return }
+        let app = AXUIElementCreateApplication(pid)
+        let me = Unmanaged.passUnretained(self).toOpaque()
+        for name in [kAXWindowCreatedNotification, kAXCreatedNotification, kAXLayoutChangedNotification] {
+            AXObserverAddNotification(created, app, name as CFString, me)
+        }
+        CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(created), .defaultMode)
+        observer = created
+        observedPID = pid
+    }
+
+    /// Several events arrive for one banner: scan once, a moment later, when its texts are filled in.
+    private func queueScan() {
+        guard !scanQueued, poll != nil else { return }
+        scanQueued = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.scanQueued = false
+                self.scan()
+            }
+        }
+    }
+
+    private func scan() {
+        guard AXIsProcessTrusted() else { return }
+        attach()   // Notification Center restarts now and then
+        guard let pid = ncPID() else { return }
+        let started = DispatchTime.now().uptimeNanoseconds
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.25)
+        var found: [(String, AXUIElement)] = []
+        for window in (attribute(app, kAXWindowsAttribute) as? [AXUIElement]) ?? [] {
+            // Banners live in an AXSystemDialog window too (macOS 26), so windows aren't skipped by subrole; only the
+            // open panel's history list is (see collect).
+            collect(window, depth: 0, into: &found)
+        }
+        lastScanMicroseconds = Int((DispatchTime.now().uptimeNanoseconds - started) / 1000)
+        if tracing { recordShape(app) }
+        lastFound = found.count
+        elements = Dictionary(found, uniquingKeysWith: { a, _ in a })
+        // A burst of unseen items at once is the Notification Center list opening, not new banners: note them only.
+        let firstScan = !seeded || found.filter { !seen.contains($0.0) }.count > 3
+        seeded = true
+        for (id, element) in found where !seen.contains(id) {
+            seen.append(id)
+            if seen.count > 200 { seen.removeFirst(seen.count - 200) }
+            // Banners already up when the watcher starts are old news.
+            guard !firstScan, let note = read(element, id: id),
+                  MirroredNotificationParser.allows(note, apps: apps) else { continue }
+            reportedCount += 1
+            stream.continuation.yield(.appNotification(note))
+        }
+    }
+
+    /// Finds notification items, skipping the widget area (calendar, weather…) without walking into it.
+    private func collect(_ element: AXUIElement, depth: Int, into found: inout [(String, AXUIElement)]) {
+        guard depth < 12, found.count < 12 else { return }
+        let id = attribute(element, kAXIdentifierAttribute) as? String
+        if id?.hasPrefix("widget") == true { return }
+        // The open Notification Center panel lists old notifications: those aren't new arrivals.
+        if MirroredNotificationParser.isHistoryList(subrole: attribute(element, kAXSubroleAttribute) as? String, identifier: id) { return }
+        if MirroredNotificationParser.isNotificationSubrole(attribute(element, kAXSubroleAttribute) as? String) {
+            found.append((id ?? fallbackID(element), element))
+            return
+        }
+        for child in (attribute(element, kAXChildrenAttribute) as? [AXUIElement]) ?? [] {
+            collect(child, depth: depth + 1, into: &found)
+        }
+    }
+
+    private func fallbackID(_ element: AXUIElement) -> String {
+        "desc:" + ((attribute(element, kAXDescriptionAttribute) as? String) ?? "\(CFHash(element))")
+    }
+
+    private func read(_ element: AXUIElement, id: String) -> MirroredNotification? {
+        var texts: [String: String] = [:]
+        for text in descendants(of: element, role: kAXStaticTextRole as String, depth: 6) {
+            guard let key = attribute(text, kAXIdentifierAttribute) as? String, texts[key] == nil,
+                  let value = attribute(text, kAXValueAttribute) as? String else { continue }
+            texts[key] = value
+        }
+        var actions = actionNames(element)
+        // Buttons inside the banner (a call's Accept / Decline) count as its actions too.
+        for button in descendants(of: element, role: kAXButtonRole as String, depth: 6) {
+            if let name = label(of: button), MirroredNotificationParser.isAccept(name) || MirroredNotificationParser.isDecline(name) {
+                actions.append(name)
+            }
+        }
+        guard var note = MirroredNotificationParser.parse(id: id, description: attribute(element, kAXDescriptionAttribute) as? String,
+                                                          texts: texts, actions: actions) else { return nil }
+        note.bundleID = NSWorkspace.shared.runningApplications.first { $0.localizedName == note.app }?.bundleIdentifier
+        return note
+    }
+
+    private func recordShape(_ app: AXUIElement) {
+        var lines: [String] = ["\(Date().formatted(date: .omitted, time: .standard)) events=\(eventCount)"]
+        func walk(_ e: AXUIElement, _ depth: Int) {
+            guard depth < 16, lines.count < 300 else { return }
+            let role = attribute(e, kAXRoleAttribute) as? String ?? "?"
+            let sub = attribute(e, kAXSubroleAttribute) as? String ?? ""
+            let id = attribute(e, kAXIdentifierAttribute) as? String ?? ""
+            let acts = actionNames(e).count
+            lines.append(String(repeating: " ", count: depth) + "\(role) \(sub) id=\(id.prefix(48)) acts=\(acts)")
+            for child in (attribute(e, kAXChildrenAttribute) as? [AXUIElement]) ?? [] { walk(child, depth + 1) }
+        }
+        for window in (attribute(app, kAXWindowsAttribute) as? [AXUIElement]) ?? [] { walk(window, 0) }
+        let shape = lines.dropFirst().joined(separator: "\n")
+        if shapes.last.map({ $0.split(separator: "\n").dropFirst().joined(separator: "\n") }) != shape {
+            shapes.append(lines.joined(separator: "\n"))
+            if shapes.count > 6 { shapes.removeFirst() }
+        }
+    }
+
+    // MARK: Accessibility helpers
+
+    private func attribute(_ element: AXUIElement, _ name: String) -> AnyObject? {
+        var value: AnyObject?
+        return AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success ? value : nil
+    }
+
+    private func actionNames(_ element: AXUIElement) -> [String] {
+        var names: CFArray?
+        guard AXUIElementCopyActionNames(element, &names) == .success else { return [] }
+        return (names as? [String]) ?? []
+    }
+
+    private func label(of element: AXUIElement) -> String? {
+        for name in [kAXTitleAttribute, kAXDescriptionAttribute] {
+            if let s = attribute(element, name) as? String, !s.isEmpty { return s }
+        }
+        return nil
+    }
+
+    private func descendants(of element: AXUIElement, role: String, depth: Int) -> [AXUIElement] {
+        guard depth > 0 else { return [] }
+        var out: [AXUIElement] = []
+        for child in (attribute(element, kAXChildrenAttribute) as? [AXUIElement]) ?? [] {
+            if (attribute(child, kAXRoleAttribute) as? String) == role { out.append(child) }
+            out += descendants(of: child, role: role, depth: depth - 1)
+        }
+        return out
+    }
+}

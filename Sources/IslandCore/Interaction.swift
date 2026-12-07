@@ -36,7 +36,16 @@ public extension TransientKind {
         case .meeting: 10
         case .activity: 4
         case .privacy: 3
+        case .notification: 6
         }
+    }
+}
+
+public extension TransientEvent {
+    /// How long this pop-up stays: its kind's time, except a ringing call, which stays about as long as it rings.
+    var duration: TimeInterval {
+        if case let .appNotification(note) = self, note.isCall { return 30 }
+        return TransientKind.duration(for: kind)
     }
 }
 
@@ -289,7 +298,7 @@ public struct IslandStateMachine: Sendable {
             currentTransient = event
             if transientHovered && event.kind.acceptsClicks { return effects }
             transientHovered = false
-            return effects + schedule(.transientExpire, after: TransientKind.duration(for: event.kind))
+            return effects + schedule(.transientExpire, after: event.duration)
         case let .bluetoothBatteryUpdated(name, symbol, percent):
             guard (0...100).contains(percent) else { return [] }
             let updated = TransientEvent.bluetoothConnected(name: name, symbol: symbol, batteryPercent: percent)

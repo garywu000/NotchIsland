@@ -103,8 +103,10 @@ struct AcceptanceTransientTests {
         let m = makeMachine()
         #expect(m.currentTransient == nil)
 
-        // M9a adds systemAlert, capsLock and spaceSwitch; the ⌘C confirmation adds copied.
-        #expect(TransientKind.allCases.count == 15)
+        // M9a adds systemAlert, capsLock and spaceSwitch; the ⌘C confirmation adds copied;
+        // mirrored notifications add notification.
+        #expect(TransientKind.allCases.count == 16)
+        expectApprox(TransientKind.duration(for: .notification), 6.0)
         expectApprox(TransientKind.duration(for: .volume), 1.5)
         expectApprox(TransientKind.duration(for: .brightness), 1.5)
         expectApprox(TransientKind.duration(for: .charging), 2.5)

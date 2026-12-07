@@ -81,6 +81,7 @@ struct SettingsView: View {
     @State private var availableShortcuts: [String] = []
     @State private var showShortcutGuide = false
     @State private var focusAuth = INFocusStatusCenter.default.authorizationStatus
+    @State private var mirrorAppsText: String?
     @State private var showSpaceLabels = false
 
     init(store: SettingsStore, hub: ActivityHub, router: SettingsRouter? = nil) {
@@ -190,7 +191,7 @@ struct SettingsView: View {
                 }
                 Section("Pop-ups") {
                     // Health alerts have their own section; the desktop switch is opt-in below.
-                    ForEach(TransientKind.allCases.filter { ![.systemAlert, .spaceSwitch, .capsLock, .copied, .volume, .brightness].contains($0) }, id: \.self) { kind in
+                    ForEach(TransientKind.allCases.filter { ![.systemAlert, .spaceSwitch, .capsLock, .copied, .volume, .brightness, .notification].contains($0) }, id: \.self) { kind in
                         Toggle(label(kind), isOn: Binding(
                             get: { store.value.shows(kind) },
                             set: { store.value.setPopup(kind, enabled: $0) }))
@@ -237,6 +238,25 @@ struct SettingsView: View {
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     .sheet(isPresented: $showSpaceLabels) { SpaceLabelsSheet(store: store, desktops: hub.spaces.desktops()) }
+                    VStack(alignment: .leading, spacing: 4) {
+                        Toggle("Notifications and calls (preview)", isOn: Binding(
+                            get: { axTrusted && store.value.mirrorNotifications },
+                            set: { store.value.mirrorNotifications = $0 }))
+                            .disabled(!axTrusted)
+                        if store.value.mirrorNotifications {
+                            TextField("Only these apps (e.g. WeChat, Messages) — empty for all",
+                                      text: Binding(get: { mirrorAppsText ?? store.value.mirrorNotificationApps.joined(separator: ", ") },
+                                                    set: {
+                                                        mirrorAppsText = $0   // keep what's typed, commas included
+                                                        store.value.mirrorNotificationApps = $0.split(separator: ",")
+                                                            .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+                                                    }))
+                                .textFieldStyle(.roundedBorder).controlSize(.small)
+                        }
+                        Text("Repeats new notification banners in the island, and incoming calls with Accept and Decline. The macOS banner still shows; apps set to no banners can't be repeated.")
+                            .font(.caption).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                     Text("Turn off volume or brightness to use the original macOS controls and HUD.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
@@ -682,7 +702,7 @@ struct SettingsView: View {
         let build = bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "—"
         return Section("About") {
             LabeledContent(name, value: "Version \(version) (build \(build))")
-            UpdateRow(updates: hub.updates)
+            UpdateRow(updates: hub.updates, installsItself: store.value.autoInstallUpdates)
             Toggle("Check for updates automatically", isOn: $store.value.updateChecksEnabled)
             Toggle("Install updates automatically", isOn: $store.value.autoInstallUpdates)
                 .disabled(!store.value.updateChecksEnabled)
@@ -987,6 +1007,7 @@ struct SettingsView: View {
         case .meeting: "Meeting starting"
         case .activity: "Script and agent activity"
         case .privacy: "Microphone and camera"
+        case .notification: "Notifications and calls"
         }
     }
 
@@ -1072,6 +1093,7 @@ private struct SpaceLabelsSheet: View {
 /// Settings → About: the update status and a one-click Update Now.
 private struct UpdateRow: View {
     let updates: UpdateService
+    let installsItself: Bool
 
     var body: some View {
         switch updates.state {
@@ -1096,7 +1118,10 @@ private struct UpdateRow: View {
                     Button("Update Now") { updates.install() }
                         .buttonStyle(.borderedProminent)
                 }
-                Text("Downloads the new version, replaces this one and reopens. Takes a few seconds.")
+                Text(installsItself
+                     ? "Installs itself the next time you step away from your Mac for a couple of minutes, or click Update Now (takes a few seconds)."
+                     : "Downloads the new version, replaces this one and reopens. Takes a few seconds.")
+                    .fixedSize(horizontal: false, vertical: true)
                     .font(.caption).foregroundStyle(.secondary)
             }
         case let .downloading(release, fraction):

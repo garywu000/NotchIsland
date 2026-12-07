@@ -272,6 +272,17 @@ final class DebugBridge {
             renderOnboarding()
         case "render-alerts":   // off-screen: ~/Library/Caches/NotchIsland/render-alerts-<n>.png
             renderAlerts()
+        case "render-notifications":   // off-screen, made-up text: ~/Library/Caches/NotchIsland/render-notifications-<n>.png
+            renderAlerts(prefix: "render-notifications", only: [
+                ("message", .appNotification(MirroredNotification(id: "1", app: "Messages", bundleID: "com.apple.MobileSMS",
+                    title: "Sample Contact", body: "Are we still on for 7? I booked the table by the window."))),
+                ("app-only", .appNotification(MirroredNotification(id: "2", app: "Reminders", bundleID: "com.apple.reminders",
+                    title: "", body: "Water the plants"))),
+                ("call", .appNotification(MirroredNotification(id: "3", app: "FaceTime", bundleID: "com.apple.FaceTime",
+                    title: "Sample Contact", body: "FaceTime Video", actions: ["Decline", "Accept"]))),
+                ("unknown-app", .appNotification(MirroredNotification(id: "4", app: "Some Long App Name", title: "A rather long title that will not fit",
+                    body: "And a body that goes on for quite a while so it has to be cut off somewhere"))),
+            ])
         case "transient":   // e.g. transient:volume:0.6, transient:charging, transient:bluetooth …
             let v = parts.count > 2 ? Double(parts[2]) ?? 0.6 : 0.6
             let event: TransientEvent? = switch parts.dropFirst().first {
@@ -304,6 +315,26 @@ final class DebugBridge {
                 if let url = components.url { island.hub.activityAPI.handle(url) }
             }
         case "screenshot-sample": island.hub.screenshots.addSample()
+        case "notification-sample":   // a made-up message, for screenshots of the mirrored pop-up
+            island.showTransient(.appNotification(MirroredNotification(id: UUID().uuidString, app: "Messages",
+                bundleID: "com.apple.MobileSMS", title: "Sample Contact", body: "Are we still on for 7? I booked the table.")))
+        case "call-sample":
+            island.showTransient(.appNotification(MirroredNotification(id: UUID().uuidString, app: "FaceTime",
+                bundleID: "com.apple.FaceTime", title: "Sample Contact", body: "FaceTime Audio", actions: ["Decline", "Accept"])))
+        case "mirror":   // mirror:on | mirror:off — the Settings switch
+            island.hub.settingsStore?.value.mirrorNotifications = parts.dropFirst().first == "on"
+        case "notification-trace":   // notification-trace:on | :dump (structure only, no text)
+            let m = island.hub.notificationMirror
+            if parts.dropFirst().first == "on" { m.tracing = true }
+            else {
+                let url = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+                    .appendingPathComponent("NotchIsland/notification-trace.txt")
+                try? m.shapes.joined(separator: "\n\n=====\n").write(to: url, atomically: true, encoding: .utf8)
+            }
+        case "notification-state":
+            let m = island.hub.notificationMirror
+            UserDefaults.standard.set("running=\(m.isRunning) enabled=\(island.hub.settings.mirrorNotifications) lastScanUs=\(m.lastScanMicroseconds) onScreen=\(m.lastFound) reported=\(m.reportedCount)",
+                                      forKey: "LastNotificationState")
         case "meeting-sample":
             island.showTransient(.meetingStarting(CalendarEventInfo(id: "sample", title: "Sample meeting",
                 start: .now.addingTimeInterval(120), end: .now.addingTimeInterval(1800),
@@ -593,8 +624,8 @@ final class DebugBridge {
         }
     }
 
-    private func renderAlerts() {
-        let events: [(String, TransientEvent)] = ["thermal", "thermal-app", "thermal-critical", "memory", "memory-critical",
+    private func renderAlerts(prefix: String = "render-alerts", only: [(String, TransientEvent)]? = nil) {
+        let events: [(String, TransientEvent)] = only ?? ["thermal", "thermal-app", "thermal-critical", "memory", "memory-critical",
                                                   "memory-front", "stuck", "stuck-long"].compactMap { name in Self.sampleAlert(name).map { (name, $0) } }
             + [("caps-on", .capsLock(on: true)), ("caps-off", .capsLock(on: false)),
                ("space", .spaceSwitch(index: 2, count: 4, label: nil)), ("space-label", .spaceSwitch(index: 3, count: 4, label: "Coding")),
@@ -627,7 +658,7 @@ final class DebugBridge {
             renderer.scale = 2
             guard let image = renderer.nsImage, let tiff = image.tiffRepresentation,
                   let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) else { continue }
-            try? png.write(to: dir.appendingPathComponent("render-alerts-\(index + 1).png"))
+            try? png.write(to: dir.appendingPathComponent("\(prefix)-\(index + 1).png"))
         }
     }
 
