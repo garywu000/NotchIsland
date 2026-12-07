@@ -171,6 +171,9 @@ struct ScreenshotStripView: View {
         .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: scrollEdges)
         .frame(maxWidth: .infinity)
         .frame(height: 58)
+        // More screenshots than fit: sideways swipes here scroll through them instead of changing tabs.
+        .background(TabScrollRegion(regions: controller.scrollRegions, tab: .shelf, id: "screenshots",
+                                    axis: scrollEdges.canScrollLeading || showTrailingFade ? .horizontal : nil))
     }
 
     // MARK: Selection

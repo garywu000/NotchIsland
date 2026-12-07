@@ -252,7 +252,9 @@ struct ShelfView: View {
         .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: scrollEdges)
         .frame(maxWidth: .infinity)
         .frame(height: 90)
-        .background(TabScrollRegion(regions: controller.scrollRegions, tab: .shelf))
+        // Sideways swipes scroll the files only when there are more than fit; otherwise they change tabs.
+        .background(TabScrollRegion(regions: controller.scrollRegions, tab: .shelf, id: "files",
+                                    axis: scrollEdges.canScrollLeading || showTrailingFade ? .horizontal : nil))
     }
 
     private func handleTileClick(item: ShelfItem, modifiers: NSEvent.ModifierFlags) {
@@ -668,25 +670,53 @@ private final class RemoveHitNSView: NSView {
     }
 }
 
-/// Reports the actual tile viewport in window coordinates without intercepting input.
+/// Which way a scrollable area inside the island scrolls on its own.
+enum ScrollAxis: Sendable { case vertical, horizontal }
+
+/// Scrollable areas inside the island, in window coordinates, without intercepting input. A two-finger swipe over
+/// one goes to it only along its own axis; across it the swipe still belongs to the island (switch tabs, close).
+/// Before, the Menu Bar tab claimed every swipe, so swiping right into it left no way back, and the screenshot
+/// strip claimed none, so swiping through screenshots changed tabs instead (friend's report).
 @MainActor
 final class TabScrollRegions {
     private let views = NSMapTable<NSString, NSView>.strongToWeakObjects()
+    private var axes: [String: ScrollAxis] = [:]
 
-    func register(_ view: NSView, tab: ExpandedTab) { views.setObject(view, forKey: tab.rawValue as NSString) }
+    /// A nil axis means the area has nothing to scroll right now, so it claims no swipes.
+    func register(_ view: NSView, tab: ExpandedTab, id: String = "", axis: ScrollAxis?) {
+        let key = "\(tab.rawValue)#\(id)"
+        views.setObject(view, forKey: key as NSString)
+        axes[key] = axis
+    }
 
-    func handles(_ presentation: IslandPresentation, location: CGPoint, window: NSWindow?) -> Bool {
-        guard case let .expanded(_, tab) = presentation else { return false }
-        if [.menuBar, .notes, .audio].contains(tab) { return true }
-        guard let window, let view = views.object(forKey: tab.rawValue as NSString), view.window === window else { return false }
-        return view.bounds.contains(view.convert(location, from: nil))
+    /// Centre of a registered area in window coordinates (debug bridge: aim a simulated swipe at it).
+    func center(tab: ExpandedTab, id: String) -> CGPoint? {
+        guard let view = views.object(forKey: "\(tab.rawValue)#\(id)" as NSString), view.window != nil else { return nil }
+        return view.convert(CGPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil)
+    }
+
+    /// The axis the content under the pointer scrolls by itself, or nil when the island owns every swipe there.
+    func axis(_ presentation: IslandPresentation, location: CGPoint, window: NSWindow?) -> ScrollAxis? {
+        guard case let .expanded(_, tab) = presentation else { return nil }
+        var found: ScrollAxis?
+        for (key, axis) in axes where key.hasPrefix("\(tab.rawValue)#") {
+            guard let window, let view = views.object(forKey: key as NSString), view.window === window,
+                  view.bounds.contains(view.convert(location, from: nil)) else { continue }
+            if axis == .horizontal { return .horizontal }   // a sideways strip inside a list wins where it is
+            found = axis
+        }
+        // These tabs are long lists or text from top to bottom.
+        if found == nil, [.menuBar, .notes, .audio].contains(tab) { return .vertical }
+        return found
     }
 }
 
 struct TabScrollRegion: NSViewRepresentable {
     let regions: TabScrollRegions
     let tab: ExpandedTab
+    var id: String = ""
+    var axis: ScrollAxis? = .vertical
 
     func makeNSView(context: Context) -> NSView { PassThroughAnchorView() }
-    func updateNSView(_ view: NSView, context: Context) { regions.register(view, tab: tab) }
+    func updateNSView(_ view: NSView, context: Context) { regions.register(view, tab: tab, id: id, axis: axis) }
 }

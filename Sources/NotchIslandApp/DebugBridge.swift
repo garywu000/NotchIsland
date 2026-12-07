@@ -309,6 +309,23 @@ final class DebugBridge {
                 start: .now.addingTimeInterval(120), end: .now.addingTimeInterval(1800),
                 calendarColor: RGB(r: 0.3, g: 0.8, b: 0.4), joinURL: URL(string: "https://zoom.us/j/1234567890"))))
         case "tab": if let t = parts.dropFirst().first.flatMap(ExpandedTab.init(rawValue:)) { island.openTab(t) }
+        case "swipe":   // swipe <dx> <dy> [screenshots|files]: a simulated two-finger swipe through the real routing
+            guard parts.count >= 3, let dx = Double(parts[1]), let dy = Double(parts[2]) else { break }
+            let size = island.panel.frame.size
+            var at = CGPoint(x: size.width / 2, y: size.height - 150)   // middle of the open card's content
+            if parts.count >= 4, let point = island.scrollRegions.center(tab: .shelf, id: parts[3]) { at = point }
+            let steps = 8
+            var taken = [island.routeScroll(dx: 0, dy: 0, phase: .began, location: at, onIsland: true)]
+            for _ in 0..<steps {
+                taken.append(island.routeScroll(dx: dx / Double(steps), dy: dy / Double(steps), phase: .changed, location: at, onIsland: true))
+            }
+            taken.append(island.routeScroll(dx: 0, dy: 0, phase: .ended, location: at, onIsland: true))
+            let axis = island.scrollRegions.axis(island.presentation, location: at, window: island.panel)
+            let target = parts.count >= 4 ? (island.scrollRegions.center(tab: .shelf, id: parts[3]) == nil ? " (\(parts[3]) not found)" : "") : ""
+            UserDefaults.standard.set("\(taken.contains(true) ? "island" : "content") axis=\(axis.map { "\($0)" } ?? "none")\(target)",
+                                      forKey: "LastSwipeOwner")
+        case "swipe-state":   // tab and card height, to compare a swiped tab with a clicked one
+            UserDefaults.standard.set("\(island.presentation) height=\(Int(island.machine.expandedHeight))", forKey: "LastSwipeState")
         case "backdrop-on": showBackdrop(true, white: 0.55)
         case "backdrop-off": showBackdrop(false)
         default: NSLog("NotchIsland debug: unknown command \(command)")

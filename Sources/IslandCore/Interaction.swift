@@ -89,6 +89,8 @@ public struct IslandStateMachine: Sendable {
 
     private let geometry: NotchGeometry
     private var config: InteractionConfig
+    /// Read-only, for the app's own swipe routing (it locks direction the same way the island does).
+    public var interactionConfig: InteractionConfig { config }
     private var disabledPopups: Set<String> = []
     private var runningTimers: Set<TimerID> = []
     private var dragPrevious: IslandPresentation?

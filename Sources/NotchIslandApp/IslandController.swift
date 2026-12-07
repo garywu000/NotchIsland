@@ -104,6 +104,9 @@ final class IslandController: TrayHost {
     @ObservationIgnored private var shelfDropSuppressed = false
     @ObservationIgnored private var dropIntakeID: UUID?
     let scrollRegions = TabScrollRegions()
+    /// Who a two-finger swipe belongs to: the island, a scrollable area inside it, or still undecided.
+    enum ScrollGesture { case released, owned, deciding(region: ScrollAxis, dx: CGFloat, dy: CGFloat) }
+    @ObservationIgnored var scrollGesture: ScrollGesture = .released
     @ObservationIgnored private(set) var shelfApproaches = 0
     @ObservationIgnored private(set) var shelfDragCallbacks = 0
 
@@ -599,13 +602,66 @@ final class IslandController: TrayHost {
         }
     }
 
-    /// Natural height of each tab's content, measured by the view.
-    @ObservationIgnored private var contentHeights: [ExpandedTab: CGFloat] = [:]
+    /// Natural height of each tab's content, measured by the view. Kept across launches: a tab measures itself
+    /// only once it's on screen (up to a second later), and the first visit used to open at the minimum height
+    /// and cut the content off until then (friend's report: "only shows the bottom half").
+    @ObservationIgnored private var contentHeights: [ExpandedTab: CGFloat] = IslandController.savedContentHeights()
+    private static let contentHeightsKey = "TabContentHeights"
+
+    private static func savedContentHeights() -> [ExpandedTab: CGFloat] {
+        let saved = UserDefaults.standard.dictionary(forKey: contentHeightsKey) as? [String: Double] ?? [:]
+        return Dictionary(uniqueKeysWithValues: saved.compactMap { key, value in
+            ExpandedTab(rawValue: key).flatMap { value.isFinite && value > 0 && value < 2000 ? ($0, CGFloat(value)) : nil }
+        })
+    }
 
     func contentHeightChanged(_ h: CGFloat, tab: ExpandedTab) {
         guard h > 0, abs((contentHeights[tab] ?? 0) - h) > 0.5 else { return }
         contentHeights[tab] = h
+        UserDefaults.standard.set(Dictionary(uniqueKeysWithValues: contentHeights.map { ($0.key.rawValue, Double($0.value)) }),
+                                  forKey: Self.contentHeightsKey)
         updateExpandedHeight()
+    }
+
+    /// Routes one two-finger scroll event: to the island (tab swipes, open/close), or left to the scrollable area
+    /// under the pointer. True when the island took it. The debug bridge drives this to check swipes.
+    @discardableResult
+    func routeScroll(dx: CGFloat, dy: CGFloat, phase: IslandCore.ScrollPhase, location: CGPoint, onIsland: Bool) -> Bool {
+        if phase == .began {
+            if onIsland {
+                let axis = scrollRegions.axis(presentation, location: location, window: panel)
+                scrollGesture = axis.map { .deciding(region: $0, dx: 0, dy: 0) } ?? .owned
+            } else {
+                scrollGesture = .released
+            }
+        }
+        let finished = phase == .ended || phase == .cancelled
+        defer { if finished { scrollGesture = .released } }
+        switch scrollGesture {
+        case .released:
+            return false
+        case .owned:
+            send(.scroll(dx: dx, dy: dy, phase: phase))
+            return true
+        case let .deciding(region, x, y):
+            // Over a scrollable area: let it see the start of the swipe until the direction is clear.
+            // Along its axis it keeps the swipe; across it, the island takes over (tabs, close).
+            let (ax, ay) = (x + dx, y + dy)
+            let lock = machine.interactionConfig.axisLockDistance, ratio = machine.interactionConfig.axisLockRatio
+            guard !finished, max(abs(ax), abs(ay)) >= lock else {
+                scrollGesture = .deciding(region: region, dx: ax, dy: ay)
+                return false
+            }
+            let axis: ScrollAxis? = abs(ax) >= ratio * abs(ay) ? .horizontal : abs(ay) >= ratio * abs(ax) ? .vertical : nil
+            guard let axis else {
+                scrollGesture = .deciding(region: region, dx: ax, dy: ay)
+                return false
+            }
+            if axis == region { scrollGesture = .released; return false }
+            scrollGesture = .owned
+            send(.scroll(dx: ax, dy: ay, phase: .began))
+            return true
+        }
     }
 
     /// Card height follows its measured content: header + tabs + grabber chrome (112 pt) + content,
@@ -614,6 +670,9 @@ final class IslandController: TrayHost {
     static let expandedContentBudget: CGFloat = 324
 
     private func updateExpandedHeight() {
+        // A tab never measured on this Mac: keep the card as it is until it reports (a moment later), rather than
+        // dropping to the minimum and cutting the content off.
+        guard machine.lastTab == .mirror || contentHeights[machine.lastTab] != nil else { return }
         let content = contentHeights[machine.lastTab] ?? 64
         // Simple layout: no tab row, so about 30 pt less chrome, and no 176 pt floor (it made a tall empty bottom).
         let simple = hub.settings.simpleLayout && machine.lastTab == .now
@@ -660,6 +719,7 @@ final class IslandController: TrayHost {
         let transientBefore = machine.currentTransient
         defer { announcePresented(machine.currentTransient, previously: transientBefore) }
         let before = machine.presentation
+        let lastTabBefore = machine.lastTab
         var next = machine
         let effects = next.send(input)
         if next.presentation != before {
@@ -704,7 +764,9 @@ final class IslandController: TrayHost {
            before != .expanded(.hover, .shelf), before != .expanded(.pinned, .shelf) {
             hub.shelf.refreshMissing()
         }
-        if case .selectTab = input { updateExpandedHeight() }
+        // A tab button or a two-finger swipe: the card takes the new tab's height either way. Swipes used to keep
+        // the old tab's height, cutting off Now after Clipboard until something else resized it (friend's report).
+        if case .selectTab = input { updateExpandedHeight() } else if machine.lastTab != lastTabBefore { updateExpandedHeight() }
         if case .filesDropped = input { updateExpandedHeight() }
         updateMouseHandling()
         if next.canPresentCaptureStart { hub.deliverPendingCapture() }
@@ -929,14 +991,8 @@ final class IslandController: TrayHost {
             let sign: CGFloat = e.isDirectionInvertedFromDevice ? 1 : -1   // dy > 0 = fingers moving down
             let consumed: Bool = MainActor.assumeIsolated {
                 guard let self else { return false }
-                if phase == .began {
-                    self.scrollOwned = e.window === self.panel && self.pointerOverIsland &&
-                        !self.scrollRegions.handles(self.presentation, location: e.locationInWindow, window: e.window)
-                }
-                guard self.scrollOwned else { return false }
-                self.send(.scroll(dx: e.scrollingDeltaX * sign, dy: e.scrollingDeltaY * sign, phase: phase))
-                if phase == .ended || phase == .cancelled { self.scrollOwned = false }
-                return true
+                return self.routeScroll(dx: e.scrollingDeltaX * sign, dy: e.scrollingDeltaY * sign, phase: phase,
+                                        location: e.locationInWindow, onIsland: e.window === self.panel && self.pointerOverIsland)
             }
             return consumed ? nil : e
         })
@@ -963,7 +1019,6 @@ final class IslandController: TrayHost {
         })
     }
 
-    @ObservationIgnored private var scrollOwned = false
 
     private func add(_ monitor: Any?) { if let monitor { monitors.append(monitor) } }
 
@@ -1046,7 +1101,7 @@ final class IslandController: TrayHost {
             panel.orderOut(nil)
             cancelDrop(abandonIntake: true)
             pressed = false
-            scrollOwned = false
+            scrollGesture = .released
         }
         send(.fullScreenChanged(full))
         updateKeyboardAccess()
