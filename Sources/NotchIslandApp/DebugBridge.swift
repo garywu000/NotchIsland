@@ -268,7 +268,9 @@ final class DebugBridge {
             island.hub.focusSample = parts.last == "clear" ? nil : parts.last == "on"
         case "render-drop":   // off-screen: ~/Library/Caches/NotchIsland/render-drop-<n>.png (sample actions only)
             renderDrop()
-        case "render-onboarding":   // off-screen: ~/Library/Caches/NotchIsland/render-onboarding-<n>.png
+        case "render-onboarding":   // off-screen: ~/Library/Caches/NotchIsland/render-onboarding-<n>.png; :fresh = new-Mac look
+            OnboardingView.renderFresh = parts.dropFirst().first == "fresh"
+            defer { OnboardingView.renderFresh = false }
             renderOnboarding()
         case "render-alerts":   // off-screen: ~/Library/Caches/NotchIsland/render-alerts-<n>.png
             renderAlerts()
