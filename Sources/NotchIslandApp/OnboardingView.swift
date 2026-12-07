@@ -14,14 +14,13 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
     var isVisible: Bool { window?.isVisible == true }
 
     func show(store: SettingsStore, hub: ActivityHub, page: OnboardingView.Page = .welcome, afterUpdate: Bool = false) {
-        if let window { window.makeKeyAndOrderFront(nil); NSApp.activate(); return }
+        if let window { ForegroundWindows.show(window); return }
         self.store = store
         let w = Self.makeWindow(OnboardingView(store: store, hub: hub, page: page, afterUpdate: afterUpdate) { [weak self] in self?.finish() })
         w.delegate = self
         w.center()
         window = w
-        w.makeKeyAndOrderFront(nil)
-        NSApp.activate()
+        ForegroundWindows.show(w)
     }
 
     /// The same chrome the real window uses; the debug bridge renders pages off-screen through it.
@@ -218,31 +217,31 @@ struct OnboardingView: View {
                        title: "Screenshots, one flick away.",
                        detail: "New screenshots land in the notch. Drag one straight into a message, mark it up in a click, and let old ones tidy themselves away.")
             VStack(spacing: 10) {
-                OptionCard(symbol: "camera.viewfinder", tint: .blue,
-                           title: "Use the Screenshots folder",
+                OptionCard(symbol: "menubar.dock.rectangle", tint: .blue,
+                           title: "Keep saving to the Desktop",
                            badge: "Recommended",
-                           detail: "Saves to ~/Screenshots and skips the floating thumbnail, so shots appear instantly. No Desktop access needed. Undo anytime in Settings.",
+                           detail: hub.screenshots.needsDesktopAccess
+                               ? "Notch Island needs access to your Desktop folder to see new screenshots there."
+                               : "Screenshots stay on the Desktop with the preview in the corner, and show up in the island too. Nothing to change.",
+                           done: !hub.screenshots.needsDesktopAccess && !store.value.screenshotsManaged) {
+                    if hub.screenshots.needsDesktopAccess {
+                        Button("Allow Access…") {
+                            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders") {
+                                NSWorkspace.shared.open(url)
+                            }
+                        }
+                    }
+                }
+                OptionCard(symbol: "camera.viewfinder", tint: .gray,
+                           title: "Use a separate Screenshots folder",
+                           badge: nil,
+                           detail: "Saves to ~/Screenshots instead of the Desktop and turns off the preview in the corner, so shots reach the island instantly. No Desktop access needed. Undo anytime.",
                            done: store.value.screenshotsManaged) {
                     if store.value.screenshotsManaged {
                         Button("Restore") { managedScreenshots.restore(hub.screenshots) }
                     } else {
                         Button("Set Up…") { showManagedScreenshotsSheet = true }
-                            .buttonStyle(.borderedProminent)
-                    }
-                }
-                OptionCard(symbol: "menubar.dock.rectangle", tint: .gray,
-                           title: "Keep saving to the Desktop",
-                           badge: nil,
-                           detail: hub.screenshots.needsDesktopAccess
-                               ? "Notch Island needs access to your Desktop folder to see new screenshots there."
-                               : "Notch Island can already see your screenshot folder. Nothing to change.",
-                           done: !hub.screenshots.needsDesktopAccess && !store.value.screenshotsManaged) {
-                    if hub.screenshots.needsDesktopAccess {
-                        Button("Open Settings") {
-                            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders") {
-                                NSWorkspace.shared.open(url)
-                            }
-                        }
+                            .buttonStyle(.bordered)
                     }
                 }
             }

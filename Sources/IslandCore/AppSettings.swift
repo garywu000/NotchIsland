@@ -28,6 +28,11 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public var updateChecksEnabled = true
     /// Install found updates by itself at a quiet moment (away from the Mac, nothing playing), then reopen.
     public var autoInstallUpdates = true
+    /// 0.5.2 puts screenshots back to macOS's own behaviour (Desktop, corner preview) once for anyone who had
+    /// picked the separate Screenshots folder, which turned the preview off (user and a friend were confused).
+    public var screenshotsDesktopRestored = false
+    /// Shown once: the island asked for Desktop access because it couldn't see screenshots there.
+    public var desktopAccessNudged = false
     /// The newest version the island already announced, so each release pops up once.
     public var announcedUpdateVersion: String?
     public var clipboardPersistHistory: Bool = false
@@ -75,7 +80,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
     private enum CodingKeys: String, CodingKey {
         case alertThermal, alertMemory, alertStuckApp, alertIgnoredApps, alertSpaceSwitch, spaceLabels, hideNowPlayingDuringFocus
         case agentsEnabled, systemStatsEnabled, siriGlowEnabled
-        case updateChecksEnabled, announcedUpdateVersion, autoInstallUpdates
+        case updateChecksEnabled, announcedUpdateVersion, autoInstallUpdates, screenshotsDesktopRestored, desktopAccessNudged
         case dropActions, dropGridEnabled, trashOnDropGrid, didAddTrashTile, folderWatches
         case cameraNotesConfig, cameraNotesAutoPromoteInMeetings, cameraNotesStayOpen, perAppVolumeEnabled, rememberAppLevels
         case simpleLayout, simpleTopWidget, simpleBottomWidget, liveWaveform
@@ -117,6 +122,8 @@ public struct AppSettings: Codable, Sendable, Equatable {
         clipboardLimit = try c.decodeIfPresent(Int.self, forKey: .clipboardLimit) ?? clipboardLimit
         updateChecksEnabled = try c.decodeIfPresent(Bool.self, forKey: .updateChecksEnabled) ?? updateChecksEnabled
         autoInstallUpdates = try c.decodeIfPresent(Bool.self, forKey: .autoInstallUpdates) ?? autoInstallUpdates
+        screenshotsDesktopRestored = try c.decodeIfPresent(Bool.self, forKey: .screenshotsDesktopRestored) ?? screenshotsDesktopRestored
+        desktopAccessNudged = try c.decodeIfPresent(Bool.self, forKey: .desktopAccessNudged) ?? desktopAccessNudged
         announcedUpdateVersion = try c.decodeIfPresent(String.self, forKey: .announcedUpdateVersion)
         clipboardPersistHistory = try c.decodeIfPresent(Bool.self, forKey: .clipboardPersistHistory) ?? clipboardPersistHistory
         clipboardPasteDirectly = try c.decodeIfPresent(Bool.self, forKey: .clipboardPasteDirectly) ?? clipboardPasteDirectly
