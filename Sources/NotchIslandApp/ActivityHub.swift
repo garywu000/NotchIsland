@@ -304,6 +304,7 @@ final class ActivityHub {
                 self.reconcileTimer()
                 self.activityAPI.expire()
                 self.screenshots.reconcileFolder()
+                self.reconcileScreenshotAccess()
                 self.reconcileCalendarAccess()
                 self.quickControls.refreshFocusStatus()
                 self.pruneMeetingDismissals()

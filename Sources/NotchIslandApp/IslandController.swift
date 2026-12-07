@@ -182,6 +182,9 @@ final class IslandController: TrayHost {
         let host = NSHostingView(rootView: IslandRootView(controller: self))
         host.safeAreaRegions = []
         host.sizingOptions = []
+        // Right-click anywhere on the island: Settings without the menu bar icon, which macOS hides behind the
+        // notch when the menu bar is crowded (user report). Menus inside the island (shelf tiles…) still win.
+        host.menu = IslandContextMenu.shared.menu
         panel.contentView = host
         if !fullScreen { panel.orderFrontRegardless() }
         if UserDefaults.standard.object(forKey: "StickyIsland") as? Bool ?? true {
@@ -1221,4 +1224,25 @@ extension CGRect {
     let onChange: (String) -> Void
     init(onChange: @escaping (String) -> Void) { self.onChange = onChange }
     @objc func changed(_ field: NSSearchField) { onChange(field.stringValue) }
+}
+
+
+/// The island's own right-click menu.
+@MainActor final class IslandContextMenu: NSObject {
+    static let shared = IslandContextMenu()
+    let menu = NSMenu()
+
+    private override init() {
+        super.init()
+        for (title, action) in [("Settings…", #selector(openSettings)), ("Permission Guide…", #selector(openGuide))] {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+            item.target = self
+            menu.addItem(item)
+        }
+        menu.addItem(.separator())
+        menu.addItem(NSMenuItem(title: "Quit NotchIsland", action: #selector(NSApplication.terminate(_:)), keyEquivalent: ""))
+    }
+
+    @objc private func openSettings() { NotificationCenter.default.post(name: .notchIslandOpenSettings, object: nil) }
+    @objc private func openGuide() { NotificationCenter.default.post(name: .notchIslandOpenGuide, object: nil) }
 }

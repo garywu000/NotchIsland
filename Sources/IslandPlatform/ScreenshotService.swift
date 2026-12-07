@@ -108,7 +108,9 @@ public final class ScreenshotService {
     /// Rebind when the system screenshot location changes, and retry access when Settings is revisited.
     public func reconcileFolder(retryAccess: Bool = false) {
         guard settings.screenshotsEnabled else { return }
-        if watchedFolder != folder || (retryAccess && query == nil) {
+        // While the Desktop is off limits, look again on every call (one directory read every few seconds), so
+        // turning access on in System Settings works at once, without reopening the app.
+        if watchedFolder != folder || (query == nil && (retryAccess || needsDesktopAccess)) {
             stop()
             start(settings: settings)
         }
@@ -375,6 +377,23 @@ public final class ScreenshotService {
         stop(); start(settings: value)
         return true
     }
+    /// Once per install (0.5.2): anyone using the separate Screenshots folder goes back to how macOS was before —
+    /// screenshots on the Desktop with the preview in the corner. True when something was changed.
+    @discardableResult public func restoreSystemBehaviourOnce() -> Bool {
+        guard let store = settingsStore, !store.value.screenshotsDesktopRestored else { return false }
+        var changed = false
+        if store.value.screenshotsManaged || managedRecoveryNeeded {
+            // No saved snapshot means macOS's own defaults were in place: clearing both keys brings them back.
+            if store.value.screenshotPreviousDefaults == nil {
+                store.value.screenshotPreviousDefaults = .init(location: nil, showThumbnail: nil)
+            }
+            changed = restoreDefaults()
+            guard changed else { return false }   // try again next launch
+        }
+        store.value.screenshotsDesktopRestored = true
+        return changed
+    }
+
     public func addSample() {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         let url = root.appendingPathComponent("Screenshot.png")

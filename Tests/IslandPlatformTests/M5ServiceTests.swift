@@ -619,3 +619,60 @@ private final class FakeCameraSession: @unchecked Sendable {
     #expect(!service.managedRecoveryNeeded)
     #expect(preferences.value == new)
 }
+
+/// 0.5.2: the separate-Screenshots-folder mode is undone once, so the corner preview and the Desktop come back.
+@Test @MainActor func screenshotsGoBackToMacOSBehaviourOnce() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = SettingsStore(file: root.appendingPathComponent("settings.json"))
+    store.value.screenshotsEnabled = false
+    let preferences = FakeScreenshotPreferences(.init(location: nil, showThumbnail: nil))   // macOS defaults
+    let service = ScreenshotService(directory: root, preferences: preferences, home: root)
+    service.settingsStore = store
+    service.applySettings(store.value)
+    #expect(await service.enableManaged())
+    #expect(preferences.value.showThumbnail == false)
+
+    #expect(service.restoreSystemBehaviourOnce())
+    #expect(preferences.value == .init(location: nil, showThumbnail: nil))   // Desktop, preview back
+    #expect(!store.value.screenshotsManaged)
+    #expect(store.value.screenshotsDesktopRestored)
+
+    // Only once: someone who chooses the folder again afterwards keeps it.
+    #expect(await service.enableManaged())
+    #expect(!service.restoreSystemBehaviourOnce())
+    #expect(store.value.screenshotsManaged)
+}
+
+/// Managed without a saved snapshot (older versions) still comes back to macOS's defaults; a failed write retries.
+@Test @MainActor func screenshotRestoreWithoutSnapshotAndRetry() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = SettingsStore(file: root.appendingPathComponent("settings.json"))
+    store.value.screenshotsEnabled = false
+    store.value.screenshotsManaged = true
+    let preferences = FakeScreenshotPreferences(.init(location: root.appendingPathComponent("Screenshots").path, showThumbnail: false))
+    let service = ScreenshotService(directory: root, preferences: preferences, home: root)
+    service.settingsStore = store
+    preferences.rejectWrites = true
+    #expect(!service.restoreSystemBehaviourOnce())
+    #expect(!store.value.screenshotsDesktopRestored)   // not marked done: next launch tries again
+    preferences.rejectWrites = false
+    #expect(service.restoreSystemBehaviourOnce())
+    #expect(preferences.value == .init(location: nil, showThumbnail: nil))
+}
+
+/// Nobody in managed mode: nothing changes, and it's marked done.
+@Test @MainActor func screenshotRestoreLeavesOthersAlone() {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = SettingsStore(file: root.appendingPathComponent("settings.json"))
+    store.value.screenshotsEnabled = false
+    let custom = AppSettings.ScreenshotDefaults(location: "/tmp/mine", showThumbnail: true)
+    let preferences = FakeScreenshotPreferences(custom)
+    let service = ScreenshotService(directory: root, preferences: preferences, home: root)
+    service.settingsStore = store
+    #expect(!service.restoreSystemBehaviourOnce())
+    #expect(preferences.value == custom)
+    #expect(store.value.screenshotsDesktopRestored)
+}
