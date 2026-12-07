@@ -676,3 +676,24 @@ private final class FakeCameraSession: @unchecked Sendable {
     #expect(preferences.value == custom)
     #expect(store.value.screenshotsDesktopRestored)
 }
+
+/// Setup holds the Desktop: nothing reads it (so macOS's Desktop question can't pop up over the welcome screen) until
+/// the Screenshots page asks or setup closes.
+@Test @MainActor func desktopIsNotReadDuringSetup() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    // No Desktop folder under this home, so any read of it fails and shows up as needsDesktopAccess.
+    let preferences = FakeScreenshotPreferences(.init(location: nil, showThumbnail: nil))
+    let service = ScreenshotService(directory: root, preferences: preferences, home: root)
+    service.holdDesktop = true
+    service.start(settings: AppSettings())
+    service.reconcileFolder(retryAccess: true)
+    #expect(service.desktopNotAsked)
+    #expect(!service.needsDesktopAccess)   // never looked
+
+    service.holdDesktop = false
+    service.reconcileFolder(retryAccess: true)
+    #expect(!service.desktopNotAsked)
+    #expect(service.needsDesktopAccess)    // looked now
+    service.stop()
+}

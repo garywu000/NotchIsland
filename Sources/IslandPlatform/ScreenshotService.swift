@@ -14,6 +14,12 @@ public final class ScreenshotService {
     }
     public private(set) var items: [ScreenshotItem] = []
     public private(set) var needsDesktopAccess = false
+    /// During first-run setup the Desktop isn't read yet, so macOS's Desktop question doesn't pop up over the welcome
+    /// screen; setup asks on its Screenshots page (or when it closes).
+    public var holdDesktop = false
+    /// The Desktop is the folder and hasn't been asked about yet (setup still holding it).
+    public var desktopNotAsked: Bool { holdDesktop && isDesktop(folder) }
+    private func isDesktop(_ url: URL) -> Bool { url.path == home.appendingPathComponent("Desktop").path }
     @ObservationIgnored private let directory: URL
     @ObservationIgnored private let shelf: ShelfService
     @ObservationIgnored private var settings = AppSettings()
@@ -65,6 +71,7 @@ public final class ScreenshotService {
         self.settings = settings
         guard settings.screenshotsEnabled, query == nil else { return }
         let folder = folder
+        if holdDesktop, isDesktop(folder) { return }
         watchedFolder = folder
         let listing = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
         needsDesktopAccess = listing == nil && folder.path == home.appendingPathComponent("Desktop").path
@@ -107,7 +114,7 @@ public final class ScreenshotService {
     }
     /// Rebind when the system screenshot location changes, and retry access when Settings is revisited.
     public func reconcileFolder(retryAccess: Bool = false) {
-        guard settings.screenshotsEnabled else { return }
+        guard settings.screenshotsEnabled, !desktopNotAsked else { return }
         // While the Desktop is off limits, look again on every call (one directory read every few seconds), so
         // turning access on in System Settings works at once, without reopening the app.
         if watchedFolder != folder || (query == nil && (retryAccess || needsDesktopAccess)) {

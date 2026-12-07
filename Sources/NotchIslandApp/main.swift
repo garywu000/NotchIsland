@@ -92,7 +92,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 self?.shortcut.stop()   // the new copy needs the exclusive hotkeys
             }, resume: { [weak self] in self?.updateShortcut() })
         }
-        if updateToken != nil, !AXIsProcessTrusted() || !CGPreflightListenEventAccess() {
+        if updateToken != nil, !AXIsProcessTrusted() {
             onboarding.show(store: settings, hub: hub, page: .permissions, afterUpdate: true)
         } else if !settings.value.onboardingCompleted, !backgroundLaunch {
             openOnboarding()
@@ -236,9 +236,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     /// Wing clearance (reading menu bar icon positions) and Esc-to-close need Accessibility.
-    @objc private func grantAccessibility() {
-        _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
-    }
+    @objc private func grantAccessibility() { PermissionRequests.accessibility() }
 
     @objc private func toggleTuck() {
         guard let tray = hub.notchedIsland?.tray else { return }

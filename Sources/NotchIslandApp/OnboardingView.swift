@@ -52,6 +52,8 @@ struct OnboardingView: View {
     }
 
     static let size = CGSize(width: 600, height: 660)
+    /// Debug renders only: draw the pages as a brand-new Mac sees them (nothing allowed yet, Accessibility hint shown).
+    static var renderFresh = false
 
     let store: SettingsStore
     let hub: ActivityHub
@@ -64,6 +66,8 @@ struct OnboardingView: View {
     @State private var refresh = Date.now
     @State private var showManagedScreenshotsSheet = false
     @State private var managedScreenshots = ManagedScreenshotConfirmation()
+    @State private var sentToAccessibility = false
+    @State private var wasTrusted = AXIsProcessTrusted()
     private let clock = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
     init(store: SettingsStore, hub: ActivityHub, page: Page = .welcome, afterUpdate: Bool = false, finish: @escaping () -> Void) {
@@ -98,7 +102,13 @@ struct OnboardingView: View {
             .ignoresSafeArea()
         }
         .environment(\.colorScheme, .dark)
-        .onReceive(clock) { refresh = $0 }
+        .onReceive(clock) {
+            refresh = $0
+            // Switched on in System Settings: bring this window back so the next step is right there.
+            let trusted = AXIsProcessTrusted()
+            if trusted, !wasTrusted, sentToAccessibility { PermissionRequests.bringBack("Welcome to Notch Island") }
+            wasTrusted = trusted
+        }
         .sheet(isPresented: $showManagedScreenshotsSheet) {
             ManagedScreenshotsConfirmationSheet(
                 onCancel: { showManagedScreenshotsSheet = false },
@@ -156,22 +166,24 @@ struct OnboardingView: View {
 
     private var permissionsPage: some View {
         let rows: [PermissionRow] = [
+            // Accessibility alone covers the keys too (volume, brightness, Escape, ⌘C): Input Monitoring is no longer
+            // asked for. Tested with it reset — keys still caught — and it was the step people got stuck on.
             PermissionRow(symbol: "accessibility", tint: .blue, title: PermissionNames.accessibility(),
-                          detail: "Volume, brightness and Caps Lock pop-ups, menu bar layout, and pasting from clipboard history.",
-                          granted: AXIsProcessTrusted(), action: "Allow") {
-                _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
+                          detail: "Volume, brightness, Caps Lock and copy pop-ups, Escape to close, menu bar layout, and pasting from clipboard history.",
+                          granted: !Self.renderFresh && AXIsProcessTrusted(), action: "Allow", prominent: true,
+                          hint: Self.renderFresh || sentToAccessibility && !AXIsProcessTrusted()
+                              ? "In System Settings, turn on Notch Island. Already on? Switch it off and on again." : nil) {
+                PermissionRequests.accessibility()
+                sentToAccessibility = true
             },
-            PermissionRow(symbol: "keyboard", tint: .gray, title: "Input Monitoring",
-                          detail: "Hear the volume and brightness keys and Escape while you work in other apps.",
-                          granted: CGPreflightListenEventAccess(), action: "Allow") { _ = CGRequestListenEventAccess() },
             PermissionRow(symbol: "calendar", tint: .red, title: "Calendar",
                           detail: "Count down to your next meeting and join it in one click.",
-                          granted: EKEventStore.authorizationStatus(for: .event) == .fullAccess, action: "Connect") {
+                          granted: !Self.renderFresh && EKEventStore.authorizationStatus(for: .event) == .fullAccess, action: "Connect") {
                 if EKEventStore.authorizationStatus(for: .event) == .denied { hub.reconnectCalendar() } else { hub.connectCalendar() }
             },
             PermissionRow(symbol: "headphones", tint: .indigo, title: "Bluetooth",
                           detail: "Show your AirPods and headphones as they connect, with battery levels.",
-                          granted: CBManager.authorization == .allowedAlways, action: "Connect") { hub.requestBluetoothAccess() },
+                          granted: !Self.renderFresh && CBManager.authorization == .allowedAlways, action: "Connect") { hub.requestBluetoothAccess() },
         ]
         let allowed = rows.filter(\.granted).count
         return VStack(alignment: .leading, spacing: 0) {
@@ -182,7 +194,7 @@ struct OnboardingView: View {
             } else {
                 PageHeader(eyebrow: "Permissions",
                            title: "Turn on what you’ll use.",
-                           detail: "Each permission unlocks one feature, and all of them are optional. Change them anytime in System Settings.")
+                           detail: "Start with \(PermissionNames.accessibility()): it powers most of the island. The other two are optional, and you can change any of them later.")
             }
             HStack {
                 Text("\(allowed) of \(rows.count) allowed")
@@ -220,12 +232,18 @@ struct OnboardingView: View {
                 OptionCard(symbol: "menubar.dock.rectangle", tint: .blue,
                            title: "Keep saving to the Desktop",
                            badge: "Recommended",
-                           detail: hub.screenshots.needsDesktopAccess
-                               ? "Notch Island needs access to your Desktop folder to see new screenshots there."
+                           detail: (Self.renderFresh || hub.screenshots.desktopNotAsked)
+                               ? "Screenshots stay on the Desktop with the preview in the corner. Allow Notch Island to see them there; macOS asks once."
+                               : hub.screenshots.needsDesktopAccess
+                               ? "Turn on Desktop Folder for Notch Island in System Settings to see new screenshots there."
                                : "Screenshots stay on the Desktop with the preview in the corner, and show up in the island too. Nothing to change.",
-                           done: !hub.screenshots.needsDesktopAccess && !store.value.screenshotsManaged) {
-                    if hub.screenshots.needsDesktopAccess {
-                        Button("Allow Access…") {
+                           done: !(Self.renderFresh || hub.screenshots.desktopNotAsked) && !hub.screenshots.needsDesktopAccess && !store.value.screenshotsManaged) {
+                    if (Self.renderFresh || hub.screenshots.desktopNotAsked) {
+                        // macOS's own question, asked here instead of popping up over the welcome screen.
+                        Button("Allow") { hub.askForScreenshotFolder(); refresh = .now }
+                            .buttonStyle(.borderedProminent)
+                    } else if hub.screenshots.needsDesktopAccess {
+                        Button("Open System Settings…") {
                             if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders") {
                                 NSWorkspace.shared.open(url)
                             }
@@ -434,6 +452,8 @@ private struct PermissionRow: View {
     let detail: String
     let granted: Bool
     let action: String
+    var prominent = false
+    var hint: String? = nil
     let request: () -> Void
 
     var body: some View {
@@ -442,6 +462,13 @@ private struct PermissionRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.system(size: 14, weight: .semibold))
                 Text(detail).font(.system(size: 12)).foregroundStyle(Ink.mute).fixedSize(horizontal: false, vertical: true)
+                if let hint {
+                    Label(hint, systemImage: "arrow.turn.down.right")
+                        .font(.system(size: 12, weight: .medium)).foregroundStyle(.blue)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 3)
+                        .transition(.opacity)
+                }
             }
             Spacer(minLength: 12)
             if granted {
@@ -451,6 +478,8 @@ private struct PermissionRow: View {
                     .padding(.horizontal, 10).padding(.vertical, 4)
                     .background(Capsule().fill(Ink.green.opacity(0.14)))
                     .transition(.scale(scale: 0.8).combined(with: .opacity))
+            } else if prominent {
+                Button(action, action: request).controlSize(.regular).buttonStyle(.borderedProminent)
             } else {
                 Button(action, action: request).controlSize(.regular)
             }
