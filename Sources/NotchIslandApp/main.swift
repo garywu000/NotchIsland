@@ -209,7 +209,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         add(menu, "Camera Notes", #selector(openCameraNotes), "", enabled: hasNotch)
         add(menu, "Reset App Volumes", #selector(resetAppVolumes), "", enabled: true)
         add(menu, "Settings…", #selector(openSettings), ",", enabled: true)
-        add(menu, "Permission Guide…", #selector(openOnboarding), "", enabled: true)
+        add(menu, "Welcome Tour…", #selector(openOnboarding), "", enabled: true)
         if DebugBridge.isEnabled {
             // Developer tools only (DebugCommands on), kept out of the main list.
             let tools = NSMenu()

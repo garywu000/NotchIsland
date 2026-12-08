@@ -428,7 +428,7 @@ final class DebugBridge {
     private func renderSettings(section: SettingsSection) {
         let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("NotchIsland")
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let window = NSWindow(contentRect: CGRect(x: -20_000, y: -20_000, width: 520, height: 640),
+        let window = NSWindow(contentRect: CGRect(origin: CGPoint(x: -20_000, y: -20_000), size: SettingsWindow.size),
                               styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         let router = SettingsRouter()

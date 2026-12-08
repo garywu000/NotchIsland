@@ -1323,7 +1323,7 @@ extension CGRect {
 
     private override init() {
         super.init()
-        for (title, action) in [("Settings…", #selector(openSettings)), ("Permission Guide…", #selector(openGuide))] {
+        for (title, action) in [("Settings…", #selector(openSettings)), ("Welcome Tour…", #selector(openGuide))] {
             let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
             item.target = self
             menu.addItem(item)

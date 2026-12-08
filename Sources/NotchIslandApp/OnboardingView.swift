@@ -47,7 +47,7 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
 /// First-run guide. Follows the product page: black, one faint studio light from the top, colour only inside the product.
 struct OnboardingView: View {
     enum Page: Int, CaseIterable {
-        case welcome, permissions, ready
+        case welcome, features, gestures, permissions, ready
     }
 
     static let size = CGSize(width: 600, height: 660)
@@ -106,6 +106,8 @@ struct OnboardingView: View {
     @ViewBuilder private var content: some View {
         switch page {
         case .welcome: welcomePage
+        case .features: featuresPage
+        case .gestures: gesturesPage
         case .permissions: permissionsPage.onReceive(clock) { time in
             refresh = time
             let trusted = AXIsProcessTrusted()
@@ -141,6 +143,87 @@ struct OnboardingView: View {
             Spacer(minLength: 24)
         }
         .frame(maxWidth: .infinity)
+    }
+
+    // MARK: What it does
+
+    private var featuresPage: some View {
+        let items: [(String, Color, String, String)] = [
+            ("music.note", .pink, "Now Playing", "Artwork, a live waveform and controls for any music app or browser."),
+            ("rectangle.on.rectangle", .orange, "Pop-ups", "Volume, brightness, charging, AirPods and more, in place of the macOS HUD."),
+            ("calendar", .red, "Meetings and timers", "A countdown to your next meeting with one-click Join, and timers."),
+            ("tray.full.fill", .teal, "Shelf and Clipboard", "Drop files on the notch to keep them close; your recent copies, one hover away."),
+            ("camera.viewfinder", .purple, "Screenshots", "New screenshots wait in the island, ready to drag anywhere."),
+            ("menubar.rectangle", .blue, "Menu bar tray", "Icons hidden behind the notch, back within reach."),
+        ]
+        return VStack(alignment: .leading, spacing: 0) {
+            PageHeader(eyebrow: "What it does",
+                       title: "Out of the way until it’s useful.",
+                       detail: "The island stays the size of the notch and grows when there’s something to show.")
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
+                ForEach(items, id: \.2) { symbol, tint, title, detail in
+                    HStack(alignment: .top, spacing: 11) {
+                        SymbolTile(symbol: symbol, tint: tint, size: 26)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(title).font(.system(size: 13.5, weight: .semibold))
+                            Text(detail).font(.system(size: 12)).foregroundStyle(Ink.mute)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(12)
+                    .frame(maxWidth: .infinity, minHeight: 92, alignment: .topLeading)
+                    .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Ink.card))
+                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Ink.line))
+                    .accessibilityElement(children: .combine)
+                }
+            }
+            .padding(.top, 24)
+        }
+        .padding(.horizontal, 44)
+        .padding(.top, 54)
+    }
+
+    // MARK: How to use it
+
+    private var gesturesPage: some View {
+        let rows: [(String, String, String)] = [
+            ("cursorarrow.motionlines", "Point at the notch", "It opens after a moment. Move away and it closes."),
+            ("hand.draw", "Swipe with two fingers", "Down on the notch to open, sideways to change tabs, up to close."),
+            ("arrow.down.doc", "Drag files to the notch", "Drop them on the Shelf, or on an action like AirDrop, Zip or Resize."),
+            ("keyboard", "⌥⌘N from anywhere", "Opens or closes the island. Escape closes it too."),
+            ("cursorarrow.click.2", "Right-click the island", "For Settings and this tour. Opening Notch Island again from Applications shows Settings too."),
+        ]
+        return VStack(alignment: .leading, spacing: 0) {
+            PageHeader(eyebrow: "How to use it",
+                       title: "A few moves to know.",
+                       detail: "No new habits needed: it works with the pointer, trackpad and keyboard you already use.")
+            Card {
+                ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
+                    if index > 0 { Divider().overlay(Ink.line).padding(.leading, 56) }
+                    HStack(spacing: 14) {
+                        Image(systemName: row.0)
+                            .font(.system(size: 16, weight: .medium))
+                            .foregroundStyle(.white)
+                            .frame(width: 30, height: 30)
+                            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.white.opacity(0.1)))
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(row.1).font(.system(size: 14, weight: .semibold))
+                            Text(row.2).font(.system(size: 12)).foregroundStyle(Ink.mute)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 11)
+                    .accessibilityElement(children: .combine)
+                }
+            }
+            .padding(.top, 24)
+        }
+        .padding(.horizontal, 44)
+        .padding(.top, 54)
     }
 
     // MARK: Permissions
@@ -221,11 +304,13 @@ struct OnboardingView: View {
             .buttonStyle(.plain)
             .accessibilityLabel(sampleOpen ? "Close sample island" : "Open sample island")
             .padding(.top, 24)
-            Text("Choose your tabs or widgets in Settings → Layout.")
+            Text("Everything can be changed in Settings, and this tour is in About whenever you want it again.")
                 .font(.system(size: 14))
                 .foregroundStyle(Ink.dim)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 380)
                 .padding(.top, 20)
-            Button("Open Layout Settings") {
+            Button("Open Settings") {
                 finish()
                 NotificationCenter.default.post(name: .notchIslandOpenSettings, object: SettingsSection.layout)
             }
@@ -245,7 +330,7 @@ struct OnboardingView: View {
                     Button("Back") { go(previous) }
                 }
                 if !afterUpdate, page != .ready {
-                    Button("Skip Guide", action: finish)
+                    Button("Skip Tour", action: finish)
                 }
             }
             .buttonStyle(.plain)
