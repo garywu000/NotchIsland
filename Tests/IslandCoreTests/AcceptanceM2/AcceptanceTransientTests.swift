@@ -130,7 +130,7 @@ struct AcceptanceTransientTests {
 
         for kind in TransientKind.allCases {
             let w = kind.islandWidth
-            let h = g.notchRect.height + kind.extraHeight   // A4: the AirPods bloom grows sideways (32 + 6)
+            let h = g.notchRect.height + kind.extraHeight
             let expectedFrame = CGRect(x: g.notchRect.midX - w / 2, y: g.screenFrame.maxY - h, width: w, height: h)
             for style in styles {
                 let spec = IslandLayout.spec(for: .transient(kind), geometry: g, compactStyle: style)
@@ -140,6 +140,21 @@ struct AcceptanceTransientTests {
                 expectApproxCGFloat(spec.bottomRadius, kind.bottomRadius)
                 expectApproxCGFloat(spec.earRadius, 8)
             }
+        }
+    }
+
+    @Test func bluetoothKeepsShortSymmetricWingsOnNotchedAndFloatingDisplays() {
+        let builtIn = Self.refGeometry
+        let external = NotchGeometry(floatingOn: CGRect(x: -1440, y: 0, width: 1440, height: 900), menuBarInset: 24)
+        let narrow = NotchGeometry(floatingOn: CGRect(x: 0, y: 0, width: 120, height: 600), menuBarInset: 24)
+        for (geometry, wing) in [(builtIn, 34.0), (external, 34.0), (narrow, 12.0)] {
+            let spec = IslandLayout.spec(for: .transient(.bluetooth), geometry: geometry,
+                                         compactStyle: .wings(leading: 12, trailing: 54))
+            let notch = geometry.notchRect
+            expectApproxCGFloat(notch.minX - spec.frame.minX, wing)
+            expectApproxCGFloat(spec.frame.maxX - notch.maxX, wing)
+            expectApproxCGFloat(spec.frame.height, notch.height + 2)
+            expectApproxCGFloat(spec.frame.maxY, notch.maxY)
         }
     }
 

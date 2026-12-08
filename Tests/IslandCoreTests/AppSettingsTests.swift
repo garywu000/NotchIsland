@@ -16,3 +16,14 @@ import Testing
     value.version = 2
     #expect(throws: (any Error).self) { try AppSettings.decode(JSONEncoder().encode(value)) }
 }
+
+@Test func downloadsFolderIsOptInForNewAndExistingSettings() throws {
+    var settings = AppSettings()
+    #expect(settings.downloadsFolder == nil)
+    let previous = try AppSettings.decode(Data(#"{"version":1,"onboardingCompleted":true}"#.utf8))
+    #expect(previous.downloadsFolder == nil)
+    #expect(previous.onboardingCompleted)
+
+    settings.downloadsFolder = "/tmp/Notch Island Downloads"
+    #expect(try AppSettings.decode(JSONEncoder().encode(settings)).downloadsFolder == settings.downloadsFolder)
+}

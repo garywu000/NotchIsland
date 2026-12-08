@@ -5,6 +5,29 @@ import ApplicationServices
 import Testing
 @testable import IslandPlatform
 
+@Test func canceledLayoutScanSkipsInventoryAndNextScanCanRun() async throws {
+    let reads = Mutex(0)
+    let scanner = MenuBarScanner(collectStatusItems: {
+        reads.withLock { $0 += 1 }
+        return nil
+    })
+    let geometry = try #require(NotchGeometry(screenFrame: CGRect(x: 0, y: 0, width: 1500, height: 1000),
+                                              leftAuxRect: CGRect(x: 0, y: 970, width: 650, height: 30),
+                                              rightAuxRect: CGRect(x: 850, y: 970, width: 650, height: 30),
+                                              safeAreaTop: 30))
+    let gate = AsyncStream<Void>.makeStream()
+    let scan = Task {
+        for await _ in gate.stream { break }
+        return await scanner.scan(geometry: geometry)
+    }
+    scan.cancel()
+    gate.continuation.finish()
+    #expect(await scan.value == nil)
+    #expect(reads.withLock { $0 } == 0)
+    _ = await scanner.scan(geometry: geometry)
+    #expect(reads.withLock { $0 } == 1)
+}
+
 @Test func identifiesUnavailableBackgroundProcesses() {
     #expect(MenuBarScanner.isUnavailableBackgroundProcess(policy: .prohibited, error: .cannotComplete))
     #expect(MenuBarScanner.isUnavailableBackgroundProcess(policy: .prohibited, error: .invalidUIElement))

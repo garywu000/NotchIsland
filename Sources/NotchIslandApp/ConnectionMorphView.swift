@@ -1,46 +1,35 @@
-import AppKit
 import IslandCore
 import SwiftUI
 
-/// AirPods connecting while something plays (user request: "make the transition smooth").
-///
-/// One view draws both states — Now Playing compact (cover │ waveform) and the AirPods bloom
-/// (AirPods │ battery ring) — so nothing is torn down mid-transition. Each wing's width comes from the
-/// same state change that moves the island's edges, inside the same spring, so the content glides
-/// outward/inward *with* the shape. On each side one glyph blurs and shrinks away while the other
-/// blurs and grows in at the same spot: a morph, not a cross-fade of two separate layers.
+/// Keeps the music and device content mounted in their respective wings during the connection animation.
 struct ConnectionMorphView: View {
     struct Device: Equatable { var name: String; var symbol: String; var battery: Int? }
 
     let info: NowPlayingInfo
     let device: Device?          // nil = Now Playing compact
-    let compactWing: CGFloat     // Now Playing wing width on this menu bar
+    let compactLeading: CGFloat
+    let compactTrailing: CGFloat
+    let bluetoothWing: CGFloat
     let notchWidth: CGFloat
     /// Microphone / camera / screen-recording dots beside the waveform, like the iPhone's orange dot.
     var privacy: PrivacyUsage = .init()
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var fill: CGFloat = 0
+    @State private var lastDevice: Device?
 
     private var connecting: Bool { device != nil }
     private var showsDots: Bool { !privacy.isEmpty }
     /// Crowded menu bar (wings under 28 pt): cover (16 pt) and waveform (14.5 pt) shrink so each keeps
     /// a ~2.5 pt margin inside its wing, mirroring each other (user request: symmetric, not cramped).
-    private var tight: Bool { compactWing < 28 }
-    private var wing: CGFloat { connecting ? 60 : compactWing }
+    private var tight: Bool { min(compactLeading, compactTrailing) < 28 }
+    private var displayedDevice: Device? { device ?? lastDevice }
     private var tint: Color { info.artworkTint?.vibrantTint ?? .white.opacity(0.85) }
-    private var level: CGFloat { CGFloat(min(100, max(0, device?.battery ?? 0))) / 100 }
-    private var ringColor: Color {
-        guard let p = device?.battery else { return .gray }
-        return p <= 10 ? .red : p <= 20 ? .orange : .green
-    }
+    private var deviceScale: CGFloat { min(1, bluetoothWing / 24) }
 
-    // The two glyphs OVERLAP: the incoming one starts at once and the outgoing one lingers a little, so at
-    // the midpoint both are half-dissolved in the same spot — one thing turning into another, with no empty
-    // frame between them (the first recording showed ~100 ms of bare black with a gap).
     private func incoming(_ isIncoming: Bool) -> Animation {
         if reduceMotion { return .easeOut(duration: 0.18) }
-        return isIncoming ? .spring(response: 0.36, dampingFraction: 0.84) : .easeOut(duration: 0.24)
+        return .easeOut(duration: isIncoming ? 0.28 : 0.19)
     }
 
     var body: some View {
@@ -48,14 +37,14 @@ struct ConnectionMorphView: View {
             // Leading wing: cover ⇄ AirPods
             ZStack {
                 ArtworkView(artwork: info.artwork, bundleID: info.bundleID,
-                            size: tight ? max(12, min(17, compactWing - 5)) : 20, cornerRadius: tight ? 4 : 5)
+                            size: tight ? max(12, min(17, compactLeading - 5)) : 20, cornerRadius: tight ? 4 : 5)
                     .morph(visible: !connecting, reduceMotion: reduceMotion)
                     .animation(incoming(!connecting), value: connecting)
-                AirPodsGlyph(symbol: Self.validSymbol(device?.symbol), arrived: connecting)
-                    .animation(reduceMotion ? .easeOut(duration: 0.18)
-                               : connecting ? .spring(response: 0.55, dampingFraction: 0.74) : .easeOut(duration: 0.24), value: connecting)
+                AirPodsGlyph(symbol: displayedDevice?.symbol ?? "headphones", arrived: connecting)
+                    .scaleEffect(deviceScale)
+                    .animation(incoming(connecting), value: connecting)
             }
-            .frame(width: wing)
+            .frame(width: connecting ? bluetoothWing : compactLeading)
 
             Color.clear.frame(width: notchWidth)   // the camera
 
@@ -70,40 +59,35 @@ struct ConnectionMorphView: View {
                 }
                 .morph(visible: !connecting, reduceMotion: reduceMotion)
                 .animation(incoming(!connecting), value: connecting)
-                ring
+                BatteryRing(percent: displayedDevice?.battery,
+                            fill: reduceMotion ? BatteryRing.level(displayedDevice?.battery) : fill)
+                    .scaleEffect(deviceScale)
                     .morph(visible: connecting, reduceMotion: reduceMotion)
                     .animation(incoming(connecting), value: connecting)
             }
-            .frame(width: wing)
+            .frame(width: connecting ? bluetoothWing : compactTrailing)
         }
         .frame(maxHeight: .infinity)
-        .onChange(of: connecting) { _, now in startFill(now) }
-        .onChange(of: device?.battery) { _, _ in
-            guard connecting else { return }
-            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.4)) { fill = level }
+        .onChange(of: device, initial: true) { old, new in
+            guard let new else { return }
+            let entering = old == nil || lastDevice == nil
+            lastDevice = new
+            updateFill(BatteryRing.level(new.battery), entering: entering)
         }
-        .onAppear { startFill(connecting) }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(device.map { d in d.battery.map { "\(d.name) connected, battery \($0) percent" } ?? "\(d.name) connected" }
                             ?? "Now playing \(info.title)")
     }
 
-    private var ring: some View {
-        BatteryRing(percent: device?.battery, fill: fill, color: ringColor)
-    }
-
-    /// The ring starts empty and fills once the island has (nearly) settled, like the iPhone.
-    private func startFill(_ isConnecting: Bool) {
-        guard isConnecting else { return }
+    private func updateFill(_ level: CGFloat, entering: Bool) {
         if reduceMotion { fill = level; return }
-        var t = Transaction(); t.disablesAnimations = true
-        withTransaction(t) { fill = 0 }
-        withAnimation(.easeOut(duration: 0.75).delay(0.16)) { fill = level }
-    }
-
-    static func validSymbol(_ name: String?) -> String {
-        guard let name, NSImage(systemSymbolName: name, accessibilityDescription: nil) != nil else { return "headphones" }
-        return name
+        if entering {
+            var instant = Transaction()
+            instant.disablesAnimations = true
+            withTransaction(instant) { fill = 0 }
+        }
+        let animation: Animation = entering ? .easeOut(duration: 0.48).delay(0.10) : .easeOut(duration: 0.24)
+        withAnimation(animation) { fill = level }
     }
 }
 
@@ -111,8 +95,8 @@ private extension View {
     /// Appear/disappear in place: scale + blur + opacity (blur off under Reduce Motion).
     func morph(visible: Bool, reduceMotion: Bool) -> some View {
         self
-            .scaleEffect(visible || reduceMotion ? 1 : 0.78)
-            .blur(radius: visible || reduceMotion ? 0 : 4)
+            .scaleEffect(visible || reduceMotion ? 1 : 0.9)
+            .blur(radius: visible || reduceMotion ? 0 : 1)
             .opacity(visible ? 1 : 0)
     }
 }

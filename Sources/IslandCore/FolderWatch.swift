@@ -26,8 +26,16 @@ public struct FolderWatch: Sendable, Codable, Equatable, Identifiable {
 }
 
 public enum FolderWatchRules {
+    private static let downloadSuffixes = [".crdownload", ".part", ".download", ".opdownload"]
+    private static let temporary = downloadSuffixes + [".partial", ".tmp", ".icloud"]
+
+    public static func downloadDestination(for name: String) -> String? {
+        let lowercase = name.lowercased()
+        guard !name.hasPrefix("."), let suffix = downloadSuffixes.first(where: lowercase.hasSuffix) else { return nil }
+        return String(name.dropLast(suffix.count))
+    }
+
     public static func isCandidate(_ name: String) -> Bool {
-        let temporary = [".crdownload", ".part", ".download", ".partial", ".tmp", ".opdownload", ".icloud"]
         let lowercase = name.lowercased()
         return !name.isEmpty && !name.hasPrefix(".") && !name.hasPrefix("~$")
             && !temporary.contains(where: lowercase.hasSuffix)

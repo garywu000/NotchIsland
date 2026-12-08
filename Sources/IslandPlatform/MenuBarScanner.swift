@@ -119,11 +119,21 @@ public actor MenuBarScanner {
     }
 
     private var identities = IdentityTracker()
+    private let collectStatusItems: @Sendable () -> StatusScan?
 
-    public init() {}
+    public init() {
+        collectStatusItems = Self.scanStatusItems
+    }
+
+    init(collectStatusItems: @escaping @Sendable () -> StatusScan?) {
+        self.collectStatusItems = collectStatusItems
+    }
 
     public func scan(geometry: NotchGeometry) -> Snapshot? {
-        guard let raw = Self.scanStatusItems() else { identities.reset(); return nil }
+        guard !Task.isCancelled else { return nil }
+        let raw = collectStatusItems()
+        guard !Task.isCancelled else { return nil }
+        guard let raw else { identities.reset(); return nil }
         let scan = identities.resolve(raw)
         return Snapshot(items: scan.items.map(\.item).filter { !$0.frame.isNull }, appMenusMaxX: frontmostMenusMaxX(geometry: geometry),
                         isComplete: scan.isComplete,
@@ -132,10 +142,11 @@ public actor MenuBarScanner {
     }
 
     static func scanStatusItems() -> StatusScan? {
-        guard AXIsProcessTrusted() else { return nil }
+        guard !Task.isCancelled, AXIsProcessTrusted() else { return nil }
         let primaryHeight = CGFloat(CGDisplayBounds(CGMainDisplayID()).height)
         var scan = StatusScan(unavailablePIDs: [])
         for app in NSWorkspace.shared.runningApplications {
+            guard !Task.isCancelled else { return nil }
             let ax = AXUIElementCreateApplication(app.processIdentifier)
             AXUIElementSetMessagingTimeout(ax, 0.2)
             var error = AXError.success
@@ -155,6 +166,7 @@ public actor MenuBarScanner {
             let isOwn = app.processIdentifier == ProcessInfo.processInfo.processIdentifier
             var identityReadFailed = false
             for el in kids {
+                guard !Task.isCancelled else { return nil }
                 var identifierError = AXError.success
                 let identifier = Self.string(el, kAXIdentifierAttribute, error: &identifierError)
                 guard Self.isIdentityAttributeReadable(identifierError) else {
@@ -185,7 +197,7 @@ public actor MenuBarScanner {
                 scan.incompleteReasons["unreadable AX identity", default: 0] += 1
             }
         }
-        return AXIsProcessTrusted() ? scan : nil
+        return !Task.isCancelled && AXIsProcessTrusted() ? scan : nil
     }
 
     static func statusItemID(owner: String, identifier: String?, title: String?, index: Int) -> String {

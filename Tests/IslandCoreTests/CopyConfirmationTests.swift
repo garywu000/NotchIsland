@@ -80,7 +80,7 @@ struct CopyConfirmationTests {
         let kind = TransientEvent.copied(sequence: 1).kind
         #expect(kind == .copied)
         #expect(kind.extraHeight == 6)
-        #expect(kind.islandWidth < TransientKind.bluetooth.islandWidth)
+        #expect(kind.islandWidth == 299)
         #expect(!kind.acceptsClicks)
         #expect(TransientKind.allCases.allSatisfy { $0 == .copied || $0.tier > kind.tier })
         #expect(TransientKind.duration(for: kind) == 1.0)

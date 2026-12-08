@@ -185,7 +185,7 @@ private struct CompactConnectionContent: View {
 
         // Now Playing in two wings: a true morph (cover → AirPods, waveform → ring) whose slots ride the
         // island's own spring. Other activities keep the layered cross-fade below.
-        // Not on the floating pill: its Bluetooth shell is wider than the morph's fixed slots (Codex bug scan #8).
+        // The floating pill and one-wing activities keep their own compact layout underneath the alert.
         if case let .nowPlaying(info)? = controller.hub.primary, !geometry.isFloating,
            case let .wings(l, t) = controller.machine.compactStyle, l > 0, t > 0 {
             let device: ConnectionMorphView.Device? = {
@@ -193,7 +193,8 @@ private struct CompactConnectionContent: View {
                 else { return nil }
                 return .init(name: name, symbol: symbol, battery: battery)
             }()
-            ConnectionMorphView(info: info, device: device, compactWing: min(l, t),
+            ConnectionMorphView(info: info, device: device, compactLeading: l, compactTrailing: t,
+                                bluetoothWing: IslandLayout.bluetoothWingWidth(for: geometry),
                                 notchWidth: geometry.notchRect.width, privacy: controller.hub.compactPrivacyUsage)
                 .frame(width: target.width, height: target.height)
                 .allowsHitTesting(!connecting)
@@ -220,7 +221,8 @@ private struct CompactConnectionContent: View {
             if connecting,
                case let .bluetoothConnected(name, symbol, battery) = controller.machine.currentTransient {
                 DeviceConnectedView(name: name, symbol: symbol, batteryPercent: battery,
-                                    notchWidth: geometry.notchRect.width)
+                                    notchWidth: geometry.notchRect.width,
+                                    wingWidth: IslandLayout.bluetoothWingWidth(for: geometry))
                     .frame(width: bluetooth.width, height: bluetooth.height)
                     .offset(x: bluetooth.midX - target.midX)
                     .transition(.opacity.animation(fade))
@@ -278,7 +280,8 @@ private struct ExpandedView: View {
             }
             .overlay {
                 if case let .bluetoothConnected(name, symbol, battery) = controller.machine.currentTransient {
-                    DeviceConnectedView(name: name, symbol: symbol, batteryPercent: battery, notchWidth: notchWidth)
+                    DeviceConnectedView(name: name, symbol: symbol, batteryPercent: battery, notchWidth: notchWidth,
+                                        wingWidth: IslandLayout.bluetoothWingWidth(for: controller.geometry))
                         .allowsHitTesting(false)
                         .transition(.opacity)
                 }
@@ -288,7 +291,7 @@ private struct ExpandedView: View {
             // Simple layout: no tab row; pop-ups while open show over the header instead.
             if !simple {
             HStack(spacing: 6) {
-                ForEach(controller.geometry.tabs, id: \.self) { t in
+                ForEach(controller.machine.standardTabs, id: \.self) { t in
                     Button { controller.send(.selectTab(t)) } label: {
                         Text(t.title)
                             .font(.system(size: 12, weight: .medium))

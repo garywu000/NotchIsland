@@ -128,7 +128,7 @@ public final class TrayController {
         return Task { @MainActor [weak self, service] in
             // While tucking, don't let the service classify by the (meaningless) wide divider frame.
             let scan = await service.scanItems(dividerID: dividerID, tucking: false, geometry: g)
-            guard let self, gen == self.generation, self.island?.geometry == g else { return }
+            guard !Task.isCancelled, let self, gen == self.generation, self.island?.geometry == g else { return }
             guard self.trusted() else { self.state = .noAccess; return }
             guard let scan else { self.state = .noAccess; return }
             var items = scan.items
@@ -191,7 +191,7 @@ public final class TrayController {
             // Fresh pre-tuck snapshot, so the remembered set matches the current arrangement (review #2).
             // Only a complete inventory with the divider located may start tucking (Codex review M3 #7).
             let scan = await service.scanItems(dividerID: dividerID, tucking: false, geometry: g)
-            guard let self, gen == self.generation, self.island?.geometry == g else { return }
+            guard !Task.isCancelled, let self, gen == self.generation, self.island?.geometry == g else { return }
             guard self.trusted() else { self.state = .noAccess; return }
             // Strict `canTuck` needs a *complete* inventory, which this Mac never produces: dozens of background
             // agents time out on AX and almost certainly own no status items (live check 2026-11-27:

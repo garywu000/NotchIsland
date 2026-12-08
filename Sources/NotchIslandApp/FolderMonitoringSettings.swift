@@ -5,12 +5,40 @@ import SwiftUI
 
 struct FolderMonitoringSettings: View {
     @Bindable var store: SettingsStore
+    let downloads: DownloadsController
 
     private var actions: [DropAction] {
         [DropAction(.shelf)] + store.value.dropActions.filter { $0.enabled && $0.kind != .shelf && $0.folderWatchIssue == nil }
     }
 
     var body: some View {
+        Section("Downloads") {
+            if let folder = store.value.downloadsFolder {
+                LabeledContent("Watching") {
+                    Text(URL(fileURLWithPath: folder).lastPathComponent)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .help(folder)
+                }
+                HStack {
+                    Button("Change Folder…") { selectDownloadsFolder(startingAt: folder) }
+                    Button("Turn Off") { store.value.downloadsFolder = nil }
+                }
+                if downloads.status == .unavailable {
+                    Text("This folder is unavailable. Choose it again to resume watching.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            } else {
+                Button("Choose Downloads Folder…") {
+                    selectDownloadsFolder(startingAt: FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first?.path)
+                }
+            }
+            Text("Show recognized downloads in the island and add new, finished files from this folder to the Shelf.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+
         Section("Folder Monitoring") {
             ForEach($store.value.folderWatches) { $watch in
                 VStack(alignment: .leading, spacing: 6) {
@@ -53,6 +81,15 @@ struct FolderMonitoringSettings: View {
                     store.value.folderWatches.append(.init(folder: folder, actionID: "shelf"))
                 }
             }
+        }
+    }
+
+    private func selectDownloadsFolder(startingAt path: String?) {
+        guard let folder = chooseFolder(startingAt: path) else { return }
+        if store.value.downloadsFolder == folder {
+            if downloads.status == .unavailable { downloads.configure(folder: folder) }
+        } else {
+            store.value.downloadsFolder = folder
         }
     }
 

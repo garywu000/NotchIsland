@@ -9,6 +9,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 enum SettingsSection: String, Hashable, Sendable {
+    case layout
     case interaction
     case popups
     case privacy
@@ -90,6 +91,26 @@ struct SettingsView: View {
         self.router = router
     }
 
+    private var simpleLayoutPreview: some View {
+        HStack(spacing: 12) {
+            Label("Now Playing", systemImage: "music.note")
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Rectangle().fill(.white.opacity(0.12)).frame(width: 1, height: 52)
+            VStack(alignment: .leading, spacing: 10) {
+                Label(store.value.simpleTopWidget.title, systemImage: store.value.simpleTopWidget.symbol)
+                Label(store.value.simpleBottomWidget.title, systemImage: store.value.simpleBottomWidget.symbol)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .font(.callout.weight(.medium))
+        .foregroundStyle(.white)
+        .padding(12)
+        .background(.black, in: RoundedRectangle(cornerRadius: 12))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Simple layout preview")
+        .accessibilityValue("Now Playing on the left, \(store.value.simpleTopWidget.title) and \(store.value.simpleBottomWidget.title) on the right")
+    }
+
     var body: some View {
         ScrollViewReader { proxy in
             Form {
@@ -100,20 +121,28 @@ struct SettingsView: View {
                     }
                     .pickerStyle(.segmented)
                     if store.value.simpleLayout {
+                        simpleLayoutPreview
                         Picker("Top right", selection: $store.value.simpleTopWidget) {
                             ForEach(SimpleWidget.allCases) { Label($0.title, systemImage: $0.symbol).tag($0) }
                         }
                         Picker("Bottom right", selection: $store.value.simpleBottomWidget) {
                             ForEach(SimpleWidget.allCases) { Label($0.title, systemImage: $0.symbol).tag($0) }
                         }
+                    } else {
+                        ForEach(ExpandedTab.visibleTabs.filter { $0 != .now }, id: \.self) { tab in
+                            Toggle("Show \(tab.title) tab", isOn: Binding(
+                                get: { !store.value.hiddenStandardTabs.contains(tab.rawValue) },
+                                set: { visible in
+                                    if visible { store.value.hiddenStandardTabs.remove(tab.rawValue) }
+                                    else { store.value.hiddenStandardTabs.insert(tab.rawValue) }
+                                }))
+                        }
                     }
+                    Button("Reset Layout to Default") { store.value.resetLayout() }
                 } header: {
                     Text("Layout")
-                } footer: {
-                    Text(store.value.simpleLayout
-                         ? "Opening the island shows one card: the player on the left and the two widgets you pick on the right."
-                         : "Opening the island shows tabs for Now Playing, the menu bar, the shelf and more.")
                 }
+                .id(SettingsSection.layout)
                 Section("Interaction") {
                     LabeledContent("Hover to open") {
                         Slider(value: $store.value.hoverDelay, in: 0.15...1, step: 0.05)
@@ -467,10 +496,14 @@ struct SettingsView: View {
                 DropActionsSettings(store: store, shortcuts: hub.quickControls)
                     .id(SettingsSection.dropActions)
 
-                FolderMonitoringSettings(store: store)
+                FolderMonitoringSettings(store: store, downloads: hub.downloads)
 
                 Section("Screenshots") {
                     Toggle("Enable Screenshot Inbox", isOn: $store.value.screenshotsEnabled)
+
+                    Button("Open Screenshot Folder") {
+                        NSWorkspace.shared.open(hub.screenshots.folder)
+                    }
 
                     Picker("Tidy unkept screenshots", selection: $store.value.screenshotTidyDays) {
                         Text("Never").tag(0)

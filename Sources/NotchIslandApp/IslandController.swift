@@ -70,7 +70,8 @@ final class IslandController: TrayHost {
         old.presentation != new.presentation || old.stretch != new.stretch ||
             old.compactStyle != new.compactStyle || old.currentTransient != new.currentTransient ||
             old.lastTab != new.lastTab || old.expandedHeight != new.expandedHeight || old.dropTileCount != new.dropTileCount ||
-            old.hasLiveActivity != new.hasLiveActivity || old.isFullScreen != new.isFullScreen
+            old.hasLiveActivity != new.hasLiveActivity || old.isFullScreen != new.isFullScreen ||
+            old.interactionConfig.hiddenStandardTabs != new.interactionConfig.hiddenStandardTabs
     }
     @ObservationIgnored var isMeasuringAnimation = false {
         didSet { if !isMeasuringAnimation { hub.deliverPendingCapture() } }
@@ -843,19 +844,16 @@ final class IslandController: TrayHost {
             let s = Animation.interactiveSpring(response: 0.15, dampingFraction: 0.86)
             return Motion(horizontal: s, vertical: s, veil: .easeOut(duration: 0.2))
         }
-        // A connection alert and a live activity are two sizes of the same island.
-        // Move both edges, height, corner radii and menu bar veil on the same curve.
-        // Springs, not ease-in-out: momentum carries the edges out and settles them like Apple's island.
-        // Out to the AirPods bloom with a hint of overshoot; back to the wings a little softer.
         // The action grid blooms like the open island: width leads, height follows with a little flex.
         if to == .dropTarget && from != .dropTarget {
             return Motion(horizontal: .spring(response: 0.32, dampingFraction: 0.78),
                           vertical: .spring(response: 0.36, dampingFraction: 0.74),
                           veil: .spring(response: 0.32, dampingFraction: 0.9))
         }
-        if from == .compact && to == .transient(.bluetooth) {
-            let out = Animation.spring(response: 0.46, dampingFraction: 0.80)
-            return Motion(horizontal: out, vertical: out, veil: out)
+        if to == .transient(.bluetooth) && !from.isExpanded {
+            // The shallow shell, its edges and the veil should settle together.
+            let inMotion = Animation.spring(response: 0.33, dampingFraction: 0.91)
+            return Motion(horizontal: inMotion, vertical: inMotion, veil: inMotion)
         }
         // The ⌘C check is a small sideways bloom like the AirPods one: quick out, soft back.
         if to == .transient(.copied) && !from.isExpanded {
@@ -866,9 +864,9 @@ final class IslandController: TrayHost {
             let back = Animation.spring(response: 0.42, dampingFraction: 0.88)
             return Motion(horizontal: back, vertical: back, veil: .easeOut(duration: 0.25))
         }
-        if from == .transient(.bluetooth) && to == .compact {
-            let back = Animation.spring(response: 0.50, dampingFraction: 0.86)
-            return Motion(horizontal: back, vertical: back, veil: .easeOut(duration: 0.3))
+        if from == .transient(.bluetooth) && (to == .idle || to == .compact) {
+            let outMotion = Animation.spring(response: 0.36, dampingFraction: 0.94)
+            return Motion(horizontal: outMotion, vertical: outMotion, veil: outMotion)
         }
         switch (from.isExpanded, to.isExpanded) {
         case (false, true):   // springs out of the notch, overshooting a little; height lags width slightly
@@ -1083,11 +1081,9 @@ final class IslandController: TrayHost {
         timers.values.forEach { $0.cancel() }
         timers.removeAll()
         pendingRefresh?.cancel()
-        periodicScan?.cancel()
+        cancelMenuBarScan()
         settleRescans.forEach { $0.cancel() }
         hitExpiry?.cancel()
-        scanTask?.cancel()
-        scanGeneration += 1
         sticky?.invalidate()
         sticky = nil
         tray.detach()   // the hub (and its timers) keeps running
@@ -1097,6 +1093,7 @@ final class IslandController: TrayHost {
     func setFullScreen(_ full: Bool) {
         guard full != machine.isFullScreen else { return }
         if full {
+            cancelMenuBarScan()
             stopLaunchPulse()
             dismissDropInterface()
             panel.ignoresMouseEvents = true
@@ -1171,7 +1168,7 @@ final class IslandController: TrayHost {
     @ObservationIgnored private var leftReadToken = 0
 
     private func remeasureLeftSide() {
-        guard compactOverride == nil, measuredRightMinX != nil else { return }
+        guard !machine.isFullScreen, compactOverride == nil, measuredRightMinX != nil else { return }
         let g = geometry
         // Only the newest read may land: a slow read for the previous app arriving after a quick second switch
         // used to widen the wing over the new app's menus (Codex bug scan #4).
@@ -1183,22 +1180,30 @@ final class IslandController: TrayHost {
             await MainActor.run {
                 guard let self, token == self.leftReadToken,
                       generation == self.scanGeneration || generation + 1 == self.scanGeneration,
-                      g == self.geometry, self.compactOverride == nil else { return }
+                      g == self.geometry, !self.machine.isFullScreen, self.compactOverride == nil else { return }
                 self.measuredLeftMaxX = left
                 self.applyMeasuredStyle()
             }
         }
     }
 
+    private func cancelMenuBarScan() {
+        scanGeneration += 1
+        periodicScan?.cancel()
+        periodicScan = nil
+        scanTask?.cancel()
+        scanTask = nil
+    }
+
     /// Wing clearance from the real menu bar (needs Accessibility; otherwise the chin).
     private func refreshMenuBarLayout() {
         if let forced = compactOverride {
+            cancelMenuBarScan()
             if machine.compactStyle != forced { send(.compactStyleChanged(forced)) }
             return
         }
-        // Hidden in full screen: nothing to lay out, so no AX walks every 10 s; setFullScreen(false) re-scans
-        // (Codex bug scan #6).
-        guard !geometry.isFloating, !machine.isFullScreen else { periodicScan?.cancel(); return }
+        // Full-screen panels resume scanning when shown again.
+        guard !geometry.isFloating, !machine.isFullScreen else { return }
         let g = geometry
         scanGeneration += 1
         let generation = scanGeneration
