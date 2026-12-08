@@ -144,19 +144,20 @@ public extension TransientKind {
         case .volume, .brightness, .inputSource, .capsLock, .spaceSwitch: 224
         case .systemAlert, .notification: 420   // two lines + two pills + close without truncating (visual QA)
         case .meeting: 360
-        case .bluetooth: 305                     // notch + 60 pt each side: iPhone-style AirPods bloom
+        case .bluetooth: 185 + 2 * IslandLayout.bluetoothWingWidth  // reference notch; live width follows the display
         case .copied: 299                        // a small sideways bloom: check left, "Copied" right
         case .privacy: 340                                 // app + "Microphone · Camera (likely …)" without truncation (M6 QA)
         default: 272
         }
     }
-    /// Height below the camera: drop-down pop-ups add a 32 pt band; the AirPods bloom grows sideways
-    /// (like the iPhone) and only 6 pt down.
+    /// Height below the camera. Bluetooth adds just enough depth to distinguish it from Now Playing.
     /// Two-line pop-ups (privacy) get a 46 pt band so the row sits centred instead of pressed to the bottom.
     var extraHeight: CGFloat {
-        switch self { case .screenshot: 88; case .bluetooth, .copied: 6; case .privacy, .systemAlert, .notification: 46; default: 32 }
+        switch self { case .screenshot: 88; case .bluetooth: 2; case .copied: 6; case .privacy, .systemAlert, .notification: 46; default: 32 }
     }
-    var bottomRadius: CGFloat { self == .bluetooth || self == .copied ? 14 : 22 }
+    var bottomRadius: CGFloat {
+        switch self { case .bluetooth: 12; case .copied: 14; default: 22 }
+    }
     /// Interactive pop-ups receive clicks inside the island.
     var acceptsClicks: Bool { [.timerFinished, .screenshot, .meeting, .activity, .privacy, .systemAlert, .notification].contains(self) }
     var hasInteractiveControls: Bool { [.meeting, .privacy, .screenshot, .activity, .systemAlert, .notification].contains(self) }

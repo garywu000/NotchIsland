@@ -21,6 +21,7 @@ final class ActivityHub {
     let cameraNotes = CameraNotesStore()
     @ObservationIgnored lazy var dropActions = DropActionsController(shelf: shelf, activities: activityAPI,
                                                                     cameraNotes: cameraNotes, hub: self)
+    @ObservationIgnored lazy var downloads = DownloadsController(shelf: shelf, activities: activityAPI)
     let appVolume = AppVolumeService()
     var audioRoutes = AudioRouteService()
     let noteEditor = NoteEditorWindow()
@@ -223,6 +224,7 @@ final class ActivityHub {
         activityAPI.agentHandler = { [weak agents] url in agents?.handle(url) }
         activityAPI.dropActionHandler = { [weak self] request in self?.dropActions.receive(request) }
         dropActions.configureWatches(settings.folderWatches)
+        if let folder = settings.downloadsFolder { downloads.configure(folder: folder) }
         agents.expire()
         activityAPI.start()
         privacy.onChange = { [weak self] in
@@ -331,6 +333,7 @@ final class ActivityHub {
         appVolume.stop()
         audioRoutes.stop()
         dropActions.stop()
+        if settings.downloadsFolder != nil { downloads.configure(folder: nil) }
         shelf.flush()
         quickControls.stop(); privacy.stop()
         for observer in controlObservers { NSWorkspace.shared.notificationCenter.removeObserver(observer) }
@@ -437,6 +440,7 @@ final class ActivityHub {
             activityAPI.enabled = value.activityAPIEnabled
             screenshots.applySettings(value)
             if previous.folderWatches != value.folderWatches { dropActions.configureWatches(value.folderWatches) }
+            if previous.downloadsFolder != value.downloadsFolder { downloads.configure(folder: value.downloadsFolder) }
         }
         calendar.watchedCalendarIDs = value.watchedCalendarIDs
         calendar.meetingAlertMinutes = value.meetingAlertMinutes

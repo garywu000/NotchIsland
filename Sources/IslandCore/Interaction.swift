@@ -11,6 +11,8 @@ public struct InteractionConfig: Sendable, Equatable {
     public var swipeCommitDistance: CGFloat = 40
     public var swipeMaxStretch: CGFloat = 24
     public var tabSwipeDistance: CGFloat = 40
+    public var simpleLayout = false
+    public var hiddenStandardTabs: Set<String> = []
     public var axisLockDistance: CGFloat = 8
     public var axisLockRatio: CGFloat = 1.5
 
@@ -100,6 +102,9 @@ public struct IslandStateMachine: Sendable {
     private var config: InteractionConfig
     /// Read-only, for the app's own swipe routing (it locks direction the same way the island does).
     public var interactionConfig: InteractionConfig { config }
+    public var standardTabs: [ExpandedTab] {
+        geometry.tabs.filter { $0 == .now || !config.hiddenStandardTabs.contains($0.rawValue) }
+    }
     private var disabledPopups: Set<String> = []
     private var runningTimers: Set<TimerID> = []
     private var dragPrevious: IslandPresentation?
@@ -156,7 +161,11 @@ public struct IslandStateMachine: Sendable {
         if case let .preferencesChanged(next, disabled) = input {
             var effects: [IslandEffect] = []
             if next != config {
+                let switchingToSimple = next.simpleLayout && !config.simpleLayout
+                let tabsChanged = config.hiddenStandardTabs != next.hiddenStandardTabs
                 config = next
+                if switchingToSimple { resetTabSelection(keeping: [.now]) }
+                else if tabsChanged { resetTabSelection(keeping: standardTabs) }
                 effects += cancel(.settle) + cancel(.anticipation) + cancel(.dwellOpen)
                 if case .anticipation = presentation { presentation = rest }
             }
@@ -371,13 +380,23 @@ public struct IslandStateMachine: Sendable {
         return []
     }
 
+    private mutating func resetTabSelection(keeping tabs: [ExpandedTab]) {
+        if geometry.tabs.contains(lastTab), !tabs.contains(lastTab) { lastTab = .now }
+        if case let .expanded(mode, tab) = presentation, geometry.tabs.contains(tab), !tabs.contains(tab) {
+            presentation = .expanded(mode, .now)
+        }
+        if case let .expanded(mode, tab)? = dragPrevious, geometry.tabs.contains(tab), !tabs.contains(tab) {
+            dragPrevious = .expanded(mode, .now)
+        }
+    }
+
     private mutating func close() -> [IslandEffect] {
         gesture = nil
         currentTransient = nil
         transientHovered = false
         pendingBluetooth = nil
         presentation = rest
-        if [.mirror, .notes, .audio].contains(lastTab) { lastTab = .now }
+        if config.simpleLayout || !standardTabs.contains(lastTab) { lastTab = .now }
         stretch = 0
         return cancelAll() + nextSystemAlert()
     }
@@ -513,10 +532,10 @@ public struct IslandStateMachine: Sendable {
         case .horizontal:
             if case let .expanded(mode, tab) = presentation, abs(active.x) >= config.tabSwipeDistance {
                 active.committed = true
-                let tabs = geometry.tabs
+                let tabs = standardTabs
                 let index = tabs.firstIndex(of: tab) ?? 0
                 let nextIndex = max(0, min(tabs.count - 1, index + (active.x > 0 ? -1 : 1)))
-                if nextIndex != index || tab == .mirror {
+                if nextIndex != index || tab == .mirror || (geometry.tabs.contains(tab) && !tabs.contains(tab)) {
                     let nextTab = tabs[nextIndex]
                     presentation = .expanded(mode, nextTab)
                     lastTab = nextTab

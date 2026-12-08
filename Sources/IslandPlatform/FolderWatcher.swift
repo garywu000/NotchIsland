@@ -38,13 +38,32 @@ public actor FolderWatcher {
         }
     }
 
+    public enum DownloadsStatus: Equatable, Sendable {
+        case available(active: Int)
+        case unavailable
+    }
+
+    private struct Snapshot {
+        var files: [URL: Sample] = [:]
+        var downloadTargets: Set<String> = []
+        var activeDownloads = 0
+    }
+
     private struct State {
         var watch: FolderWatch
         let root: URL
+        var downloadsStatus: DownloadsStatus?
+        var downloadTargets: Set<String> = []
         var seeded = false
         var seen: [String: DropFileIdentity] = [:]
         var previous: [URL: Sample] = [:]
         var outputs: Set<String> = []
+
+        init(watch: FolderWatch) {
+            self.watch = watch
+            let directory = URL(fileURLWithPath: (watch.folder as NSString).expandingTildeInPath, isDirectory: true)
+            root = FolderWatcher.canonicalDirectory(directory)
+        }
 
         func contains(_ url: URL) -> Bool {
             let parent = url.deletingLastPathComponent().path
@@ -64,11 +83,17 @@ public actor FolderWatcher {
 
     private var states: [UUID: State] = [:]
     private var timer: (any DispatchSourceTimer)?
+    private var timerID: UUID?
+    private var directorySource: (any DispatchSourceFileSystemObject)?
     private let ignoredFiles: Set<String>
+    private let onDownloadsStatus: (@Sendable (FolderWatch, DownloadsStatus) -> Void)?
     private let onReady: @Sendable (Candidate) -> Void
 
-    public init(ignoring files: [URL] = [], onReady: @escaping @Sendable (Candidate) -> Void) {
+    public init(ignoring files: [URL] = [],
+                onDownloadsStatus: (@Sendable (FolderWatch, DownloadsStatus) -> Void)? = nil,
+                onReady: @escaping @Sendable (Candidate) -> Void) {
         self.ignoredFiles = Set(files.map { Self.canonicalPath($0).path })
+        self.onDownloadsStatus = onDownloadsStatus
         self.onReady = onReady
     }
 
@@ -84,51 +109,121 @@ public actor FolderWatcher {
                 state.watch = watch
                 states[watch.id] = state
             } else {
-                let directory = URL(fileURLWithPath: (watch.folder as NSString).expandingTildeInPath, isDirectory: true)
-                let root = Self.canonicalDirectory(directory)
-                var state = State(watch: watch, root: root)
+                var state = State(watch: watch)
                 if let snapshot = scan(state) {
-                    state.seen = Dictionary(uniqueKeysWithValues: snapshot.map { ($0.key.path, $0.value.identity) })
+                    state.seen = Dictionary(uniqueKeysWithValues: snapshot.files.map { ($0.key.path, $0.value.identity) })
                     state.seeded = true
                 }
                 states[watch.id] = state
             }
         }
-        if states.isEmpty {
-            timer?.cancel()
-            timer = nil
-        } else if timer == nil {
-            let source = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
-            source.schedule(deadline: .now() + .seconds(2), leeway: .milliseconds(100))
-            source.setEventHandler { [weak self] in Task { await self?.tick() } }
-            timer = source
-            source.resume()
+        if states.isEmpty { cancelPoll() }
+        else { schedulePoll(after: .seconds(2)) }
+    }
+
+    /// Downloads uses one non-recursive directory watch. Once files settle, only a folder change wakes it.
+    public func configureDownloads(_ watch: FolderWatch?) {
+        stopDownloadsObservation()
+        guard let watch, watch.enabled else { return }
+        let state = State(watch: watch)
+        let descriptor = open(state.root.path, O_EVTONLY | O_CLOEXEC | O_DIRECTORY)
+        guard descriptor >= 0 else {
+            onDownloadsStatus?(watch, .unavailable)
+            return
+        }
+
+        let invalidation: DispatchSource.FileSystemEvent = [.delete, .rename, .revoke]
+        let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: descriptor,
+                                                               eventMask: [.write, invalidation],
+                                                               queue: .global(qos: .utility))
+        source.setCancelHandler { close(descriptor) }
+        source.setEventHandler { [weak self, weak source] in
+            guard let source else { return }
+            let invalidated = !source.data.intersection(invalidation).isEmpty
+            Task { await self?.downloadsDirectoryChanged(watch.id, invalidated: invalidated) }
+        }
+        directorySource = source
+        states[watch.id] = state
+        source.resume()
+        poll()
+    }
+
+    private func stopDownloadsObservation() {
+        directorySource?.cancel()
+        directorySource = nil
+        states.removeAll()
+        cancelPoll()
+    }
+
+    private func downloadsDirectoryChanged(_ id: UUID, invalidated: Bool) {
+        guard let state = states[id] else { return }
+        if invalidated {
+            stopDownloadsObservation()
+            onDownloadsStatus?(state.watch, .unavailable)
+        } else {
+            schedulePoll(after: .milliseconds(250))
         }
     }
 
-    private func tick() {
-        guard let timer else { return }
+    private func schedulePoll(after delay: DispatchTimeInterval) {
+        guard timer == nil else { return }
+        let id = UUID()
+        let source = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
+        source.schedule(deadline: .now() + delay, leeway: .milliseconds(100))
+        source.setEventHandler { [weak self] in Task { await self?.tick(id) } }
+        timer = source
+        timerID = id
+        source.resume()
+    }
+
+    private func cancelPoll() {
+        timer?.cancel()
+        timer = nil
+        timerID = nil
+    }
+
+    private func tick(_ id: UUID) {
+        guard timerID == id, let timer else { return }
         poll()
-        // Start the next interval after this walk, even if the filesystem was slow.
-        timer.schedule(deadline: .now() + .seconds(2), leeway: .milliseconds(100))
+        if directorySource != nil && states.values.allSatisfy({ $0.previous.isEmpty }) {
+            cancelPoll()
+        } else {
+            // Allow a full settling interval after each walk, even on a slow filesystem.
+            timer.schedule(deadline: .now() + .seconds(2), leeway: .milliseconds(100))
+        }
     }
 
     func poll() {
         for id in Array(states.keys) {
-            guard var state = states[id], let snapshot = scan(state) else {
-                states[id]?.previous = [:]
+            guard var state = states[id] else { continue }
+            let downloads = directorySource != nil
+            guard let snapshot = scan(state, downloads: downloads) else {
+                state.previous = [:]
+                if downloads { publishDownloadsStatus(.unavailable, for: &state) }
+                states[id] = state
                 continue
+            }
+            if downloads {
+                state.downloadTargets = snapshot.downloadTargets
+                publishDownloadsStatus(.available(active: snapshot.activeDownloads), for: &state)
+                let paths = Set(snapshot.files.keys.map(\.path))
+                state.seen = state.seen.filter { paths.contains($0.key) }
             }
             var ready: [Candidate] = []
             var previous: [URL: Sample] = [:]
-            for (url, sample) in snapshot where state.seen[url.path] != sample.identity && !state.isOutput(url) {
+            for (url, sample) in snapshot.files where state.seen[url.path] != sample.identity && !state.isOutput(url) {
+                let hasPartial = snapshot.downloadTargets.contains(url.lastPathComponent)
                 if !state.seeded {
-                    state.seen[url.path] = sample.identity
+                    // A zero-byte destination with a partial can finish in place after opt-in.
+                    if !hasPartial || sample.size > 0 { state.seen[url.path] = sample.identity }
+                } else if hasPartial {
+                    continue
                 } else if let last = state.previous[url], last.identity == sample.identity,
                           FolderWatchRules.isReady(sizes: [last.size, sample.size]) {
                     state.seen[url.path] = sample.identity
                     ready.append(.init(watch: state.watch, url: url, sample: sample))
-                } else {
+                } else if !downloads || sample.size > 0 || state.previous[url] != sample {
+                    // A permanent empty file must not keep the Downloads timer awake.
                     previous[url] = sample
                 }
             }
@@ -142,12 +237,14 @@ public actor FolderWatcher {
     /// Recheck a queued file after the app has finished its previous action and recorded its outputs.
     public func claim(_ candidate: Candidate) -> Bool {
         guard var state = states[candidate.watch.id], state.watch == candidate.watch,
-              !state.isOutput(candidate.url), let sample = Sample(candidate.url) else { return false }
+              !state.isOutput(candidate.url), !state.downloadTargets.contains(candidate.url.lastPathComponent),
+              let sample = Sample(candidate.url) else { return false }
         if sample == candidate.sample { return true }
         if state.seen[candidate.url.path] == candidate.sample.identity {
             state.seen[candidate.url.path] = nil
             state.previous[candidate.url] = sample
             states[candidate.watch.id] = state
+            if directorySource != nil { schedulePoll(after: .seconds(2)) }
         }
         return false
     }
@@ -161,20 +258,49 @@ public actor FolderWatcher {
         }
     }
 
-    private func scan(_ state: State) -> [URL: Sample]? {
+    private func publishDownloadsStatus(_ status: DownloadsStatus, for state: inout State) {
+        guard state.downloadsStatus != status else { return }
+        state.downloadsStatus = status
+        onDownloadsStatus?(state.watch, status)
+    }
+
+    private func scan(_ state: State, downloads: Bool = false) -> Snapshot? {
+        if downloads { return scanDownloads(state) }
         var directory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: state.root.path, isDirectory: &directory), directory.boolValue else { return nil }
         let options: FileManager.DirectoryEnumerationOptions = state.watch.includeSubfolders
             ? [.skipsPackageDescendants, .skipsHiddenFiles] : [.skipsSubdirectoryDescendants, .skipsHiddenFiles]
         guard let entries = FileManager.default.enumerator(at: state.root, includingPropertiesForKeys: nil,
                                                             options: options) else { return nil }
-        var snapshot: [URL: Sample] = [:]
+        var snapshot = Snapshot()
         for case let url as URL in entries {
             guard FolderWatchRules.isCandidate(url.lastPathComponent), !ignoredFiles.contains(url.path), !state.isOutput(url) else {
                 entries.skipDescendants()
                 continue
             }
-            if let sample = Sample(url) { snapshot[url] = sample }
+            if let sample = Sample(url) { snapshot.files[url] = sample }
+        }
+        return snapshot
+    }
+
+    private func scanDownloads(_ state: State) -> Snapshot? {
+        guard let entries = try? FileManager.default.contentsOfDirectory(at: state.root, includingPropertiesForKeys: nil,
+                                                                         options: .skipsHiddenFiles) else { return nil }
+        var snapshot = Snapshot()
+        for url in entries where !ignoredFiles.contains(url.path) {
+            let name = url.lastPathComponent
+            if let target = FolderWatchRules.downloadDestination(for: name) {
+                var info = stat()
+                guard lstat(url.path, &info) == 0 else { continue }
+                let type = info.st_mode & S_IFMT
+                // A Safari partial can be a package. Symlinks are neither downloads nor Shelf candidates.
+                if type == S_IFREG || (type == S_IFDIR && url.pathExtension.lowercased() == "download") {
+                    snapshot.activeDownloads += 1
+                    snapshot.downloadTargets.insert(target)
+                }
+            } else if FolderWatchRules.isCandidate(name), let sample = Sample(url) {
+                snapshot.files[url] = sample
+            }
         }
         return snapshot
     }
@@ -196,5 +322,8 @@ public actor FolderWatcher {
         return canonicalDirectory(parent).appendingPathComponent(directory.lastPathComponent, isDirectory: true)
     }
 
-    deinit { timer?.cancel() }
+    deinit {
+        directorySource?.cancel()
+        timer?.cancel()
+    }
 }

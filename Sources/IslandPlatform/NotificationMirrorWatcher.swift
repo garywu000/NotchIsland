@@ -24,6 +24,8 @@ public final class NotificationMirrorWatcher {
     private(set) var pendingScan: Task<Void, Never>?
     /// Banners already reported (by Accessibility id), so a banner that stays on screen is shown once.
     private var seen: [String] = []
+    // macOS can expose a banner before its text and controls arrive. Retry only the incomplete banners.
+    private var retryUntil: [String: TimeInterval] = [:]
     /// The live banner elements, so the island's buttons can press the real ones.
     private var elements: [String: AXUIElement] = [:]
     private var seeded = false
@@ -53,6 +55,7 @@ public final class NotificationMirrorWatcher {
     public func start() {
         guard poll == nil, isTrusted() else { return }
         seeded = false
+        retryUntil.removeAll()
         if let pid = notificationCenterPID() { attach(to: pid) }
         poll = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.queueScan() }
@@ -67,6 +70,7 @@ public final class NotificationMirrorWatcher {
         if let observer { CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .defaultMode) }
         observer = nil; observedPID = 0
         elements.removeAll()
+        retryUntil.removeAll()
     }
 
     // MARK: Actions from the island
@@ -148,22 +152,51 @@ public final class NotificationMirrorWatcher {
             // open panel's history list is (see collect).
             collect(window, depth: 0, into: &found)
         }
-        lastScanMicroseconds = Int((DispatchTime.now().uptimeNanoseconds - started) / 1000)
-        if tracing { recordShape(app) }
         lastFound = found.count
         elements = Dictionary(found, uniquingKeysWith: { a, _ in a })
-        // A burst of unseen items at once is the Notification Center list opening, not new banners: note them only.
-        let firstScan = !seeded || found.filter { !seen.contains($0.0) }.count > 3
-        seeded = true
-        for (id, element) in found where !seen.contains(id) {
-            seen.append(id)
-            if seen.count > 200 { seen.removeFirst(seen.count - 200) }
-            // Banners already up when the watcher starts are old news.
-            guard !firstScan, let note = read(element, id: id),
-                  MirroredNotificationParser.allows(note, apps: apps) else { continue }
+        let notes = newNotifications(ids: found.map(\.0), now: ProcessInfo.processInfo.systemUptime) { id in
+            elements[id].flatMap { read($0, id: id) }
+        }
+        lastScanMicroseconds = Int((DispatchTime.now().uptimeNanoseconds - started) / 1000)
+        if tracing { recordShape(app) }
+        for note in notes {
             reportedCount += 1
             stream.continuation.yield(.appNotification(note))
         }
+    }
+
+    func newNotifications(ids: [String], now: TimeInterval,
+                          read: (String) -> MirroredNotification?) -> [MirroredNotification] {
+        let current = Set(ids)
+        retryUntil = retryUntil.filter { current.contains($0.key) }
+        let arrivals = current.filter { !seen.contains($0) && retryUntil[$0] == nil }
+        // A burst of unseen items at once is the Notification Center list opening.
+        let suppressArrivals = !seeded || arrivals.count > 3
+        seeded = true
+        var notes: [MirroredNotification] = []
+        for id in ids where !seen.contains(id) {
+            if suppressArrivals, retryUntil[id] == nil {
+                seen.append(id)
+                continue
+            }
+            let note = read(id)
+            let deadline = retryUntil[id] ?? now + 3
+            if now < deadline, waitsForControls(note) {
+                retryUntil[id] = deadline
+                continue
+            }
+            retryUntil[id] = nil
+            seen.append(id)
+            if let note, MirroredNotificationParser.allows(note, apps: apps) { notes.append(note) }
+        }
+        if seen.count > 200 { seen.removeFirst(seen.count - 200) }
+        return notes
+    }
+
+    private func waitsForControls(_ note: MirroredNotification?) -> Bool {
+        guard let note else { return true }
+        let faceTime = note.matchesSource(name: "FaceTime", bundleIdentifier: "com.apple.FaceTime")
+        return faceTime && (!note.isCall || !note.actions.contains(where: MirroredNotificationParser.isDecline))
     }
 
     /// Finds notification items, skipping the widget area (calendar, weather…) without walking into it.

@@ -21,6 +21,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public var trashOnDropGrid = true
     public private(set) var didAddTrashTile = true
     public var folderWatches: [FolderWatch] = []
+    public var downloadsFolder: String?
 
     public var clipboardEnabled: Bool = true
     public var clipboardLimit: Int = 30
@@ -74,6 +75,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public var liveWaveform = true
     public var simpleTopWidget: SimpleWidget = .calendar
     public var simpleBottomWidget: SimpleWidget = .agents
+    public var hiddenStandardTabs: Set<String> = []
     /// Prototype: repeat macOS notification banners (and incoming calls) in the island. Off by default.
     public var mirrorNotifications = false
     /// Apps whose notifications are repeated (names or bundle IDs); empty means all. Calls always come through.
@@ -85,9 +87,9 @@ public struct AppSettings: Codable, Sendable, Equatable {
         case alertThermal, alertMemory, alertStuckApp, alertIgnoredApps, alertSpaceSwitch, spaceLabels, hideNowPlayingDuringFocus
         case agentsEnabled, systemStatsEnabled, siriGlowEnabled
         case updateChecksEnabled, announcedUpdateVersion, autoInstallUpdates, screenshotsDesktopRestored, screenshotDesktopAccessRequested
-        case dropActions, dropGridEnabled, trashOnDropGrid, didAddTrashTile, folderWatches
+        case dropActions, dropGridEnabled, trashOnDropGrid, didAddTrashTile, folderWatches, downloadsFolder
         case cameraNotesConfig, cameraNotesAutoPromoteInMeetings, cameraNotesStayOpen, perAppVolumeEnabled, rememberAppLevels
-        case simpleLayout, simpleTopWidget, simpleBottomWidget, liveWaveform, mirrorNotifications, mirrorNotificationApps
+        case simpleLayout, simpleTopWidget, simpleBottomWidget, hiddenStandardTabs, liveWaveform, mirrorNotifications, mirrorNotificationApps
         case privacyIndicatorEnabled, quickControls, focusShortcutName, keepAwakeDefaultMinutes
         case version, hoverDelay, disabledPopups, nowPlayingEnabled, onboardingCompleted, externalPillEnabled
         case clipboardEnabled, clipboardLimit, clipboardPersistHistory, clipboardPasteDirectly, clipboardExcludedBundleIDs, activityAPIEnabled, screenshotsEnabled, screenshotTidyDays, screenshotsManaged, screenshotPreviousDefaults, meetingAlertMinutes, watchedCalendarIDs
@@ -111,6 +113,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
         dropActions = try c.decodeIfPresent([DropAction].self, forKey: .dropActions) ?? dropActions
         dropGridEnabled = try c.decodeIfPresent(Bool.self, forKey: .dropGridEnabled) ?? dropGridEnabled
         folderWatches = try c.decodeIfPresent([FolderWatch].self, forKey: .folderWatches) ?? folderWatches
+        downloadsFolder = try c.decodeIfPresent(String.self, forKey: .downloadsFolder)
         let savedTrashOnGrid = try c.decodeIfPresent(Bool.self, forKey: .trashOnDropGrid)
         // Older files with a Trash action and no flag kept Trash off the drag grid; keep it that way.
         trashOnDropGrid = savedTrashOnGrid ?? !dropActions.contains(where: { $0.kind == .trash })
@@ -153,6 +156,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
         perAppVolumeEnabled = try c.decodeIfPresent(Bool.self, forKey: .perAppVolumeEnabled) ?? perAppVolumeEnabled
         rememberAppLevels = try c.decodeIfPresent(Bool.self, forKey: .rememberAppLevels) ?? rememberAppLevels
         simpleLayout = try c.decodeIfPresent(Bool.self, forKey: .simpleLayout) ?? simpleLayout
+        hiddenStandardTabs = (try? c.decodeIfPresent(Set<String>.self, forKey: .hiddenStandardTabs)) ?? []
         liveWaveform = try c.decodeIfPresent(Bool.self, forKey: .liveWaveform) ?? liveWaveform
         mirrorNotifications = try c.decodeIfPresent(Bool.self, forKey: .mirrorNotifications) ?? mirrorNotifications
         mirrorNotificationApps = try c.decodeIfPresent([String].self, forKey: .mirrorNotificationApps) ?? mirrorNotificationApps
@@ -181,10 +185,20 @@ public struct AppSettings: Codable, Sendable, Equatable {
         else { disabledPopups.insert(kind.rawValue) }
     }
 
+    public mutating func resetLayout() {
+        let defaults = Self()
+        simpleLayout = defaults.simpleLayout
+        simpleTopWidget = defaults.simpleTopWidget
+        simpleBottomWidget = defaults.simpleBottomWidget
+        hiddenStandardTabs = defaults.hiddenStandardTabs
+    }
+
     public var interaction: InteractionConfig {
         var config = InteractionConfig()
         config.hoverOpenDwell = min(1, max(0.15, hoverDelay))
         config.anticipationDelay = min(config.anticipationDelay, config.hoverOpenDwell / 2)
+        config.simpleLayout = simpleLayout
+        config.hiddenStandardTabs = hiddenStandardTabs
         return config
     }
 

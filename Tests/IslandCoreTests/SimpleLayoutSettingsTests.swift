@@ -34,3 +34,33 @@ struct SimpleLayoutSettingsTests {
         #expect(s.simpleLayout == false)
     }
 }
+
+@Test func hiddenStandardTabsPersistAndResetWithoutTouchingOtherSettings() throws {
+    var settings = try AppSettings.decode(Data(#"{"simpleLayout":true,"simpleTopWidget":"timer"}"#.utf8))
+    #expect(settings.hiddenStandardTabs.isEmpty)
+    settings.hiddenStandardTabs = ["clipboard", "now", "futureTab"]
+    settings.downloadsFolder = "/tmp/Sample Downloads"
+    let restored = try AppSettings.decode(JSONEncoder().encode(settings))
+    #expect(restored.hiddenStandardTabs == settings.hiddenStandardTabs)
+    var island = IslandStateMachine(geometry: try milestoneGeometry(), config: restored.interaction)
+    #expect(island.standardTabs == [.now, .shelf, .menuBar])
+    _ = island.send(.togglePinned)
+    _ = island.send(.selectTab(.shelf))
+    settings.hiddenStandardTabs.insert("shelf")
+    _ = island.send(.preferencesChanged(settings.interaction, disabledPopups: []))
+    #expect(island.presentation == .expanded(.pinned, .now))
+    #expect(island.standardTabs == [.now, .menuBar])
+
+    let floating = NotchGeometry(floatingOn: CGRect(x: 0, y: 0, width: 1200, height: 800), menuBarInset: 24)
+    #expect(IslandStateMachine(geometry: floating, config: settings.interaction).standardTabs == [.now])
+    settings.resetLayout()
+    #expect(!settings.simpleLayout && settings.simpleTopWidget == .calendar && settings.simpleBottomWidget == .agents)
+    #expect(settings.hiddenStandardTabs.isEmpty)
+    #expect(settings.downloadsFolder == "/tmp/Sample Downloads")
+
+    _ = island.send(.preferencesChanged(settings.interaction, disabledPopups: []))
+    _ = island.send(.selectTab(.shelf))
+    settings.simpleLayout = true
+    _ = island.send(.preferencesChanged(settings.interaction, disabledPopups: []))
+    #expect(island.presentation == .expanded(.pinned, .now))
+}

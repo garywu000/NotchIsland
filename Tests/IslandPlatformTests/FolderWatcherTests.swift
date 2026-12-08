@@ -219,3 +219,58 @@ func watchExecutionRejectsFilesReplacedOrResizedAfterClaim(replace: Bool) async 
     #expect(try Set(files.contentsOfDirectory(atPath: root.path)) == ["Out", "report.pdf"])
     await watcher.configure([])
 }
+
+@Test func downloadsWatcherHandlesPartialPackagesPlaceholdersAndCanceledFiles() async throws {
+    let files = FileManager.default
+    let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    try files.createDirectory(at: root, withIntermediateDirectories: false)
+    defer { try? files.removeItem(at: root) }
+    let sample = Data("synthetic download".utf8)
+    let placeholder = root.appendingPathComponent("report.pdf")
+    let part = root.appendingPathComponent("report.pdf.part")
+    let package = root.appendingPathComponent("installer.dmg.download", isDirectory: true)
+    let canceled = root.appendingPathComponent("Unconfirmed 1.crdownload")
+    try sample.write(to: root.appendingPathComponent("already-there.txt"))
+    try Data().write(to: placeholder)
+    try sample.write(to: part)
+    try files.createDirectory(at: package, withIntermediateDirectories: false)
+    try sample.write(to: canceled)
+    try files.createSymbolicLink(at: root.appendingPathComponent("symlink.crdownload"), withDestinationURL: canceled)
+
+    let statuses = Mutex<[FolderWatcher.DownloadsStatus]>([])
+    let ready = Mutex<[FolderWatcher.Candidate]>([])
+    let watcher = FolderWatcher(onDownloadsStatus: { _, status in statuses.withLock { $0.append(status) } },
+                                onReady: { candidate in ready.withLock { $0.append(candidate) } })
+    let watch = FolderWatch(folder: root.path, actionID: "shelf")
+    await watcher.configureDownloads(watch)
+    #expect(statuses.withLock { $0 } == [.available(active: 3)])
+
+    try sample.write(to: placeholder)
+    try sample.write(to: root.appendingPathComponent("ignored.tmp"))
+    await watcher.poll()
+    await watcher.poll()
+    #expect(ready.withLock { $0.isEmpty })
+
+    try files.removeItem(at: canceled)
+    try files.removeItem(at: package)
+    await watcher.poll()
+    #expect(statuses.withLock { $0.last } == .available(active: 1))
+    try files.removeItem(at: part)
+    await watcher.poll()
+    #expect(statuses.withLock { $0.last } == .available(active: 0))
+    await watcher.poll()
+    await watcher.poll()
+    let candidates = ready.withLock { $0 }
+    #expect(candidates.map(\.url.lastPathComponent) == ["report.pdf"])
+    let candidate = try #require(candidates.first)
+    #expect(await watcher.claim(candidate))
+
+    await watcher.configureDownloads(nil)
+    #expect(!(await watcher.claim(candidate)))
+    try sample.write(to: root.appendingPathComponent("downloaded-while-off.txt"))
+    await watcher.configureDownloads(.init(folder: root.path, actionID: "shelf"))
+    await watcher.poll()
+    await watcher.poll()
+    #expect(ready.withLock { $0.count } == 1)
+    await watcher.configureDownloads(nil)
+}

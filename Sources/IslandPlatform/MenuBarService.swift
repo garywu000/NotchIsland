@@ -45,11 +45,14 @@ public actor MenuBarService {
 
     /// Each call takes a fresh inventory, including retries after incomplete results.
     public func scanItems(dividerID: String?, tucking: Bool, geometry: NotchGeometry) -> TrayScan? {
-        elements.removeAll()
-        guard isTrusted(), let raw = scan(), isTrusted() else {
+        guard !Task.isCancelled else { return nil }
+        let raw = isTrusted() ? scan() : nil
+        guard !Task.isCancelled else { return nil }
+        guard let raw, isTrusted() else {
             clearInventory()
             return nil
         }
+        elements.removeAll()
         let scan = identities.resolve(raw)
         let readable = scan.items.filter { !$0.item.frame.isNull }
         let dividerCandidates = readable.filter { $0.isOwn && $0.title == TuckDivider.dividerTitle && $0.isActivatable }

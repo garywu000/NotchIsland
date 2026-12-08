@@ -468,15 +468,21 @@ final class DebugBridge {
                     .background(UnevenRoundedRectangle(bottomLeadingRadius: 28, bottomTrailingRadius: 28).fill(.black))
                     .padding(20).background(Color(white: 0.82)), "render-simple-\(i + 1).png")
         }
-        // The AirPods arriving: before, mid-turn (approximated) and settled.
+        let geometry = island.geometry
+        let target = IslandLayout.spec(for: .transient(.bluetooth), geometry: geometry, compactStyle: .chin)
+        let wing = IslandLayout.bluetoothWingWidth(for: geometry)
+        let samples: [(String, String, Int?)] = [
+            ("AirPods Pro", "airpods.pro", 82),
+            ("AirPods Max", "airpodsmax", 13),
+            ("Headphones", "headphones", nil),
+        ]
         let frames = VStack(spacing: 10) {
-            ForEach([false, true], id: \.self) { arrived in
-                HStack(spacing: 0) {
-                    AirPodsGlyph(symbol: "airpods.pro", arrived: arrived).frame(width: 60)
-                    Color.clear.frame(width: notch)
-                    BatteryRing(percent: 82, fill: arrived ? 0.82 : 0.3, color: .green).frame(width: 60)
-                }
-                .frame(height: 38).background(Capsule().fill(.black))
+            ForEach(samples.indices, id: \.self) { index in
+                let (name, symbol, battery) = samples[index]
+                DeviceConnectedView(name: name, symbol: symbol, batteryPercent: battery,
+                                    notchWidth: notch, wingWidth: wing, animates: false)
+                    .frame(width: target.frame.width, height: target.frame.height)
+                    .background(Capsule().fill(.black))
             }
         }
         .padding(20).background(Color(white: 0.82))
@@ -506,7 +512,10 @@ final class DebugBridge {
             let mic = PrivacyUsage(microphoneInUseUnattributed: true)
             let both = PrivacyUsage(microphoneInUseUnattributed: true, cameraOn: true)
             ForEach([(28, mic), (37, both), (44, both)] as [(CGFloat, PrivacyUsage)], id: \.0) { w, usage in
-                row(w) { ConnectionMorphView(info: track, device: nil, compactWing: w, notchWidth: notch, privacy: usage) }
+                row(w) {
+                    ConnectionMorphView(info: track, device: nil, compactLeading: w, compactTrailing: w,
+                                        bluetoothWing: IslandLayout.bluetoothWingWidth, notchWidth: notch, privacy: usage)
+                }
             }
             ForEach([32, 36] as [CGFloat], id: \.self) { w in
                 row(w + 4) { TimerCompactView(info: timer, style: .wings(leading: w, trailing: w), notchWidth: notch) }

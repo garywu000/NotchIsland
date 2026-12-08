@@ -33,6 +33,15 @@ public struct IslandShapeSpec: Sendable, Equatable {
 }
 
 public enum IslandLayout {
+    public static let bluetoothWingWidth: CGFloat = 34
+
+    /// Equal space for the device and battery on either side of the camera or the floating pill's center.
+    public static func bluetoothWingWidth(for geometry: NotchGeometry) -> CGFloat {
+        let notch = geometry.notchRect
+        let screen = geometry.screenFrame
+        return max(0, min(bluetoothWingWidth, notch.minX - screen.minX, screen.maxX - notch.maxX))
+    }
+
     // Reserve equal space for the two utility groups even when only one is visible.
     public static let tabUtilityWidth: CGFloat = 30
     public static let tabUtilityHeight: CGFloat = 26
@@ -75,8 +84,9 @@ public enum IslandLayout {
             shape.earRadius = 8
         case let .transient(kind):
             // Width per kind (design review #3): 224 for volume/brightness/input source, 272 otherwise.
-            shape.frame.origin.x = notch.midX - kind.islandWidth / 2
-            shape.frame.size = CGSize(width: kind.islandWidth, height: notch.height + kind.extraHeight)
+            let width = kind == .bluetooth ? notch.width + 2 * bluetoothWingWidth(for: geometry) : kind.islandWidth
+            shape.frame.origin.x = notch.midX - width / 2
+            shape.frame.size = CGSize(width: width, height: notch.height + kind.extraHeight)
             shape.bottomRadius = kind.bottomRadius
             shape.earRadius = 8
         case .dropTarget:

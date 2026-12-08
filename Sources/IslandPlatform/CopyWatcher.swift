@@ -54,7 +54,8 @@ public final class CopyWatcher {
         poll?.cancel()
         poll = Task { @MainActor [weak self] in
             while let self, self.detector.isWaiting, !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(50))
+                do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
+                guard !Task.isCancelled else { return }
                 if self.detector.check(changeCount: self.changeCount(), at: .now) {
                     self.sequence &+= 1
                     self.stream.continuation.yield(.copied(sequence: self.sequence))
