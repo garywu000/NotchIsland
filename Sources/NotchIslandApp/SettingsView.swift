@@ -1,6 +1,7 @@
 import AppKit
 import ApplicationServices
 import AVFoundation
+import CoreBluetooth
 import Intents
 import IslandCore
 import IslandPlatform
@@ -11,6 +12,7 @@ import UniformTypeIdentifiers
 enum SettingsSection: String, Hashable, Sendable {
     case layout
     case interaction
+    case media
     case popups
     case notifications
     case privacy
@@ -22,7 +24,110 @@ enum SettingsSection: String, Hashable, Sendable {
     case activityAPI
     case cameraMirror
     case menuBar
+    case permissions
     case about
+
+    /// The Settings page that holds this section.
+    var page: SettingsPage {
+        switch self {
+        case .layout, .menuBar: .layout
+        case .interaction: .general
+        case .media: .media
+        case .popups: .popups
+        case .notifications: .notifications
+        case .privacy, .cameraMirror: .privacy
+        case .quickControls: .quickControls
+        case .clipboard, .dropActions: .clipboard
+        case .screenshots: .screenshots
+        case .meetings: .calendar
+        case .activityAPI: .agents
+        case .permissions: .permissions
+        case .about: .about
+        }
+    }
+}
+
+/// The pages in the Settings sidebar, in order. Search matches the title and the keywords.
+enum SettingsPage: String, CaseIterable, Identifiable, Hashable, Sendable {
+    case general, layout, popups, notifications, media, quickControls, clipboard, screenshots, calendar, privacy, agents
+    case permissions, about
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .general: "General"
+        case .layout: "Layout"
+        case .popups: "Pop-ups"
+        case .notifications: "Notifications"
+        case .media: "Now Playing & Sound"
+        case .quickControls: "Quick Controls"
+        case .clipboard: "Clipboard & Shelf"
+        case .screenshots: "Screenshots"
+        case .calendar: "Calendar"
+        case .privacy: "Camera & Privacy"
+        case .agents: "Agents & Scripts"
+        case .permissions: "Permissions"
+        case .about: "About"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .general: "gearshape.fill"
+        case .layout: "rectangle.topthird.inset.filled"
+        case .popups: "rectangle.on.rectangle"
+        case .notifications: "bell.badge.fill"
+        case .media: "music.note"
+        case .quickControls: "switch.2"
+        case .clipboard: "doc.on.clipboard.fill"
+        case .screenshots: "camera.viewfinder"
+        case .calendar: "calendar"
+        case .privacy: "video.fill"
+        case .agents: "terminal.fill"
+        case .permissions: "hand.raised.fill"
+        case .about: "info.circle.fill"
+        }
+    }
+
+    var tint: Color {
+        switch self {
+        case .general, .about: .gray
+        case .layout: .blue
+        case .popups: .orange
+        case .notifications, .calendar: .red
+        case .media: .pink
+        case .quickControls: .indigo
+        case .clipboard: .teal
+        case .screenshots: .purple
+        case .privacy: .green
+        case .agents: Color(white: 0.25)
+        case .permissions: .blue
+        }
+    }
+
+    private var keywords: String {
+        switch self {
+        case .general: "hover delay shortcut keyboard login startup external display pill"
+        case .layout: "tabs simple standard widgets menu bar tuck divider icons"
+        case .popups: "volume brightness battery charging airpods bluetooth caps lock copy input source timer desktop space hud alerts hot memory cpu"
+        case .notifications: "messages wechat banner calls facetime accept decline"
+        case .media: "music waveform focus siri app volume audio"
+        case .quickControls: "focus dark mode mute keep awake shortcuts"
+        case .clipboard: "history paste pin exclude shelf drop actions folders watch files"
+        case .screenshots: "inbox tidy desktop folder"
+        case .calendar: "meetings join zoom calendars alert"
+        case .privacy: "camera microphone indicator mirror notes teleprompter screen sharing"
+        case .agents: "claude codex hooks api command line cli scripts"
+        case .permissions: "accessibility calendar bluetooth desktop camera focus audio allow"
+        case .about: "version update uninstall quit welcome tour"
+        }
+    }
+
+    func matches(_ query: String) -> Bool {
+        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
+        return q.isEmpty || title.lowercased().contains(q) || keywords.contains(q)
+    }
 }
 
 extension Notification.Name {
@@ -44,13 +149,14 @@ final class SettingsRouter {
 
 @MainActor
 final class SettingsWindow {
+    static let size = CGSize(width: 820, height: 620)
     private var window: NSWindow?
     private let router = SettingsRouter()
 
     func show(store: SettingsStore, hub: ActivityHub, section: SettingsSection? = nil) {
         router.navigate(to: section)
         if let window { ForegroundWindows.show(window); return }
-        let w = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 520, height: 640),
+        let w = NSWindow(contentRect: CGRect(origin: .zero, size: Self.size),
                          styleMask: [.titled, .closable, .miniaturizable],
                          backing: .buffered, defer: false)
         w.title = "NotchIsland Settings"
@@ -85,6 +191,10 @@ struct SettingsView: View {
     @State private var focusAuth = INFocusStatusCenter.default.authorizationStatus
     @State private var mirrorAppsText: String?
     @State private var showSpaceLabels = false
+    @State private var page: SettingsPage? = .general
+    @State private var query = ""
+    @State private var targetSection: SettingsSection?
+    @State private var scrollToken = 0
 
     init(store: SettingsStore, hub: ActivityHub, router: SettingsRouter? = nil) {
         self.store = store
@@ -113,649 +223,835 @@ struct SettingsView: View {
     }
 
     var body: some View {
-        ScrollViewReader { proxy in
-            Form {
-                Section {
-                    Picker("Layout", selection: $store.value.simpleLayout) {
-                        Text("Standard").tag(false)
-                        Text("Simple").tag(true)
-                    }
-                    .pickerStyle(.segmented)
-                    if store.value.simpleLayout {
-                        simpleLayoutPreview
-                        Picker("Top right", selection: $store.value.simpleTopWidget) {
-                            ForEach(SimpleWidget.allCases) { Label($0.title, systemImage: $0.symbol).tag($0) }
-                        }
-                        Picker("Bottom right", selection: $store.value.simpleBottomWidget) {
-                            ForEach(SimpleWidget.allCases) { Label($0.title, systemImage: $0.symbol).tag($0) }
-                        }
-                    } else {
-                        ForEach(ExpandedTab.visibleTabs.filter { $0 != .now }, id: \.self) { tab in
-                            Toggle("Show \(tab.title) tab", isOn: Binding(
-                                get: { !store.value.hiddenStandardTabs.contains(tab.rawValue) },
-                                set: { visible in
-                                    if visible { store.value.hiddenStandardTabs.remove(tab.rawValue) }
-                                    else { store.value.hiddenStandardTabs.insert(tab.rawValue) }
-                                }))
-                        }
-                    }
-                    Button("Reset Layout to Default") { store.value.resetLayout() }
-                } header: {
-                    Text("Layout")
+        HStack(spacing: 0) {
+            sidebar
+                .frame(width: 210)
+            Divider()
+            ScrollViewReader { proxy in
+                Form {
+                    if let error = store.error { Text(error).foregroundStyle(.red) }
+                    pageContent(page ?? .general)
                 }
-                .id(SettingsSection.layout)
-                Section("Interaction") {
-                    LabeledContent("Hover to open") {
-                        Slider(value: $store.value.hoverDelay, in: 0.15...1, step: 0.05)
-                        Text("\(Int(store.value.hoverDelay * 1000)) ms").monospacedDigit()
-                            .frame(width: 62, alignment: .trailing)
-                    }
-                    LabeledContent("Toggle island", value: hub.shortcutAvailable ? "⌥⌘N" : "Shortcut unavailable")
-                    LabeledContent("Camera mirror", value: "⌥⌘M")
-                    Toggle("Show floating pill on external displays", isOn: $store.value.externalPillEnabled)
-                    Toggle("Show Now Playing", isOn: $store.value.nowPlayingEnabled)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Toggle("Live waveform", isOn: $store.value.liveWaveform)
-                            .disabled(!store.value.nowPlayingEnabled)
-                        Text("The bars follow the music, like on iPhone. Measured on your Mac with System Audio Recording, the permission App Volume uses; nothing is recorded or sent anywhere.")
-                            .font(.caption).foregroundStyle(.secondary)
-                        if store.value.liveWaveform && !LiveWaveform.shared.permitted {
-                            Button("Allow Audio Access…") {
-                                // Same consent as per-app volume; macOS asks once when the waveform first listens.
-                                UserDefaults.standard.set(true, forKey: LiveWaveform.consentKey)
-                                LiveWaveform.shared.enabled = store.value.liveWaveform
-                            }
-                            .controlSize(.small)
-                        }
-                    }
-                    VStack(alignment: .leading, spacing: 4) {
-                        Toggle("Hide Now Playing during Focus", isOn: $store.value.hideNowPlayingDuringFocus)
-                            .disabled(!store.value.nowPlayingEnabled)
-                        Text("Keeps the closed island quiet while any Focus is on. Media controls stay available when you open the island.")
-                            .font(.caption).foregroundStyle(.secondary)
-                        if store.value.hideNowPlayingDuringFocus {
-                            switch focusAuth {
-                            case .authorized: EmptyView()
-                            case .notDetermined:
-                                HStack {
-                                    Text("Allow NotchIsland to read Focus status.").font(.caption).foregroundStyle(.secondary)
-                                    Spacer()
-                                    Button("Allow") {
-                                        INFocusStatusCenter.default.requestAuthorization { status in
-                                            Task { @MainActor in focusAuth = status; hub.quickControls.refreshFocusStatus() }
-                                        }
-                                    }.controlSize(.small)
-                                }
-                            default:
-                                HStack {
-                                    Text("Focus status access is off in System Settings.").font(.caption).foregroundStyle(.secondary)
-                                    Spacer()
-                                    Button("Open System Settings") { openPrivacyPane("Privacy_Focus") }.controlSize(.small)
-                                }
-                            }
-                        }
-                    }
-                    Toggle("Launch at login", isOn: Binding(
-                        get: { loginStatus == .enabled || loginStatus == .requiresApproval },
-                        set: { changeLogin($0) }))
-                    if loginStatus == .requiresApproval {
-                        Button("Approve in System Settings") { SMAppService.openSystemSettingsLoginItems() }
-                    }
-                    if let loginError { Text(loginError).foregroundStyle(.red).font(.caption) }
-                }
-                .id(SettingsSection.interaction)
-
-                Section("Camera Notes") {
-                    Toggle("Promote Notes during meetings", isOn: $store.value.cameraNotesAutoPromoteInMeetings)
-                    Toggle("Keep pinned Notes open on outside clicks", isOn: $store.value.cameraNotesStayOpen)
-                    Toggle("Hide Notes from screen sharing", isOn: $store.value.cameraNotesConfig.hideFromScreenShare)
-                    Toggle("Pause scrolling on hover", isOn: $store.value.cameraNotesConfig.pauseOnHover)
-                }
-                Section("App Volume") {
-                    Toggle("Enable per-app volume", isOn: $store.value.perAppVolumeEnabled)
-                    Toggle("Remember app levels", isOn: $store.value.rememberAppLevels)
-                    if let reason = hub.appVolume.liveAvailabilityError {
-                        Text(reason).font(.caption).foregroundStyle(.secondary)
-                    }
-                    Button("Reset App Volumes") { hub.appVolume.resetAll() }
-                }
-                Section("Pop-ups") {
-                    // Health alerts have their own section; the desktop switch is opt-in below.
-                    ForEach(TransientKind.allCases.filter { ![.systemAlert, .spaceSwitch, .capsLock, .copied, .volume, .brightness, .notification].contains($0) }, id: \.self) { kind in
-                        Toggle(label(kind), isOn: Binding(
-                            get: { store.value.shows(kind) },
-                            set: { store.value.setPopup(kind, enabled: $0) }))
-                    }
-                    // Shown off until Accessibility is granted, so the switch never claims to work (design review #4).
-                    Toggle(label(.volume), isOn: Binding(
-                        get: { axTrusted && store.value.shows(.volume) },
-                        set: { store.value.setPopup(.volume, enabled: $0) }))
-                        .disabled(!axTrusted)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Toggle(label(.brightness), isOn: Binding(
-                            get: { axTrusted && store.value.shows(.brightness) },
-                            set: { store.value.setPopup(.brightness, enabled: $0) }))
-                            .disabled(!axTrusted)
-                        Text("Turn off volume or brightness to use the original macOS controls.")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                    Toggle("Caps Lock", isOn: Binding(
-                        get: { axTrusted && store.value.shows(.capsLock) },
-                        set: { store.value.setPopup(.capsLock, enabled: $0) }))
-                        .disabled(!axTrusted)
-                    Toggle("Copy confirmation (⌘C)", isOn: Binding(
-                        get: { axTrusted && store.value.shows(.copied) },
-                        set: { store.value.setPopup(.copied, enabled: $0) }))
-                        .disabled(!axTrusted)
-                    if !axTrusted {
-                        HStack(alignment: .top) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("Volume, brightness, Caps Lock, ⌘C and notifications need permission. In System Settings, open \(PermissionNames.accessibilityPath()) and turn on NotchIsland.")
-                                Text("Already on there? After an update macOS can keep a switch that no longer works: select NotchIsland, remove it with −, then add it again with +.")
-                            }
-                            .font(.caption).foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                            Spacer()
-                            Button("Open System Settings") { openPrivacyPane("Privacy_Accessibility") }.controlSize(.small)
-                        }
-                    }
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack {
-                            Toggle("Desktop switch", isOn: $store.value.alertSpaceSwitch)
-                                .disabled(!hub.spaces.isAvailable)
-                            Spacer()
-                            Button("Labels…") { showSpaceLabels = true }
-                                .controlSize(.small)
-                                .disabled(!hub.spaces.isAvailable || !store.value.alertSpaceSwitch)
-                        }
-                        Text(hub.spaces.isAvailable ? "Shows which desktop you moved to." : "Unavailable on this version of macOS.")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                    .sheet(isPresented: $showSpaceLabels) { SpaceLabelsSheet(store: store, desktops: hub.spaces.desktops()) }
-                }
-                .id(SettingsSection.popups)
-
-                // Its own section: one switch, a short explanation, then the optional app list on its own row.
-                Section {
-                    Toggle(isOn: Binding(
-                        get: { axTrusted && store.value.shows(.notification) },
-                        set: { store.value.setPopup(.notification, enabled: $0) })) {
-                        HStack(spacing: 6) {
-                            Text("Show notifications in the island")
-                            Text("Preview")
-                                .font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
-                                .padding(.horizontal, 6).padding(.vertical, 1.5)
-                                .background(Capsule().fill(.quaternary))
-                        }
-                    }
-                    .disabled(!axTrusted)
-                    if store.value.shows(.notification) {
-                        LabeledContent("Apps") {
-                            TextField("Apps", text: Binding(
-                                get: { mirrorAppsText ?? store.value.mirrorNotificationApps.joined(separator: ", ") },
-                                set: {
-                                    mirrorAppsText = $0   // keep what's typed, commas included
-                                    store.value.mirrorNotificationApps = $0.split(separator: ",")
-                                        .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-                                }), prompt: Text("All apps"))
-                                .labelsHidden()
-                                .multilineTextAlignment(.trailing)
-                                .frame(maxWidth: 240)
-                        }
-                    }
-                } header: {
-                    Text("Notifications and Calls")
-                } footer: {
-                    Text(store.value.shows(.notification)
-                         ? "Leave Apps empty for every app, or list a few separated by commas, like WeChat, Messages. Incoming calls always show, with Accept and Decline. The macOS banner still appears too."
-                         : "New notification banners and incoming calls also show in the island, with Accept and Decline for calls. The macOS banner still appears too.")
-                        .font(.caption).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .id(SettingsSection.notifications)
-
-                Section {
-                    Toggle("Mac running hot", isOn: $store.value.alertThermal)
-                    Toggle("Low memory", isOn: $store.value.alertMemory)
-                    Toggle("App using high CPU", isOn: $store.value.alertStuckApp)
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            Text("Ignored apps")
-                            Spacer()
-                            Button("Add App…") { addIgnoredApp() }.controlSize(.small)
-                        }
-                        if store.value.alertIgnoredApps.isEmpty {
-                            Text("Apps you ignore never get a CPU alert.").font(.caption).foregroundStyle(.secondary)
-                        } else {
-                            ForEach(store.value.alertIgnoredApps, id: \.self) { bundleID in
-                                HStack(spacing: 8) {
-                                    Text(displayName(for: bundleID)).lineLimit(1)
-                                    Spacer()
-                                    Button {
-                                        store.value.alertIgnoredApps.removeAll { $0 == bundleID }
-                                    } label: {
-                                        Image(systemName: "minus.circle.fill").foregroundStyle(.secondary)
-                                    }
-                                    .buttonStyle(.plain)
-                                    .accessibilityLabel("Stop ignoring \(displayName(for: bundleID))")
-                                }
-                                .font(.callout)
-                            }
-                        }
-                    }
-                } header: {
-                    Text("Alerts")
-                } footer: {
-                    Text("Alerts appear only when your Mac needs attention, and won't repeat for 30 minutes unless things get worse.")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-
-                Section("Privacy Indicator") {
-                    Toggle("Show microphone and camera indicator", isOn: $store.value.privacyIndicatorEnabled)
-                    Toggle("Show pop-up when capture starts", isOn: Binding(
-                        get: { store.value.shows(.privacy) },
-                        set: { store.value.setPopup(.privacy, enabled: $0) }))
-                        .disabled(!store.value.privacyIndicatorEnabled)
-                    if hub.privacy.monitoringDegraded {
-                        Text("Some devices can't be monitored").font(.caption).foregroundStyle(.orange)
-                    }
-                    Text("Shows a compact orange (microphone) or green (camera) dot in the island and lists active apps in the Now tab. Camera app names are marked as likely because macOS does not report them.")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                .id(SettingsSection.privacy)
-
-                Section("Siri") {
-                    Toggle("Glow while Siri is listening", isOn: $store.value.siriGlowEnabled)
-                    Picker("Wake appearance", selection: $store.value.siriWakeAppearance) {
-                        ForEach(SiriWakeAppearance.allCases, id: \.self) { style in
-                            Text(style.title).tag(style)
-                        }
-                    }
-                    .disabled(!store.value.siriGlowEnabled)
-                    Text("Choose the look that matches your Mac’s Siri setting. You can start timers in the island or use Start Timer in Shortcuts.")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-
-                Section("Quick Controls") {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Show in Now tab")
-                            .font(.callout.weight(.medium))
-                        ForEach(orderedQuickControls, id: \.self) { control in
-                            quickControlRow(control)
-                        }
-                        Text("Drag enabled controls or use the arrows to change their order in the island.")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-
-                    LabeledContent("Focus shortcut") {
-                        HStack(spacing: 6) {
-                            Picker("Focus shortcut", selection: $store.value.focusShortcutName) {
-                                Text("None").tag(String?.none)
-                                if let current = store.value.focusShortcutName,
-                                   !current.isEmpty,
-                                   !availableShortcuts.contains(current) {
-                                    Text("\(current) (Not Found)").tag(String?.some(current))
-                                }
-                                ForEach(availableShortcuts, id: \.self) { name in
-                                    Text(name).tag(String?.some(name))
-                                }
-                            }
-                            .labelsHidden()
-
-                            Button {
-                                refreshShortcuts()
-                            } label: {
-                                Image(systemName: "arrow.clockwise")
-                            }
-                            .buttonStyle(.borderless)
-                            .help("Refresh shortcuts list")
-                            .accessibilityLabel("Refresh shortcuts list")
-                        }
-                    }
-
-                    DisclosureGroup("How to create it", isExpanded: $showShortcutGuide) {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("1. Open the Shortcuts app and click + to create a new shortcut.")
-                            Text("2. Add the Set Focus action and set it to Toggle Do Not Disturb (or any Focus you prefer).")
-                            Text("3. Name the shortcut (for example, “Toggle Focus”), then choose it in the picker above.")
-                            Button("Open Shortcuts") {
-                                openShortcutsApp()
-                            }
-                            .controlSize(.small)
-                            .padding(.top, 2)
-                        }
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .padding(.top, 4)
-                    }
-
-                    Picker("Keep Awake default duration", selection: $store.value.keepAwakeDefaultMinutes) {
-                        Text("30 minutes").tag(30)
-                        Text("1 hour").tag(60)
-                        Text("2 hours").tag(120)
-                        Text("Until turned off").tag(0)
-                    }
-                    Text("Right-click or press and hold Keep Awake in the island to pick a different duration.")
-                        .font(.caption).foregroundStyle(.secondary)
-
-                    ForEach(hub.quickControls.states.filter { if case .needsPermission = $0.availability { return true }; return false }, id: \.control) { state in
-                        if case let .needsPermission(permissionNote) = state.availability {
-                        HStack {
-                            Text(permissionNote)
-                                .font(.caption).foregroundStyle(.secondary)
-                            Spacer()
-                            Button("Open System Settings") {
-                                let destination = state.control == .focus
-                                    ? "x-apple.systempreferences:com.apple.Focus-Settings.extension"
-                                    : "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation"
-                                if let url = URL(string: destination) {
-                                    NSWorkspace.shared.open(url)
-                                }
-                            }
-                            .controlSize(.small)
-                        }
-                        }
-                    }
-                }
-                .id(SettingsSection.quickControls)
-
-                Section("Clipboard") {
-                    Toggle("Enable clipboard history", isOn: $store.value.clipboardEnabled)
-                    Stepper(
-                        "Keep up to \(store.value.clipboardLimit) unpinned items",
-                        value: $store.value.clipboardLimit,
-                        in: 10...100,
-                        step: 5
-                    )
-                    .disabled(!store.value.clipboardEnabled)
-
-                    Toggle("Keep history across launches", isOn: $store.value.clipboardPersistHistory)
-                        .disabled(!store.value.clipboardEnabled)
-                    Text("Pinned items always persist. Turn off to clear unpinned history when NotchIsland quits.")
-                        .font(.caption).foregroundStyle(.secondary)
-
-                    if let error = hub.clipboard.cleanupError {
-                        HStack {
-                            Text(error).font(.caption).foregroundStyle(.red)
-                            Spacer()
-                            Button("Retry") { hub.clipboard.retryCleanup() }
-                        }
-                    }
-
-                    Toggle("Paste directly into frontmost app", isOn: $store.value.clipboardPasteDirectly)
-                        .disabled(!store.value.clipboardEnabled)
-                    if store.value.clipboardPasteDirectly && !axTrusted {
-                        Text("Direct paste needs permission in \(PermissionNames.accessibilityPath()); clicking currently copies to the clipboard.")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            Text("Excluded apps")
-                            Spacer()
-                            Button("Add App…") { addExcludedApp() }
-                                .controlSize(.small)
-                        }
-                        let excluded = store.value.clipboardExcludedBundleIDs.sorted()
-                        if excluded.isEmpty {
-                            Text("No excluded apps. Password manager concealed items are always skipped.")
-                                .font(.caption).foregroundStyle(.secondary)
-                        } else {
-                            ForEach(excluded, id: \.self) { bundleID in
-                                HStack(spacing: 8) {
-                                    Text(displayName(for: bundleID))
-                                        .lineLimit(1)
-                                    Spacer()
-                                    Button {
-                                        store.value.clipboardExcludedBundleIDs.remove(bundleID)
-                                    } label: {
-                                        Image(systemName: "minus.circle.fill")
-                                            .foregroundStyle(.secondary)
-                                    }
-                                    .buttonStyle(.plain)
-                                    .accessibilityLabel("Remove \(displayName(for: bundleID)) from excluded apps")
-                                }
-                                .font(.callout)
-                            }
-                        }
-                    }
-                }
-                .id(SettingsSection.clipboard)
-
-                DropActionsSettings(store: store, shortcuts: hub.quickControls)
-                    .id(SettingsSection.dropActions)
-
-                FolderMonitoringSettings(store: store, downloads: hub.downloads)
-
-                Section("Screenshots") {
-                    Toggle("Enable Screenshot Inbox", isOn: $store.value.screenshotsEnabled)
-
-                    Button("Open Screenshot Folder") {
-                        NSWorkspace.shared.open(hub.screenshots.folder)
-                    }
-
-                    Picker("Tidy unkept screenshots", selection: $store.value.screenshotTidyDays) {
-                        Text("Never").tag(0)
-                        Text("After 1 day").tag(1)
-                        Text("After 3 days").tag(3)
-                        Text("After 7 days").tag(7)
-                        Text("After 14 days").tag(14)
-                        Text("After 30 days").tag(30)
-                    }
-                    .disabled(!store.value.screenshotsEnabled)
-
-                    Text("Unkept screenshots older than this move to the Trash. Kept screenshots are never removed.")
-                        .font(.caption).foregroundStyle(.secondary)
-
-                    if hub.screenshots.managedRecoveryNeeded {
-                        Text("Screenshot settings could not be restored.").font(.caption).foregroundStyle(.red)
-                        Button("Restore Screenshot Settings") { managedScreenshots.restore(hub.screenshots) }
-                    } else if store.value.screenshotsManaged {
-                        LabeledContent("Location") {
-                            HStack(spacing: 8) {
-                                Text("~/Screenshots")
-                                    .foregroundStyle(.secondary)
-                                Button("Restore macOS Defaults") {
-                                    managedScreenshots.restore(hub.screenshots)
-                                }
-                            }
-                        }
-                        Text("Managed mode is active: new screenshots save to ~/Screenshots with the floating thumbnail turned off.")
-                            .font(.caption).foregroundStyle(.secondary)
-                    } else {
-                        LabeledContent("Clean Desktop") {
-                            Button("Use ~/Screenshots…") {
-                                showManagedScreenshotsSheet = true
-                            }
-                        }
-                        if store.value.screenshotsEnabled && (hub.screenshots.desktopNotAsked || hub.screenshots.needsDesktopAccess) {
-                            HStack {
-                                Text("Show screenshots saved to your Desktop.")
-                                    .font(.caption).foregroundStyle(.secondary)
-                                Spacer()
-                                if hub.screenshots.needsDesktopAccess {
-                                    Button("Open Settings") { hub.openScreenshotFolderSettings() }
-                                        .controlSize(.small)
-                                } else {
-                                    Button("Allow Desktop Access") { hub.askForScreenshotFolder() }
-                                        .controlSize(.small)
-                                }
-                            }
-                        }
-                    }
-                    if let error = managedScreenshots.error {
-                        Text(error).font(.caption).foregroundStyle(.red)
-                    }
-                }
-                .id(SettingsSection.screenshots)
-
-                Section("Meetings & Calendar") {
-                    Picker("Meeting alert", selection: $store.value.meetingAlertMinutes) {
-                        Text("Off").tag(0)
-                        Text("1 minute before").tag(1)
-                        Text("2 minutes before").tag(2)
-                        Text("5 minutes before").tag(5)
-                        Text("10 minutes before").tag(10)
-                    }
-
-                    if hub.calendarAccess == .granted {
-                        let calendars = hub.availableCalendars()
-                        Toggle("Watch all calendars", isOn: Binding(
-                            get: { store.value.watchedCalendarIDs == nil },
-                            set: { watchAll in
-                                if watchAll {
-                                    store.value.watchedCalendarIDs = nil
-                                } else {
-                                    store.value.watchedCalendarIDs = Set(calendars.map(\.id))
-                                }
-                            }
-                        ))
-
-                        if store.value.watchedCalendarIDs != nil {
-                            ForEach(calendars, id: \.id) { calendar in
-                                Toggle(isOn: Binding(
-                                    get: { store.value.watchedCalendarIDs?.contains(calendar.id) ?? true },
-                                    set: { enabled in
-                                        var ids = store.value.watchedCalendarIDs ?? Set(calendars.map(\.id))
-                                        if enabled { ids.insert(calendar.id) } else { ids.remove(calendar.id) }
-                                        store.value.watchedCalendarIDs = ids
-                                    }
-                                )) {
-                                    HStack(spacing: 8) {
-                                        Circle()
-                                            .fill(calendarDotColor(calendar.color))
-                                            .frame(width: 8, height: 8)
-                                        Text(calendar.title)
-                                        if !calendar.sourceTitle.isEmpty {
-                                            Text(calendar.sourceTitle)
-                                                .font(.caption)
-                                                .foregroundStyle(.secondary)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    } else {
-                        HStack {
-                            Text("Connect Calendar to show upcoming meetings and join links.")
-                                .font(.caption).foregroundStyle(.secondary)
-                            Spacer()
-                            Button("Connect") {
-                                if hub.calendarAccess == .denied { hub.reconnectCalendar() }
-                                else { hub.connectCalendar() }
-                            }
-                            .controlSize(.small)
-                        }
-                    }
-                }
-                .id(SettingsSection.meetings)
-
-                Section("Activity API") {
-                    Toggle("Allow scripts and agents to post activities", isOn: $store.value.activityAPIEnabled)
-
-                    Toggle("Show agent activities", isOn: $store.value.agentsEnabled)
-                    Toggle("Show system stats", isOn: $store.value.systemStatsEnabled)
-                    hookRow("Claude Code", status: claudeHookStatus) {
-                        claudeHookStatus = claudeHookStatus == .installed ? hooks.uninstallClaude() : hooks.installClaude()
-                    }
-                    hookRow("Codex", status: codexHookStatus) {
-                        codexHookStatus = codexHookStatus == .installed ? hooks.uninstallCodex() : hooks.installCodex()
-                    }
-                    Text("Connecting installs local hooks and backs up your configuration. The island receives session metadata and status. Review and trust new or repaired hooks in Codex Settings → Hooks or with /hooks in the CLI.")
-                        .font(.caption).foregroundStyle(.secondary)
-                    LabeledContent("Command-line tool") {
-                        Button("Install Command-Line Tool…") {
-                            installCLI()
-                        }
-                    }
-
-                    if let cliStatusMessage {
-                        Text(cliStatusMessage)
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                    if cliShowPathHint {
-                        HStack(spacing: 6) {
-                            Text("export PATH=\"$HOME/.local/bin:$PATH\"")
-                                .font(.system(.caption, design: .monospaced))
-                                .foregroundStyle(.secondary)
-                                .textSelection(.enabled)
-                            Spacer()
-                            Button("Copy") {
-                                NSPasteboard.general.clearContents()
-                                NSPasteboard.general.setString("export PATH=\"$HOME/.local/bin:$PATH\"", forType: .string)
-                            }
-                            .controlSize(.mini)
-                        }
-                    }
-                    if let cliError {
-                        Text(cliError).font(.caption).foregroundStyle(.red)
-                    }
-                }
-                .id(SettingsSection.activityAPI)
-
-                Section("Camera Mirror") {
-                    LabeledContent("Camera access") {
-                        HStack(spacing: 8) {
-                            Text(cameraStatusText)
-                                .foregroundStyle(.secondary)
-                            if cameraAuth == .denied || cameraAuth == .restricted {
-                                Button("Open System Settings") {
-                                    if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Camera") {
-                                        NSWorkspace.shared.open(url)
-                                    }
-                                }
-                                .controlSize(.small)
-                            }
-                        }
-                    }
-                    Text("Camera access is requested only when you open the mirror. Video never leaves your Mac and is never recorded.")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                .id(SettingsSection.cameraMirror)
-
-                Section("Menu Bar") {
-                    if let tray = hub.notchedIsland?.tray {
-                        Toggle("Tuck menu bar icons", isOn: Binding(get: { tray.tucking }, set: { tray.setTucking($0) }))
-                            .disabled(!tray.dividerPlaced)
-                        HStack {
-                            Button("Place Divider") { tray.placeDivider(); NSApp.keyWindow?.orderOut(nil) }
-                            Button("Confirm Placement") { tray.confirmDividerPlaced() }
-                            Button("Reset Divider") { tray.resetDivider() }
-                        }
-                        Text("Command-drag the divider in the menu bar to choose which icons to tuck.")
-                            .font(.caption).foregroundStyle(.secondary)
-                    } else { Text("Available on a notched display.").foregroundStyle(.secondary) }
-                }
-                .id(SettingsSection.menuBar)
-
-                if let error = store.error { Text(error).foregroundStyle(.red) }
-
-                aboutSection
-                    .id(SettingsSection.about)
+                .formStyle(.grouped)
+                .id(page)
+                .onAppear { scrollToTargetIfNeeded(proxy: proxy) }
+                .onChange(of: scrollToken) { _, _ in scrollToTargetIfNeeded(proxy: proxy) }
             }
-            .formStyle(.grouped)
-            .frame(width: 520, height: 640)
-            .sheet(isPresented: $showManagedScreenshotsSheet) {
-                ManagedScreenshotsConfirmationSheet(
-                    onCancel: { showManagedScreenshotsSheet = false },
-                    onConfirm: {
-                        Task { await managedScreenshots.enable(hub.screenshots) }
-                        showManagedScreenshotsSheet = false
-                    }
-                )
-            }
-            .onAppear {
-                refreshSystemStatus()
-                scrollToTargetIfNeeded(proxy: proxy)
-            }
-            .onChange(of: router?.navigationToken ?? 0) { _, _ in
-                scrollToTargetIfNeeded(proxy: proxy)
-            }
-            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-                refreshSystemStatus()
-            }
+            .frame(maxWidth: .infinity)
+        }
+        .frame(width: SettingsWindow.size.width, height: SettingsWindow.size.height)
+        .sheet(isPresented: $showManagedScreenshotsSheet) {
+            ManagedScreenshotsConfirmationSheet(
+                onCancel: { showManagedScreenshotsSheet = false },
+                onConfirm: {
+                    Task { await managedScreenshots.enable(hub.screenshots) }
+                    showManagedScreenshotsSheet = false
+                }
+            )
+        }
+        .onAppear {
+            refreshSystemStatus()
+            followRouter()
+        }
+        .onChange(of: router?.navigationToken ?? 0) { _, _ in followRouter() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            refreshSystemStatus()
         }
     }
+
+    // MARK: Sidebar and pages
+
+    private var sidebar: some View {
+        let pages = SettingsPage.allCases.filter { $0.matches(query) }
+        return VStack(spacing: 0) {
+            TextField("Search", text: $query, prompt: Text("Search"))
+                .textFieldStyle(.roundedBorder)
+                .padding(.horizontal, 10)
+                .padding(.top, 12)
+                .padding(.bottom, 6)
+                .onSubmit { if let first = pages.first { page = first } }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(pages.filter { $0 != .permissions && $0 != .about }) { sidebarRow($0) }
+                    let system = pages.filter { $0 == .permissions || $0 == .about }
+                    if !system.isEmpty {
+                        Spacer().frame(height: 12)
+                        ForEach(system) { sidebarRow($0) }
+                    }
+                    if pages.isEmpty {
+                        Text("No Results").font(.callout).foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity).padding(.top, 20)
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+            }
+        }
+        .background(.background.secondary)
+    }
+
+    private func sidebarRow(_ item: SettingsPage) -> some View {
+        let selected = page == item
+        return Button {
+            page = item
+        } label: {
+            HStack(spacing: 8) {
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .fill(item.tint.gradient)
+                    .frame(width: 20, height: 20)
+                    .overlay(Image(systemName: item.symbol).font(.system(size: 10.5, weight: .semibold)).foregroundStyle(.white))
+                Text(item.title)
+                    .foregroundStyle(selected ? Color.white : Color.primary)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 6)
+            .frame(height: 28)
+            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(selected ? Color.accentColor : .clear))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    @ViewBuilder private func pageContent(_ page: SettingsPage) -> some View {
+        switch page {
+        case .general: generalSection
+        case .layout: layoutSection; menuBarSection
+        case .popups: popupsSection; alertsSection
+        case .notifications: notificationsSection
+        case .media: nowPlayingSection; appVolumeSection; siriSection
+        case .quickControls: quickControlsSection
+        case .clipboard: clipboardSection; shelfSections
+        case .screenshots: screenshotsSection
+        case .calendar: calendarSection
+        case .privacy: privacySection; cameraMirrorSection; cameraNotesSection
+        case .agents: agentsSection
+        case .permissions: permissionsSection
+        case .about: aboutSection.id(SettingsSection.about)
+        }
+    }
+
+    /// Every permission in one place: what it's for, whether it's on, and one button to turn it on.
+    @ViewBuilder private var permissionsSection: some View {
+        Section {
+            permissionRow("accessibility", .blue, PermissionNames.accessibility(),
+                          "Volume, brightness, Caps Lock and ⌘C pop-ups, Escape to close, notifications, direct paste and the menu bar tray.",
+                          granted: axTrusted, button: "Allow") { PermissionRequests.accessibility() }
+            permissionRow("calendar", .red, "Calendar", "Your next meeting, a countdown and one-click Join.",
+                          granted: hub.calendarAccess == .granted, button: "Connect") {
+                if hub.calendarAccess == .denied { hub.reconnectCalendar() } else { hub.connectCalendar() }
+            }
+            permissionRow("headphones", .indigo, "Bluetooth", "AirPods and headphones as they connect, with battery levels.",
+                          granted: CBManager.authorization == .allowedAlways, button: "Connect") { hub.requestBluetoothAccess() }
+            permissionRow("folder.fill", .cyan, "Desktop folder", "Screenshots saved to your Desktop appear in the Screenshot inbox.",
+                          granted: !hub.screenshots.desktopNotAsked && !hub.screenshots.needsDesktopAccess,
+                          button: hub.screenshots.needsDesktopAccess ? "Open Settings" : "Allow") {
+                if hub.screenshots.needsDesktopAccess { hub.openScreenshotFolderSettings() } else { hub.askForScreenshotFolder() }
+            }
+            permissionRow("moon.fill", .purple, "Focus status", "Hide Now Playing while a Focus is on.",
+                          granted: focusAuth == .authorized, button: focusAuth == .notDetermined ? "Allow" : "Open Settings") {
+                if focusAuth == .notDetermined {
+                    INFocusStatusCenter.default.requestAuthorization { status in
+                        Task { @MainActor in focusAuth = status; hub.quickControls.refreshFocusStatus() }
+                    }
+                } else { openPrivacyPane("Privacy_Focus") }
+            }
+            permissionRow("video.fill", .green, "Camera", "Camera mirror. Asked the first time you open it; video never leaves your Mac.",
+                          granted: cameraAuth == .authorized,
+                          button: cameraAuth == .denied || cameraAuth == .restricted ? "Open Settings" : nil) { openPrivacyPane("Privacy_Camera") }
+            permissionRow("waveform", .pink, "System audio", "Live waveform and per-app volume. macOS asks the first time either listens.",
+                          granted: false, button: nil) {}
+        } header: {
+            Text("Permissions")
+        } footer: {
+            Text("Each one is optional and only needed for the features listed. Nothing you allow leaves your Mac.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        .id(SettingsSection.permissions)
+    }
+
+    private func permissionRow(_ symbol: String, _ tint: Color, _ title: String, _ detail: String,
+                               granted: Bool, button: String?, action: @escaping () -> Void) -> some View {
+        HStack(spacing: 12) {
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(tint.gradient)
+                .frame(width: 28, height: 28)
+                .overlay(Image(systemName: symbol).font(.system(size: 13, weight: .semibold)).foregroundStyle(.white))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                Text(detail).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 12)
+            if granted {
+                Label("Allowed", systemImage: "checkmark.circle.fill")
+                    .labelStyle(.titleAndIcon)
+                    .font(.callout).foregroundStyle(.green)
+            } else if let button {
+                Button(button, action: action).controlSize(.small)
+            } else {
+                Text("Asked when used").font(.callout).foregroundStyle(.secondary)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder private var layoutSection: some View {
+        Section {
+            Picker("Layout", selection: $store.value.simpleLayout) {
+                Text("Standard").tag(false)
+                Text("Simple").tag(true)
+            }
+            .pickerStyle(.segmented)
+            if store.value.simpleLayout {
+                simpleLayoutPreview
+                Picker("Top right", selection: $store.value.simpleTopWidget) {
+                    ForEach(SimpleWidget.allCases) { Label($0.title, systemImage: $0.symbol).tag($0) }
+                }
+                Picker("Bottom right", selection: $store.value.simpleBottomWidget) {
+                    ForEach(SimpleWidget.allCases) { Label($0.title, systemImage: $0.symbol).tag($0) }
+                }
+            } else {
+                ForEach(ExpandedTab.visibleTabs.filter { $0 != .now }, id: \.self) { tab in
+                    Toggle("Show \(tab.title) tab", isOn: Binding(
+                        get: { !store.value.hiddenStandardTabs.contains(tab.rawValue) },
+                        set: { visible in
+                            if visible { store.value.hiddenStandardTabs.remove(tab.rawValue) }
+                            else { store.value.hiddenStandardTabs.insert(tab.rawValue) }
+                        }))
+                }
+            }
+            Button("Reset Layout to Default") { store.value.resetLayout() }
+        } header: {
+            Text("Layout")
+        }
+        .id(SettingsSection.layout)
+    }
+
+    @ViewBuilder private var generalSection: some View {
+        Section("General") {
+            LabeledContent("Hover to open") {
+                Slider(value: $store.value.hoverDelay, in: 0.15...1, step: 0.05)
+                Text("\(Int(store.value.hoverDelay * 1000)) ms").monospacedDigit()
+                    .frame(width: 62, alignment: .trailing)
+            }
+            LabeledContent("Toggle island", value: hub.shortcutAvailable ? "⌥⌘N" : "Shortcut unavailable")
+            LabeledContent("Camera mirror", value: "⌥⌘M")
+            described("A small island at the top of displays without a notch.") {
+                Toggle("Show floating pill on external displays", isOn: $store.value.externalPillEnabled)
+            }
+            described("Starts quietly in the background when you log in.") {
+                Toggle("Launch at login", isOn: Binding(
+                    get: { loginStatus == .enabled || loginStatus == .requiresApproval },
+                    set: { changeLogin($0) }))
+            }
+            if loginStatus == .requiresApproval {
+                Button("Approve in System Settings") { SMAppService.openSystemSettingsLoginItems() }
+            }
+            if let loginError { Text(loginError).foregroundStyle(.red).font(.caption) }
+        }
+        .id(SettingsSection.interaction)
+    }
+
+    @ViewBuilder private var nowPlayingSection: some View {
+        Section("Now Playing") {
+            described("Music and video from any app or browser, in the closed island and the Now tab.") {
+                Toggle("Show Now Playing", isOn: $store.value.nowPlayingEnabled)
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                Toggle("Live waveform", isOn: $store.value.liveWaveform)
+                    .disabled(!store.value.nowPlayingEnabled)
+                Text("The bars follow the music, like on iPhone. Measured on your Mac with System Audio Recording, the permission App Volume uses; nothing is recorded or sent anywhere.")
+                    .font(.caption).foregroundStyle(.secondary)
+                if store.value.liveWaveform && !LiveWaveform.shared.permitted {
+                    Button("Allow Audio Access…") {
+                        // Same consent as per-app volume; macOS asks once when the waveform first listens.
+                        UserDefaults.standard.set(true, forKey: LiveWaveform.consentKey)
+                        LiveWaveform.shared.enabled = store.value.liveWaveform
+                    }
+                    .controlSize(.small)
+                }
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                Toggle("Hide Now Playing during Focus", isOn: $store.value.hideNowPlayingDuringFocus)
+                    .disabled(!store.value.nowPlayingEnabled)
+                Text("Keeps the closed island quiet while any Focus is on. Media controls stay available when you open the island.")
+                    .font(.caption).foregroundStyle(.secondary)
+                if store.value.hideNowPlayingDuringFocus {
+                    switch focusAuth {
+                    case .authorized: EmptyView()
+                    case .notDetermined:
+                        HStack {
+                            Text("Allow NotchIsland to read Focus status.").font(.caption).foregroundStyle(.secondary)
+                            Spacer()
+                            Button("Allow") {
+                                INFocusStatusCenter.default.requestAuthorization { status in
+                                    Task { @MainActor in focusAuth = status; hub.quickControls.refreshFocusStatus() }
+                                }
+                            }.controlSize(.small)
+                        }
+                    default:
+                        HStack {
+                            Text("Focus status access is off in System Settings.").font(.caption).foregroundStyle(.secondary)
+                            Spacer()
+                            Button("Open System Settings") { openPrivacyPane("Privacy_Focus") }.controlSize(.small)
+                        }
+                    }
+                }
+            }
+        }
+        .id(SettingsSection.media)
+    }
+
+    @ViewBuilder private var cameraNotesSection: some View {
+        Section("Camera Notes") {
+            Toggle("Promote Notes during meetings", isOn: $store.value.cameraNotesAutoPromoteInMeetings)
+            Toggle("Keep pinned Notes open on outside clicks", isOn: $store.value.cameraNotesStayOpen)
+            Toggle("Hide Notes from screen sharing", isOn: $store.value.cameraNotesConfig.hideFromScreenShare)
+            Toggle("Pause scrolling on hover", isOn: $store.value.cameraNotesConfig.pauseOnHover)
+        }
+    }
+
+    @ViewBuilder private var appVolumeSection: some View {
+        Section("App Volume") {
+            described("A volume slider for each app that's playing sound. macOS asks for System Audio Recording the first time.") {
+                Toggle("Enable per-app volume", isOn: $store.value.perAppVolumeEnabled)
+            }
+            described("Each app goes back to the level you set last time.") {
+                Toggle("Remember app levels", isOn: $store.value.rememberAppLevels)
+            }
+            if let reason = hub.appVolume.liveAvailabilityError {
+                Text(reason).font(.caption).foregroundStyle(.secondary)
+            }
+            Button("Reset App Volumes") { hub.appVolume.resetAll() }
+        }
+    }
+
+    @ViewBuilder private var popupsSection: some View {
+        Section("Pop-ups") {
+            // Health alerts have their own section; the desktop switch is opt-in below.
+            ForEach(TransientKind.allCases.filter { ![.systemAlert, .spaceSwitch, .capsLock, .copied, .volume, .brightness, .notification].contains($0) }, id: \.self) { kind in
+                described(detail(kind)) {
+                    Toggle(label(kind), isOn: Binding(
+                        get: { store.value.shows(kind) },
+                        set: { store.value.setPopup(kind, enabled: $0) }))
+                }
+            }
+            // Shown off until Accessibility is granted, so the switch never claims to work (design review #4).
+            ForEach([TransientKind.volume, .brightness, .capsLock, .copied], id: \.self) { kind in
+                described(detail(kind)) {
+                    Toggle(kind == .copied ? "Copy confirmation (⌘C)" : label(kind), isOn: Binding(
+                        get: { axTrusted && store.value.shows(kind) },
+                        set: { store.value.setPopup(kind, enabled: $0) }))
+                        .disabled(!axTrusted)
+                }
+            }
+            if !axTrusted {
+                HStack(alignment: .top) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Volume, brightness, Caps Lock, ⌘C and notifications need permission. In System Settings, open \(PermissionNames.accessibilityPath()) and turn on NotchIsland.")
+                        Text("Already on there? After an update macOS can keep a switch that no longer works: select NotchIsland, remove it with −, then add it again with +.")
+                    }
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    Spacer()
+                    Button("Open System Settings") { openPrivacyPane("Privacy_Accessibility") }.controlSize(.small)
+                }
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Toggle("Desktop switch", isOn: $store.value.alertSpaceSwitch)
+                        .disabled(!hub.spaces.isAvailable)
+                    Spacer()
+                    Button("Labels…") { showSpaceLabels = true }
+                        .controlSize(.small)
+                        .disabled(!hub.spaces.isAvailable || !store.value.alertSpaceSwitch)
+                }
+                Text(hub.spaces.isAvailable ? "Shows which desktop you moved to." : "Unavailable on this version of macOS.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            .sheet(isPresented: $showSpaceLabels) { SpaceLabelsSheet(store: store, desktops: hub.spaces.desktops()) }
+        }
+        .id(SettingsSection.popups)
+    }
+
+    @ViewBuilder private var notificationsSection: some View {
+        // Its own section: one switch, a short explanation, then the optional app list on its own row.
+        Section {
+            Toggle(isOn: Binding(
+                get: { axTrusted && store.value.shows(.notification) },
+                set: { store.value.setPopup(.notification, enabled: $0) })) {
+                HStack(spacing: 6) {
+                    Text("Show notifications in the island")
+                    Text("Preview")
+                        .font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+                        .padding(.horizontal, 6).padding(.vertical, 1.5)
+                        .background(Capsule().fill(.quaternary))
+                }
+            }
+            .disabled(!axTrusted)
+            if store.value.shows(.notification) {
+                LabeledContent("Apps") {
+                    TextField("Apps", text: Binding(
+                        get: { mirrorAppsText ?? store.value.mirrorNotificationApps.joined(separator: ", ") },
+                        set: {
+                            mirrorAppsText = $0   // keep what's typed, commas included
+                            store.value.mirrorNotificationApps = $0.split(separator: ",")
+                                .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+                        }), prompt: Text("All apps"))
+                        .labelsHidden()
+                        .multilineTextAlignment(.trailing)
+                        .frame(maxWidth: 240)
+                }
+            }
+        } header: {
+            Text("Notifications and Calls")
+        } footer: {
+            Text(store.value.shows(.notification)
+                 ? "Leave Apps empty for every app, or list a few separated by commas, like WeChat, Messages. Incoming calls always show, with Accept and Decline. The macOS banner still appears too."
+                 : "New notification banners and incoming calls also show in the island, with Accept and Decline for calls. The macOS banner still appears too.")
+                .font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .id(SettingsSection.notifications)
+    }
+
+    @ViewBuilder private var alertsSection: some View {
+        Section {
+            Toggle("Mac running hot", isOn: $store.value.alertThermal)
+            Toggle("Low memory", isOn: $store.value.alertMemory)
+            Toggle("App using high CPU", isOn: $store.value.alertStuckApp)
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text("Ignored apps")
+                    Spacer()
+                    Button("Add App…") { addIgnoredApp() }.controlSize(.small)
+                }
+                if store.value.alertIgnoredApps.isEmpty {
+                    Text("Apps you ignore never get a CPU alert.").font(.caption).foregroundStyle(.secondary)
+                } else {
+                    ForEach(store.value.alertIgnoredApps, id: \.self) { bundleID in
+                        HStack(spacing: 8) {
+                            Text(displayName(for: bundleID)).lineLimit(1)
+                            Spacer()
+                            Button {
+                                store.value.alertIgnoredApps.removeAll { $0 == bundleID }
+                            } label: {
+                                Image(systemName: "minus.circle.fill").foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Stop ignoring \(displayName(for: bundleID))")
+                        }
+                        .font(.callout)
+                    }
+                }
+            }
+        } header: {
+            Text("Alerts")
+        } footer: {
+            Text("Alerts appear only when your Mac needs attention, and won't repeat for 30 minutes unless things get worse.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    @ViewBuilder private var privacySection: some View {
+        Section("Privacy Indicator") {
+            Toggle("Show microphone and camera indicator", isOn: $store.value.privacyIndicatorEnabled)
+            Toggle("Show pop-up when capture starts", isOn: Binding(
+                get: { store.value.shows(.privacy) },
+                set: { store.value.setPopup(.privacy, enabled: $0) }))
+                .disabled(!store.value.privacyIndicatorEnabled)
+            if hub.privacy.monitoringDegraded {
+                Text("Some devices can't be monitored").font(.caption).foregroundStyle(.orange)
+            }
+            Text("Shows a compact orange (microphone) or green (camera) dot in the island and lists active apps in the Now tab. Camera app names are marked as likely because macOS does not report them.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        .id(SettingsSection.privacy)
+    }
+
+    @ViewBuilder private var siriSection: some View {
+        Section("Siri") {
+            Toggle("Glow while Siri is listening", isOn: $store.value.siriGlowEnabled)
+            Picker("Wake appearance", selection: $store.value.siriWakeAppearance) {
+                ForEach(SiriWakeAppearance.allCases, id: \.self) { style in
+                    Text(style.title).tag(style)
+                }
+            }
+            .disabled(!store.value.siriGlowEnabled)
+            Text("Choose the look that matches your Mac’s Siri setting. You can start timers in the island or use Start Timer in Shortcuts.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    @ViewBuilder private var quickControlsSection: some View {
+        Section("Quick Controls") {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Show in Now tab")
+                    .font(.callout.weight(.medium))
+                ForEach(orderedQuickControls, id: \.self) { control in
+                    quickControlRow(control)
+                }
+                Text("Drag enabled controls or use the arrows to change their order in the island.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+
+            LabeledContent("Focus shortcut") {
+                HStack(spacing: 6) {
+                    Picker("Focus shortcut", selection: $store.value.focusShortcutName) {
+                        Text("None").tag(String?.none)
+                        if let current = store.value.focusShortcutName,
+                           !current.isEmpty,
+                           !availableShortcuts.contains(current) {
+                            Text("\(current) (Not Found)").tag(String?.some(current))
+                        }
+                        ForEach(availableShortcuts, id: \.self) { name in
+                            Text(name).tag(String?.some(name))
+                        }
+                    }
+                    .labelsHidden()
+
+                    Button {
+                        refreshShortcuts()
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                    .buttonStyle(.borderless)
+                    .help("Refresh shortcuts list")
+                    .accessibilityLabel("Refresh shortcuts list")
+                }
+            }
+
+            DisclosureGroup("How to create it", isExpanded: $showShortcutGuide) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("1. Open the Shortcuts app and click + to create a new shortcut.")
+                    Text("2. Add the Set Focus action and set it to Toggle Do Not Disturb (or any Focus you prefer).")
+                    Text("3. Name the shortcut (for example, “Toggle Focus”), then choose it in the picker above.")
+                    Button("Open Shortcuts") {
+                        openShortcutsApp()
+                    }
+                    .controlSize(.small)
+                    .padding(.top, 2)
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .padding(.top, 4)
+            }
+
+            Picker("Keep Awake default duration", selection: $store.value.keepAwakeDefaultMinutes) {
+                Text("30 minutes").tag(30)
+                Text("1 hour").tag(60)
+                Text("2 hours").tag(120)
+                Text("Until turned off").tag(0)
+            }
+            Text("Right-click or press and hold Keep Awake in the island to pick a different duration.")
+                .font(.caption).foregroundStyle(.secondary)
+
+            ForEach(hub.quickControls.states.filter { if case .needsPermission = $0.availability { return true }; return false }, id: \.control) { state in
+                if case let .needsPermission(permissionNote) = state.availability {
+                HStack {
+                    Text(permissionNote)
+                        .font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Open System Settings") {
+                        let destination = state.control == .focus
+                            ? "x-apple.systempreferences:com.apple.Focus-Settings.extension"
+                            : "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation"
+                        if let url = URL(string: destination) {
+                            NSWorkspace.shared.open(url)
+                        }
+                    }
+                    .controlSize(.small)
+                }
+                }
+            }
+        }
+        .id(SettingsSection.quickControls)
+    }
+
+    @ViewBuilder private var clipboardSection: some View {
+        Section("Clipboard") {
+            Toggle("Enable clipboard history", isOn: $store.value.clipboardEnabled)
+            Stepper(
+                "Keep up to \(store.value.clipboardLimit) unpinned items",
+                value: $store.value.clipboardLimit,
+                in: 10...100,
+                step: 5
+            )
+            .disabled(!store.value.clipboardEnabled)
+
+            Toggle("Keep history across launches", isOn: $store.value.clipboardPersistHistory)
+                .disabled(!store.value.clipboardEnabled)
+            Text("Pinned items always persist. Turn off to clear unpinned history when NotchIsland quits.")
+                .font(.caption).foregroundStyle(.secondary)
+
+            if let error = hub.clipboard.cleanupError {
+                HStack {
+                    Text(error).font(.caption).foregroundStyle(.red)
+                    Spacer()
+                    Button("Retry") { hub.clipboard.retryCleanup() }
+                }
+            }
+
+            Toggle("Paste directly into frontmost app", isOn: $store.value.clipboardPasteDirectly)
+                .disabled(!store.value.clipboardEnabled)
+            if store.value.clipboardPasteDirectly && !axTrusted {
+                Text("Direct paste needs permission in \(PermissionNames.accessibilityPath()); clicking currently copies to the clipboard.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text("Excluded apps")
+                    Spacer()
+                    Button("Add App…") { addExcludedApp() }
+                        .controlSize(.small)
+                }
+                let excluded = store.value.clipboardExcludedBundleIDs.sorted()
+                if excluded.isEmpty {
+                    Text("No excluded apps. Password manager concealed items are always skipped.")
+                        .font(.caption).foregroundStyle(.secondary)
+                } else {
+                    ForEach(excluded, id: \.self) { bundleID in
+                        HStack(spacing: 8) {
+                            Text(displayName(for: bundleID))
+                                .lineLimit(1)
+                            Spacer()
+                            Button {
+                                store.value.clipboardExcludedBundleIDs.remove(bundleID)
+                            } label: {
+                                Image(systemName: "minus.circle.fill")
+                                    .foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Remove \(displayName(for: bundleID)) from excluded apps")
+                        }
+                        .font(.callout)
+                    }
+                }
+            }
+        }
+        .id(SettingsSection.clipboard)
+    }
+
+    @ViewBuilder private var shelfSections: some View {
+        DropActionsSettings(store: store, shortcuts: hub.quickControls)
+            .id(SettingsSection.dropActions)
+
+        FolderMonitoringSettings(store: store, downloads: hub.downloads)
+    }
+
+    @ViewBuilder private var screenshotsSection: some View {
+        Section("Screenshots") {
+            Toggle("Enable Screenshot Inbox", isOn: $store.value.screenshotsEnabled)
+
+            Button("Open Screenshot Folder") {
+                NSWorkspace.shared.open(hub.screenshots.folder)
+            }
+
+            Picker("Tidy unkept screenshots", selection: $store.value.screenshotTidyDays) {
+                Text("Never").tag(0)
+                Text("After 1 day").tag(1)
+                Text("After 3 days").tag(3)
+                Text("After 7 days").tag(7)
+                Text("After 14 days").tag(14)
+                Text("After 30 days").tag(30)
+            }
+            .disabled(!store.value.screenshotsEnabled)
+
+            Text("Unkept screenshots older than this move to the Trash. Kept screenshots are never removed.")
+                .font(.caption).foregroundStyle(.secondary)
+
+            if hub.screenshots.managedRecoveryNeeded {
+                Text("Screenshot settings could not be restored.").font(.caption).foregroundStyle(.red)
+                Button("Restore Screenshot Settings") { managedScreenshots.restore(hub.screenshots) }
+            } else if store.value.screenshotsManaged {
+                LabeledContent("Location") {
+                    HStack(spacing: 8) {
+                        Text("~/Screenshots")
+                            .foregroundStyle(.secondary)
+                        Button("Restore macOS Defaults") {
+                            managedScreenshots.restore(hub.screenshots)
+                        }
+                    }
+                }
+                Text("Managed mode is active: new screenshots save to ~/Screenshots with the floating thumbnail turned off.")
+                    .font(.caption).foregroundStyle(.secondary)
+            } else {
+                LabeledContent("Clean Desktop") {
+                    Button("Use ~/Screenshots…") {
+                        showManagedScreenshotsSheet = true
+                    }
+                }
+                if store.value.screenshotsEnabled && (hub.screenshots.desktopNotAsked || hub.screenshots.needsDesktopAccess) {
+                    HStack {
+                        Text("Show screenshots saved to your Desktop.")
+                            .font(.caption).foregroundStyle(.secondary)
+                        Spacer()
+                        if hub.screenshots.needsDesktopAccess {
+                            Button("Open Settings") { hub.openScreenshotFolderSettings() }
+                                .controlSize(.small)
+                        } else {
+                            Button("Allow Desktop Access") { hub.askForScreenshotFolder() }
+                                .controlSize(.small)
+                        }
+                    }
+                }
+            }
+            if let error = managedScreenshots.error {
+                Text(error).font(.caption).foregroundStyle(.red)
+            }
+        }
+        .id(SettingsSection.screenshots)
+    }
+
+    @ViewBuilder private var calendarSection: some View {
+        Section("Meetings & Calendar") {
+            Picker("Meeting alert", selection: $store.value.meetingAlertMinutes) {
+                Text("Off").tag(0)
+                Text("1 minute before").tag(1)
+                Text("2 minutes before").tag(2)
+                Text("5 minutes before").tag(5)
+                Text("10 minutes before").tag(10)
+            }
+
+            if hub.calendarAccess == .granted {
+                let calendars = hub.availableCalendars()
+                Toggle("Watch all calendars", isOn: Binding(
+                    get: { store.value.watchedCalendarIDs == nil },
+                    set: { watchAll in
+                        if watchAll {
+                            store.value.watchedCalendarIDs = nil
+                        } else {
+                            store.value.watchedCalendarIDs = Set(calendars.map(\.id))
+                        }
+                    }
+                ))
+
+                if store.value.watchedCalendarIDs != nil {
+                    ForEach(calendars, id: \.id) { calendar in
+                        Toggle(isOn: Binding(
+                            get: { store.value.watchedCalendarIDs?.contains(calendar.id) ?? true },
+                            set: { enabled in
+                                var ids = store.value.watchedCalendarIDs ?? Set(calendars.map(\.id))
+                                if enabled { ids.insert(calendar.id) } else { ids.remove(calendar.id) }
+                                store.value.watchedCalendarIDs = ids
+                            }
+                        )) {
+                            HStack(spacing: 8) {
+                                Circle()
+                                    .fill(calendarDotColor(calendar.color))
+                                    .frame(width: 8, height: 8)
+                                Text(calendar.title)
+                                if !calendar.sourceTitle.isEmpty {
+                                    Text(calendar.sourceTitle)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                HStack {
+                    Text("Connect Calendar to show upcoming meetings and join links.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Connect") {
+                        if hub.calendarAccess == .denied { hub.reconnectCalendar() }
+                        else { hub.connectCalendar() }
+                    }
+                    .controlSize(.small)
+                }
+            }
+        }
+        .id(SettingsSection.meetings)
+    }
+
+    @ViewBuilder private var agentsSection: some View {
+        Section("Activity API") {
+            Toggle("Allow scripts and agents to post activities", isOn: $store.value.activityAPIEnabled)
+
+            Toggle("Show agent activities", isOn: $store.value.agentsEnabled)
+            Toggle("Show system stats", isOn: $store.value.systemStatsEnabled)
+            hookRow("Claude Code", status: claudeHookStatus) {
+                claudeHookStatus = claudeHookStatus == .installed ? hooks.uninstallClaude() : hooks.installClaude()
+            }
+            hookRow("Codex", status: codexHookStatus) {
+                codexHookStatus = codexHookStatus == .installed ? hooks.uninstallCodex() : hooks.installCodex()
+            }
+            Text("Connecting installs local hooks and backs up your configuration. The island receives session metadata and status. Review and trust new or repaired hooks in Codex Settings → Hooks or with /hooks in the CLI.")
+                .font(.caption).foregroundStyle(.secondary)
+            LabeledContent("Command-line tool") {
+                Button("Install Command-Line Tool…") {
+                    installCLI()
+                }
+            }
+
+            if let cliStatusMessage {
+                Text(cliStatusMessage)
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            if cliShowPathHint {
+                HStack(spacing: 6) {
+                    Text("export PATH=\"$HOME/.local/bin:$PATH\"")
+                        .font(.system(.caption, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                    Spacer()
+                    Button("Copy") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString("export PATH=\"$HOME/.local/bin:$PATH\"", forType: .string)
+                    }
+                    .controlSize(.mini)
+                }
+            }
+            if let cliError {
+                Text(cliError).font(.caption).foregroundStyle(.red)
+            }
+        }
+        .id(SettingsSection.activityAPI)
+    }
+
+    @ViewBuilder private var cameraMirrorSection: some View {
+        Section("Camera Mirror") {
+            LabeledContent("Camera access") {
+                HStack(spacing: 8) {
+                    Text(cameraStatusText)
+                        .foregroundStyle(.secondary)
+                    if cameraAuth == .denied || cameraAuth == .restricted {
+                        Button("Open System Settings") {
+                            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Camera") {
+                                NSWorkspace.shared.open(url)
+                            }
+                        }
+                        .controlSize(.small)
+                    }
+                }
+            }
+            Text("Camera access is requested only when you open the mirror. Video never leaves your Mac and is never recorded.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        .id(SettingsSection.cameraMirror)
+    }
+
+    @ViewBuilder private var menuBarSection: some View {
+        Section("Menu Bar") {
+            if let tray = hub.notchedIsland?.tray {
+                Toggle("Tuck menu bar icons", isOn: Binding(get: { tray.tucking }, set: { tray.setTucking($0) }))
+                    .disabled(!tray.dividerPlaced)
+                HStack {
+                    Button("Place Divider") { tray.placeDivider(); NSApp.keyWindow?.orderOut(nil) }
+                    Button("Confirm Placement") { tray.confirmDividerPlaced() }
+                    Button("Reset Divider") { tray.resetDivider() }
+                }
+                Text("Command-drag the divider in the menu bar to choose which icons to tuck.")
+                    .font(.caption).foregroundStyle(.secondary)
+            } else { Text("Available on a notched display.").foregroundStyle(.secondary) }
+        }
+        .id(SettingsSection.menuBar)
+    }
+
 
     private var aboutSection: some View {
         let bundle = Bundle.main
@@ -773,6 +1069,7 @@ struct SettingsView: View {
                  ? "Every few hours Notch Island asks GitHub for the latest release, its only network request. A new version installs itself a couple of minutes after you step away (never during a call), then reopens with your settings and permissions."
                  : "Once a day, Notch Island asks GitHub for the latest release. That's its only network request.")
                 .font(.caption).foregroundStyle(.secondary)
+            Button("Show Welcome Tour") { NotificationCenter.default.post(name: .notchIslandOpenGuide, object: nil) }
             Button("Quit Notch Island") { NSApp.terminate(nil) }
             Button("Uninstall…", role: .destructive, action: confirmUninstall)
         }
@@ -955,12 +1252,21 @@ struct SettingsView: View {
     }
 
     private func scrollToTargetIfNeeded(proxy: ScrollViewProxy) {
-        guard let section = router?.targetSection else { return }
+        guard let section = targetSection, section.page == page else { return }
         DispatchQueue.main.async {
             withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
                 proxy.scrollTo(section, anchor: .top)
             }
         }
+    }
+
+    /// Opens the page that holds the requested section, then scrolls to it.
+    private func followRouter() {
+        guard let section = router?.targetSection else { return }
+        query = ""
+        page = section.page
+        targetSection = section
+        scrollToken += 1
     }
 
     // MARK: System Status & Existing Helpers
@@ -1052,6 +1358,35 @@ struct SettingsView: View {
             cliShowPathHint = !entries.contains(binDir.path) && !entries.contains("~/.local/bin")
         } catch {
             cliError = error.localizedDescription
+        }
+    }
+
+    /// A switch with a plain one-line explanation under it.
+    private func described<Content: View>(_ detail: String, @ViewBuilder _ content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            content()
+            Text(detail).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func detail(_ kind: TransientKind) -> String {
+        switch kind {
+        case .volume: "Replaces the macOS volume pop-up. Turn off to keep the original."
+        case .brightness: "Replaces the macOS brightness pop-up. Turn off to keep the original."
+        case .charging: "When you plug in or unplug, with the battery level."
+        case .lowBattery: "A reminder at 20%, 10% and 5%."
+        case .bluetooth: "When AirPods or other Bluetooth devices connect or disconnect."
+        case .systemAlert: "When your Mac needs attention."
+        case .capsLock: "A small light while Caps Lock is on."
+        case .copied: "A quick check each time ⌘C copies something."
+        case .spaceSwitch: "Which desktop you moved to."
+        case .inputSource: "When you switch keyboard language or input method."
+        case .timerFinished: "When a timer you started in the island ends."
+        case .screenshot: "A thumbnail of each new screenshot, ready to drag."
+        case .meeting: "A heads-up with a Join button before a meeting starts."
+        case .activity: "When Claude Code, Codex or a script posts an update."
+        case .privacy: "When an app starts using the microphone or camera."
+        case .notification: "New notification banners and incoming calls."
         }
     }
 
