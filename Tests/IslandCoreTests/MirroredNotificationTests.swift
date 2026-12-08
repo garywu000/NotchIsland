@@ -56,4 +56,29 @@ import Testing
         let decoded = try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(settings))
         #expect(decoded.mirrorNotifications && decoded.mirrorNotificationApps == ["WeChat"])
     }
+
+    @Test(arguments: [false, true], [false, true])
+    func disablingPreviewDismissesBannerAndRejectsNewOnes(isCall: Bool, expanded: Bool) throws {
+        let banner = MirroredNotification(id: "sample", app: isCall ? "FaceTime" : "Messages",
+                                          title: "Sample Contact", body: isCall ? "FaceTime Audio" : "See you at 7!",
+                                          actions: isCall ? ["Decline", "Accept"] : [])
+        let event = TransientEvent.appNotification(banner)
+        var settings = AppSettings()
+        var machine = IslandStateMachine(geometry: try milestoneGeometry())
+        if expanded { _ = machine.send(.togglePinned) }
+        let restingPresentation = machine.presentation
+
+        settings.setPopup(.notification, enabled: true)
+        _ = machine.send(.preferencesChanged(settings.interaction, disabledPopups: settings.interactionDisabledPopups))
+        _ = machine.send(.transient(event))
+        #expect(machine.currentTransient == event)
+
+        settings.setPopup(.notification, enabled: false)
+        let effects = machine.send(.preferencesChanged(settings.interaction, disabledPopups: settings.interactionDisabledPopups))
+        #expect(effects.contains(.cancel(.transientExpire)))
+        #expect(machine.currentTransient == nil)
+        #expect(machine.presentation == restingPresentation)
+        #expect(machine.send(.transient(event)).isEmpty)
+        #expect(machine.currentTransient == nil)
+    }
 }
