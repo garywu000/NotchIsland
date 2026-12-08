@@ -187,6 +187,11 @@ public struct AppSettings: Codable, Sendable, Equatable {
         return config
     }
 
+    /// Include the preview toggle so turning it off also dismisses any notification already on screen.
+    public var interactionDisabledPopups: Set<String> {
+        mirrorNotifications ? disabledPopups : disabledPopups.union([TransientKind.notification.rawValue])
+    }
+
     public static func decode(_ data: Data) throws -> Self {
         try decodeWithMigration(data).settings
     }

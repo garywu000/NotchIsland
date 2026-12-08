@@ -240,10 +240,10 @@ struct SettingsView: View {
                     .sheet(isPresented: $showSpaceLabels) { SpaceLabelsSheet(store: store, desktops: hub.spaces.desktops()) }
                     VStack(alignment: .leading, spacing: 4) {
                         Toggle("Notifications and calls (preview)", isOn: Binding(
-                            get: { axTrusted && store.value.mirrorNotifications },
-                            set: { store.value.mirrorNotifications = $0 }))
+                            get: { axTrusted && store.value.shows(.notification) },
+                            set: { store.value.setPopup(.notification, enabled: $0) }))
                             .disabled(!axTrusted)
-                        if store.value.mirrorNotifications {
+                        if store.value.shows(.notification) {
                             TextField("Only these apps (e.g. WeChat, Messages) — empty for all",
                                       text: Binding(get: { mirrorAppsText ?? store.value.mirrorNotificationApps.joined(separator: ", ") },
                                                     set: {

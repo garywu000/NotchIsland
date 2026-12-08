@@ -324,7 +324,7 @@ final class DebugBridge {
             island.showTransient(.appNotification(MirroredNotification(id: UUID().uuidString, app: "FaceTime",
                 bundleID: "com.apple.FaceTime", title: "Sample Contact", body: "FaceTime Audio", actions: ["Decline", "Accept"])))
         case "mirror":   // mirror:on | mirror:off — the Settings switch
-            island.hub.settingsStore?.value.mirrorNotifications = parts.dropFirst().first == "on"
+            island.hub.settingsStore?.value.setPopup(.notification, enabled: parts.dropFirst().first == "on")
         case "notification-trace":   // notification-trace:on | :dump (structure only, no text)
             let m = island.hub.notificationMirror
             if parts.dropFirst().first == "on" { m.tracing = true }
@@ -335,7 +335,7 @@ final class DebugBridge {
             }
         case "notification-state":
             let m = island.hub.notificationMirror
-            UserDefaults.standard.set("running=\(m.isRunning) enabled=\(island.hub.settings.mirrorNotifications) lastScanUs=\(m.lastScanMicroseconds) onScreen=\(m.lastFound) reported=\(m.reportedCount)",
+            UserDefaults.standard.set("running=\(m.isRunning) enabled=\(island.hub.settings.shows(.notification)) lastScanUs=\(m.lastScanMicroseconds) onScreen=\(m.lastFound) reported=\(m.reportedCount)",
                                       forKey: "LastNotificationState")
         case "meeting-sample":
             island.showTransient(.meetingStarting(CalendarEventInfo(id: "sample", title: "Sample meeting",

@@ -314,7 +314,7 @@ final class ActivityHub {
                 // Accessibility granted while running → Caps Lock starts working without a relaunch.
                 if !self.settings.disabledPopups.contains(TransientKind.capsLock.rawValue) { self.capsLock.start() }
                 if !self.settings.disabledPopups.contains(TransientKind.copied.rawValue) { self.copies.start() }
-                if self.settings.mirrorNotifications { self.notificationMirror.start() }
+                if self.settings.shows(.notification) { self.notificationMirror.start() }
                 if CBManager.authorization == .allowedAlways { self.bluetooth.start() }
                 self.changed()
             }

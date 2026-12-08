@@ -23,7 +23,7 @@ extension ActivityHub {
         if settings.disabledPopups.contains(TransientKind.capsLock.rawValue) { capsLock.stop() } else { capsLock.start() }
         if settings.disabledPopups.contains(TransientKind.copied.rawValue) { copies.stop() } else { copies.start() }
         notificationMirror.apps = settings.mirrorNotificationApps
-        if settings.mirrorNotifications { notificationMirror.start() } else { notificationMirror.stop() }
+        if settings.shows(.notification) { notificationMirror.start() } else { notificationMirror.stop() }
         spaces.labels = settings.spaceLabels
         if settings.alertSpaceSwitch { spaces.start() } else { spaces.stop() }
     }

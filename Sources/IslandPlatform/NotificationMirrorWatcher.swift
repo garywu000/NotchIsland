@@ -16,10 +16,12 @@ public final class NotificationMirrorWatcher {
     /// Settings → apps to repeat (empty = all).
     public var apps: [String] = []
 
+    private let isTrusted: () -> Bool
+    private let notificationCenterPID: () -> pid_t?
     private var observer: AXObserver?
     private var observedPID: pid_t = 0
     private var poll: Timer?
-    private var scanQueued = false
+    private(set) var pendingScan: Task<Void, Never>?
     /// Banners already reported (by Accessibility id), so a banner that stays on screen is shown once.
     private var seen: [String] = []
     /// The live banner elements, so the island's buttons can press the real ones.
@@ -35,14 +37,23 @@ public final class NotificationMirrorWatcher {
     public private(set) var shapes: [String] = []
     public var tracing = false
 
-    public init() {}
+    public convenience init() {
+        self.init(isTrusted: { AXIsProcessTrusted() }, notificationCenterPID: {
+            NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.notificationcenterui").first?.processIdentifier
+        })
+    }
+
+    init(isTrusted: @escaping () -> Bool, notificationCenterPID: @escaping () -> pid_t?) {
+        self.isTrusted = isTrusted
+        self.notificationCenterPID = notificationCenterPID
+    }
 
     public var isRunning: Bool { poll != nil }
 
     public func start() {
-        guard poll == nil, AXIsProcessTrusted() else { return }
+        guard poll == nil, isTrusted() else { return }
         seeded = false
-        attach()
+        if let pid = notificationCenterPID() { attach(to: pid) }
         poll = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.queueScan() }
         }
@@ -51,6 +62,8 @@ public final class NotificationMirrorWatcher {
 
     public func stop() {
         poll?.invalidate(); poll = nil
+        pendingScan?.cancel()
+        pendingScan = nil
         if let observer { CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .defaultMode) }
         observer = nil; observedPID = 0
         elements.removeAll()
@@ -91,12 +104,8 @@ public final class NotificationMirrorWatcher {
 
     // MARK: Watching
 
-    private func ncPID() -> pid_t? {
-        NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.notificationcenterui").first?.processIdentifier
-    }
-
-    private func attach() {
-        guard let pid = ncPID(), pid != observedPID else { return }
+    private func attach(to pid: pid_t) {
+        guard pid != observedPID else { return }
         if let observer { CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .defaultMode) }
         observer = nil
         var created: AXObserver?
@@ -118,21 +127,18 @@ public final class NotificationMirrorWatcher {
 
     /// Several events arrive for one banner: scan once, a moment later, when its texts are filled in.
     private func queueScan() {
-        guard !scanQueued, poll != nil else { return }
-        scanQueued = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                self.scanQueued = false
-                self.scan()
-            }
+        guard pendingScan == nil, isRunning else { return }
+        pendingScan = Task { @MainActor [weak self] in
+            do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
+            guard !Task.isCancelled, let self else { return }
+            self.pendingScan = nil
+            self.scan()
         }
     }
 
     private func scan() {
-        guard AXIsProcessTrusted() else { return }
-        attach()   // Notification Center restarts now and then
-        guard let pid = ncPID() else { return }
+        guard isRunning, isTrusted(), let pid = notificationCenterPID() else { return }
+        attach(to: pid)   // Notification Center restarts now and then
         let started = DispatchTime.now().uptimeNanoseconds
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.25)

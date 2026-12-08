@@ -538,7 +538,7 @@ final class IslandController: TrayHost {
         updateSharingType()
         hub.updateAppVolumeVisibility()
         updateExpandedHeight()   // the Simple layout has less chrome
-        send(.preferencesChanged(settings.interaction, disabledPopups: settings.disabledPopups))
+        send(.preferencesChanged(settings.interaction, disabledPopups: settings.interactionDisabledPopups))
     }
 
     func close() { dismissDropInterface(); send(.collapseTapped) }
