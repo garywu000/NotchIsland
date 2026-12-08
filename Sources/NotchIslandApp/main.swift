@@ -267,8 +267,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 }
 
 signal(SIGPIPE, SIG_IGN)   // a dead helper pipe must never kill the app (Codex review M2 #1)
+let instanceLock = AppInstanceLock.acquire(for: Bundle.main.executableURL)
+if case .alreadyRunning = instanceLock { exit(EXIT_SUCCESS) }
+
 let app = NSApplication.shared
 let delegate = AppDelegate()
 app.delegate = delegate
 app.setActivationPolicy(.accessory)
-app.run()
+withExtendedLifetime(instanceLock) { app.run() }
