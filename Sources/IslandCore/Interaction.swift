@@ -419,13 +419,7 @@ public struct IslandStateMachine: Sendable {
     }
 
     private mutating func movePointer(to point: CGPoint, time: TimeInterval, buttonsDown: Bool) -> [IslandEffect] {
-        var speed: Double = 0
-        // A clock that went backwards (never with systemUptime) is treated like a first sample.
-        if let previous = pointer, time >= previous.time {
-            let distance = hypot(point.x - previous.point.x, point.y - previous.point.y)
-            let elapsed = time - previous.time
-            speed = elapsed > 0 ? Double(distance) / elapsed : (distance == 0 ? 0 : .infinity)
-        }
+        let previous = pointer
         pointer = PointerSample(point: point, time: time, buttonsDown: buttonsDown)
 
         switch presentation {
@@ -444,9 +438,21 @@ public struct IslandStateMachine: Sendable {
             return []
         default:
             guard !isFullScreen, !buttonsDown, currentSpec.frame.contains(point) else {
+                // At rest, desktop mouse moves only need to save the sample for the next entry.
+                // Still run close when a dwell, gesture, or queued alert needs handling.
+                if presentation == rest, lastTab == .now, runningTimers.isEmpty,
+                   gesture == nil, stretch == 0, currentTransient == nil, !transientHovered,
+                   pendingBluetooth == nil, pendingSystemAlerts.isEmpty { return [] }
                 return close()
             }
             guard !runningTimers.contains(.dwellOpen) else { return [] }
+            var speed: Double = 0
+            // A clock that went backwards is treated like a first sample.
+            if let previous, time >= previous.time {
+                let distance = hypot(point.x - previous.point.x, point.y - previous.point.y)
+                let elapsed = time - previous.time
+                speed = elapsed > 0 ? Double(distance) / elapsed : (distance == 0 ? 0 : .infinity)
+            }
             if speed > config.settleSpeed {
                 return schedule(.settle, after: config.settleCheckDelay)
             }

@@ -43,10 +43,10 @@ Notch Island grows out of the notch with springy, interruptible motion, shows wh
 
 **Live in the notch**
 - **Now Playing** for any browser or music app, with artwork, a live waveform and a full player with scrubbing and AirPlay.
-- **Timers**, started from the island or by voice: *"Hey Siri, set a 5 minute Notch Island timer."*
+- **Timers**, started in the island or with the Notch Island timer actions in Shortcuts.
 - **Next meeting**, with a one-click Join for Zoom, Meet, Teams, Webex and Slack huddles.
 - **Coding agents**: Claude Code and Codex show *working*, *waiting for approval* or *done*.
-- **Privacy indicator** that names the app using your mic, camera or screen recording.
+- **Privacy indicator** for microphone, camera, and system screen recording, with app names where macOS provides enough information.
 - **Keep Awake**, with the time left.
 
 **Pop-ups** for volume, brightness, charging, low battery, AirPods and input sources, replacing the system HUD, and a small check every time <kbd>⌘</kbd><kbd>C</kbd> copies something.

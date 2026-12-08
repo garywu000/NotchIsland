@@ -25,8 +25,17 @@ public final class ClipboardHistoryService {
     @ObservationIgnored private var sourceApps: [SourceApp] = []
     @ObservationIgnored private var sourceUnknown = false
     @ObservationIgnored var frontmostSource: () -> SourceApp? = {
-        NSWorkspace.shared.frontmostApplication.map { SourceApp(pid: $0.processIdentifier, bundleID: $0.bundleIdentifier) }
-    }
+        var cached: (app: NSRunningApplication, source: SourceApp)?
+        return {
+            // Still sample the foreground on every poll and before/after payload reads. The
+            // same running-app object keeps its PID and bundle ID for its lifetime.
+            guard let app = NSWorkspace.shared.frontmostApplication else { return nil }
+            if let cached, cached.app === app { return cached.source }
+            let source = SourceApp(pid: app.processIdentifier, bundleID: app.bundleIdentifier)
+            cached = source.bundleID != nil ? (app, source) : nil
+            return source
+        }
+    }()
     @ObservationIgnored var readPasteboardItems: () -> [NSPasteboardItem]? = {
         let board = NSPasteboard.general
         guard ClipboardHistoryService.ignoredTypes.isDisjoint(with: (board.types ?? []).map(\.rawValue)) else { return nil }

@@ -425,3 +425,13 @@ private func hoverOpen(_ m: inout IslandStateMachine) {
     _ = m.send(.scroll(dx: 0, dy: 45, phase: .began))
     #expect(m.presentation == .expanded(.pinned, .now))
 }
+
+@Test func desktopPointerSamplesStillCancelDwellAndCarrySpeedOnReentry() throws {
+    var m = try machine()
+    #expect(m.send(.pointerMoved(inside, time: 0, buttonsDown: false)) == dwell)
+    let exit = m.send(.pointerMoved(outside, time: 0.01, buttonsDown: false))
+    #expect(exit.contains(.cancel(.dwellOpen)))
+    #expect(m.send(.timerFired(.dwellOpen)).isEmpty)
+    #expect(m.send(.pointerMoved(outside, time: 10, buttonsDown: false)).isEmpty)
+    #expect(m.send(.pointerMoved(inside, time: 10.01, buttonsDown: false)) == [.schedule(.settle, after: 0.05)])
+}

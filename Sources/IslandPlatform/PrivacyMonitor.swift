@@ -553,7 +553,8 @@ public final class PrivacyMonitor {
         liveUsage = PrivacyUsage(microphoneApps: apps, microphoneInUseUnattributed: mic, cameraOn: cameraOn,
             cameraLikelyApp: shared && !confirmedCamera ? mirrorSnapshot?.likelyApp : CaptureMapping.likelyCameraApp(cameraOn: cameraOn, microphoneApps: apps,
                 frontmost: NSWorkspace.shared.frontmostApplication.map(Self.captureApp)),
-            screenRecording: liveUsage.screenRecording, cameraSharedWithMirror: shared && !confirmedCamera, microphoneMuteState: muteState)
+            screenRecording: liveUsage.screenRecording, cameraSharedWithMirror: shared && !confirmedCamera,
+            microphoneMuteState: muteState, screenRecordingApp: liveUsage.screenRecordingApp)
         if sample == nil { publish(liveUsage) }
         if changedAvailability { onChange?() }
     }
@@ -655,12 +656,17 @@ public final class PrivacyMonitor {
         let apps = NSWorkspace.shared.runningApplications.filter {
             $0.bundleIdentifier == "com.apple.screencaptureui" || $0.executableURL?.lastPathComponent == "screencaptureui"
         }
-        liveUsage.screenRecording = AXIsProcessTrusted() && apps.contains { app in
+        let recorder = AXIsProcessTrusted() ? apps.first { app in
             let element = AXUIElementCreateApplication(app.processIdentifier)
             var bar: CFTypeRef?
             guard AXUIElementCopyAttributeValue(element, kAXExtrasMenuBarAttribute as CFString, &bar) == .success,
                   let bar, CFGetTypeID(bar) == AXUIElementGetTypeID() else { return false }
             return Self.hasStopItem(unsafeDowncast(bar, to: AXUIElement.self))
+        } : nil
+        liveUsage.screenRecording = recorder != nil
+        liveUsage.screenRecordingApp = recorder.flatMap { app in
+            guard app.bundleIdentifier == "com.apple.screencaptureui" else { return nil }
+            return CaptureApp(pid: app.processIdentifier, bundleID: app.bundleIdentifier, name: "Screenshot")
         }
         if sample == nil { publish(liveUsage) }
         if apps.isEmpty { screenTimer?.invalidate(); screenTimer = nil }

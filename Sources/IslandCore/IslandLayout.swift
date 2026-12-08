@@ -42,6 +42,13 @@ public enum IslandLayout {
         return max(0, min(bluetoothWingWidth, notch.minX - screen.minX, screen.maxX - notch.maxX))
     }
 
+    /// A privacy-only indicator gets short, equal wings, or sits below the camera when one side is crowded.
+    public static func privacyCompactStyle(leftRoom: CGFloat, rightRoom: CGFloat, dotCount: Int) -> CompactStyle {
+        let needed = max(22, CGFloat(dotCount) * 9 + 7)
+        let wing = min(max(28, needed), leftRoom, rightRoom)
+        return wing >= needed ? .wings(leading: wing, trailing: wing) : .chin
+    }
+
     // Reserve equal space for the two utility groups even when only one is visible.
     public static let tabUtilityWidth: CGFloat = 30
     public static let tabUtilityHeight: CGFloat = 26

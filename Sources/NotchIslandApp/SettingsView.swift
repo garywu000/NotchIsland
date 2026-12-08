@@ -12,6 +12,7 @@ enum SettingsSection: String, Hashable, Sendable {
     case layout
     case interaction
     case popups
+    case notifications
     case privacy
     case quickControls
     case clipboard
@@ -225,33 +226,37 @@ struct SettingsView: View {
                             get: { store.value.shows(kind) },
                             set: { store.value.setPopup(kind, enabled: $0) }))
                     }
+                    // Shown off until Accessibility is granted, so the switch never claims to work (design review #4).
+                    Toggle(label(.volume), isOn: Binding(
+                        get: { axTrusted && store.value.shows(.volume) },
+                        set: { store.value.setPopup(.volume, enabled: $0) }))
+                        .disabled(!axTrusted)
                     VStack(alignment: .leading, spacing: 4) {
-                        // Shown off until Accessibility is granted, so the switch never claims to work (design review #4).
-                        ForEach([TransientKind.volume, .brightness], id: \.self) { kind in
-                            Toggle(label(kind), isOn: Binding(
-                                get: { axTrusted && store.value.shows(kind) },
-                                set: { store.value.setPopup(kind, enabled: $0) }))
-                                .disabled(!axTrusted)
-                        }
-                        Toggle("Caps Lock", isOn: Binding(
-                            get: { axTrusted && store.value.shows(.capsLock) },
-                            set: { store.value.setPopup(.capsLock, enabled: $0) }))
+                        Toggle(label(.brightness), isOn: Binding(
+                            get: { axTrusted && store.value.shows(.brightness) },
+                            set: { store.value.setPopup(.brightness, enabled: $0) }))
                             .disabled(!axTrusted)
-                        Toggle("Copy confirmation (⌘C)", isOn: Binding(
-                            get: { axTrusted && store.value.shows(.copied) },
-                            set: { store.value.setPopup(.copied, enabled: $0) }))
-                            .disabled(!axTrusted)
-                        if !axTrusted {
-                            HStack(alignment: .top) {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text("Volume, brightness, Caps Lock and ⌘C need permission. In System Settings, open \(PermissionNames.accessibilityPath()) and turn on NotchIsland.")
-                                    Text("Already on there? After an update macOS can keep a switch that no longer works: select NotchIsland, remove it with −, then add it again with +.")
-                                }
-                                .font(.caption).foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                                Spacer()
-                                Button("Open System Settings") { openPrivacyPane("Privacy_Accessibility") }.controlSize(.small)
+                        Text("Turn off volume or brightness to use the original macOS controls.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Toggle("Caps Lock", isOn: Binding(
+                        get: { axTrusted && store.value.shows(.capsLock) },
+                        set: { store.value.setPopup(.capsLock, enabled: $0) }))
+                        .disabled(!axTrusted)
+                    Toggle("Copy confirmation (⌘C)", isOn: Binding(
+                        get: { axTrusted && store.value.shows(.copied) },
+                        set: { store.value.setPopup(.copied, enabled: $0) }))
+                        .disabled(!axTrusted)
+                    if !axTrusted {
+                        HStack(alignment: .top) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Volume, brightness, Caps Lock, ⌘C and notifications need permission. In System Settings, open \(PermissionNames.accessibilityPath()) and turn on NotchIsland.")
+                                Text("Already on there? After an update macOS can keep a switch that no longer works: select NotchIsland, remove it with −, then add it again with +.")
                             }
+                            .font(.caption).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            Spacer()
+                            Button("Open System Settings") { openPrivacyPane("Privacy_Accessibility") }.controlSize(.small)
                         }
                     }
                     VStack(alignment: .leading, spacing: 4) {
@@ -267,29 +272,47 @@ struct SettingsView: View {
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     .sheet(isPresented: $showSpaceLabels) { SpaceLabelsSheet(store: store, desktops: hub.spaces.desktops()) }
-                    VStack(alignment: .leading, spacing: 4) {
-                        Toggle("Notifications and calls (preview)", isOn: Binding(
-                            get: { axTrusted && store.value.shows(.notification) },
-                            set: { store.value.setPopup(.notification, enabled: $0) }))
-                            .disabled(!axTrusted)
-                        if store.value.shows(.notification) {
-                            TextField("Only these apps (e.g. WeChat, Messages) — empty for all",
-                                      text: Binding(get: { mirrorAppsText ?? store.value.mirrorNotificationApps.joined(separator: ", ") },
-                                                    set: {
-                                                        mirrorAppsText = $0   // keep what's typed, commas included
-                                                        store.value.mirrorNotificationApps = $0.split(separator: ",")
-                                                            .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-                                                    }))
-                                .textFieldStyle(.roundedBorder).controlSize(.small)
-                        }
-                        Text("Repeats new notification banners in the island, and incoming calls with Accept and Decline. The macOS banner still shows; apps set to no banners can't be repeated.")
-                            .font(.caption).foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    Text("Turn off volume or brightness to use the original macOS controls and HUD.")
-                        .font(.caption).foregroundStyle(.secondary)
                 }
                 .id(SettingsSection.popups)
+
+                // Its own section: one switch, a short explanation, then the optional app list on its own row.
+                Section {
+                    Toggle(isOn: Binding(
+                        get: { axTrusted && store.value.shows(.notification) },
+                        set: { store.value.setPopup(.notification, enabled: $0) })) {
+                        HStack(spacing: 6) {
+                            Text("Show notifications in the island")
+                            Text("Preview")
+                                .font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+                                .padding(.horizontal, 6).padding(.vertical, 1.5)
+                                .background(Capsule().fill(.quaternary))
+                        }
+                    }
+                    .disabled(!axTrusted)
+                    if store.value.shows(.notification) {
+                        LabeledContent("Apps") {
+                            TextField("Apps", text: Binding(
+                                get: { mirrorAppsText ?? store.value.mirrorNotificationApps.joined(separator: ", ") },
+                                set: {
+                                    mirrorAppsText = $0   // keep what's typed, commas included
+                                    store.value.mirrorNotificationApps = $0.split(separator: ",")
+                                        .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+                                }), prompt: Text("All apps"))
+                                .labelsHidden()
+                                .multilineTextAlignment(.trailing)
+                                .frame(maxWidth: 240)
+                        }
+                    }
+                } header: {
+                    Text("Notifications and Calls")
+                } footer: {
+                    Text(store.value.shows(.notification)
+                         ? "Leave Apps empty for every app, or list a few separated by commas, like WeChat, Messages. Incoming calls always show, with Accept and Decline. The macOS banner still appears too."
+                         : "New notification banners and incoming calls also show in the island, with Accept and Decline for calls. The macOS banner still appears too.")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .id(SettingsSection.notifications)
 
                 Section {
                     Toggle("Mac running hot", isOn: $store.value.alertThermal)
@@ -343,7 +366,13 @@ struct SettingsView: View {
 
                 Section("Siri") {
                     Toggle("Glow while Siri is listening", isOn: $store.value.siriGlowEnabled)
-                    Text("Say \u{201C}Hey Siri, start a 10 minute timer in Notch Island\u{201D}, or pause, resume, cancel and check it the same way. Plain \u{201C}set a timer\u{201D} stays with Apple\u{2019}s Clock. The same actions are in Shortcuts and Spotlight.")
+                    Picker("Wake appearance", selection: $store.value.siriWakeAppearance) {
+                        ForEach(SiriWakeAppearance.allCases, id: \.self) { style in
+                            Text(style.title).tag(style)
+                        }
+                    }
+                    .disabled(!store.value.siriGlowEnabled)
+                    Text("Choose the look that matches your Mac’s Siri setting. You can start timers in the island or use Start Timer in Shortcuts.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
 
@@ -632,7 +661,7 @@ struct SettingsView: View {
                     hookRow("Codex", status: codexHookStatus) {
                         codexHookStatus = codexHookStatus == .installed ? hooks.uninstallCodex() : hooks.installCodex()
                     }
-                    Text("Connect adds a small hook to Claude Code or Codex settings (a backup is kept). Only the agent, the project folder name and its state reach the island, never prompts or code. Codex asks you to trust new hooks once: run /hooks in Codex after connecting.")
+                    Text("Connecting installs local hooks and backs up your configuration. The island receives session metadata and status. Review and trust new or repaired hooks in Codex Settings → Hooks or with /hooks in the CLI.")
                         .font(.caption).foregroundStyle(.secondary)
                     LabeledContent("Command-line tool") {
                         Button("Install Command-Line Tool…") {
@@ -776,7 +805,7 @@ struct SettingsView: View {
             for (name, status, current) in results {
                 switch status {
                 case .notInstalled: continue
-                case .installed: throw uninstallFailure("The \(name) connection couldn’t be removed.")
+                case .installed, .needsUpdate: throw uninstallFailure("The \(name) connection couldn’t be removed.")
                 case .conflict(let detail), .error(let detail):
                     // A symlinked settings file is never edited, so it can't hold a hook this app added.
                     if case .conflict = current() { continue }
@@ -944,6 +973,8 @@ struct SettingsView: View {
             case .error(let message):
                 Text(message).font(.caption).foregroundStyle(.red)
                 Button("Retry", action: action)
+            case .needsUpdate:
+                Button("Repair Connection", action: action)
             case .installed, .notInstalled:
                 Button(status == .installed ? "Disconnect" : "Connect", action: action)
             }

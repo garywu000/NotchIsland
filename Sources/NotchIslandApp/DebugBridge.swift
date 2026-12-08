@@ -272,6 +272,8 @@ final class DebugBridge {
             OnboardingView.renderFresh = parts.dropFirst().first == "fresh"
             defer { OnboardingView.renderFresh = false }
             renderOnboarding()
+        case "render-settings":   // off-screen: ~/Library/Caches/NotchIsland/render-settings-<section>.png (render-settings:popups)
+            renderSettings(section: SettingsSection(rawValue: parts.dropFirst().first ?? "") ?? .layout)
         case "render-alerts":   // off-screen: ~/Library/Caches/NotchIsland/render-alerts-<n>.png
             renderAlerts()
         case "render-notifications":   // off-screen, made-up text: ~/Library/Caches/NotchIsland/render-notifications-<n>.png
@@ -307,8 +309,6 @@ final class DebugBridge {
             default: nil
             }
             if let event { island.showTransient(event) }
-        case "demo-on": island.setDemoActivity(true)
-        case "demo-off": island.setDemoActivity(false)
         case "chin-on": island.previewChin = true
         case "chin-off": island.previewChin = false
         case "clipboard-sample": island.hub.clipboard.addSample()
@@ -425,6 +425,25 @@ final class DebugBridge {
     /// A plain window just under the menu bar, so screenshots show the island but none of the user's windows.
     /// A generated gradient "album cover" (no real artwork leaves the machine).
     /// Renders the M8 views with sample data through ImageRenderer, so QA does not need a lit screen.
+    private func renderSettings(section: SettingsSection) {
+        let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("NotchIsland")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let window = NSWindow(contentRect: CGRect(x: -20_000, y: -20_000, width: 520, height: 640),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let router = SettingsRouter()
+        router.navigate(to: section)
+        window.contentView = NSHostingView(rootView: SettingsView(store: settings, hub: island.hub, router: router))
+        guard let view = window.contentView else { return }
+        view.layoutSubtreeIfNeeded()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+            guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+            view.cacheDisplay(in: view.bounds, to: rep)
+            try? rep.representation(using: .png, properties: [:])?.write(to: dir.appendingPathComponent("render-settings-\(section.rawValue).png"))
+            window.close()
+        }
+    }
+
     private func renderOnboarding() {
         let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("NotchIsland")
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

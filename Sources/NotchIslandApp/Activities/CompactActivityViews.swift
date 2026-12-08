@@ -90,17 +90,20 @@ struct TimerCompactView<TrailingAccessory: View>: View {
     let info: TimerInfo
     let style: CompactStyle
     let notchWidth: CGFloat
+    let hasPrivacyDots: Bool
     @ViewBuilder let trailingAccessory: () -> TrailingAccessory
 
     init(
         info: TimerInfo,
         style: CompactStyle,
         notchWidth: CGFloat,
+        hasPrivacyDots: Bool = false,
         @ViewBuilder trailingAccessory: @escaping () -> TrailingAccessory
     ) {
         self.info = info
         self.style = style
         self.notchWidth = notchWidth
+        self.hasPrivacyDots = hasPrivacyDots
         self.trailingAccessory = trailingAccessory
     }
 
@@ -120,6 +123,7 @@ struct TimerCompactView<TrailingAccessory: View>: View {
         return false
     }
 
+    @ViewBuilder
     private func compactContent(at date: Date) -> some View {
         let paused = info.isPaused
         let remaining = info.remaining(at: date)
@@ -131,10 +135,33 @@ struct TimerCompactView<TrailingAccessory: View>: View {
             ? "\(title), \(text) remaining, paused"
             : "\(title), \(text) remaining"
 
-        return CompactAccessorySlotLayout(
+        if hasPrivacyDots, case let .wings(leading, trailing) = style, leading > 0, trailing > 0 {
+            CompactSlotLayout(style: style, notchWidth: notchWidth) {
+                Text(text)
+                    .font(.system(size: 12, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(tint)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                    .accessibilityLabel(accessibilityText)
+            } trailing: {
+                trailingAccessory().fixedSize()
+            } singleWing: {
+                EmptyView()
+            } chin: {
+                EmptyView()
+            }
+            .accessibilityElement(children: .combine)
+        } else {
+            standardContent(text: text, symbol: symbol, tint: tint, paused: paused, label: accessibilityText)
+        }
+    }
+
+    private func standardContent(text: String, symbol: String, tint: Color, paused: Bool, label: String) -> some View {
+        CompactAccessorySlotLayout(
             style: style,
             notchWidth: notchWidth,
-            activityAccessibilityLabel: accessibilityText
+            activityAccessibilityLabel: label
         ) {
             Image(systemName: symbol)
                 .font(.system(size: paused ? 12 : 14, weight: .semibold))

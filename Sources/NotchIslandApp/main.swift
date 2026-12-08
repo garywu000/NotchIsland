@@ -14,6 +14,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         dropAction: { [weak self] in self?.hub.shortcutIsland?.openShelfActionGrid() })
     private var observers: [NSObjectProtocol] = []
     private var settledRefresh: DispatchWorkItem?
+    private var visibilityTask: Task<Void, Never>?
+    private var visibilityDirty = false
     /// Activities and services live as long as the app, independent of the notched display.
     private let hub = ActivityHub()
     private let settings = SettingsStore()
@@ -108,6 +110,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         settledRefresh?.cancel()
+        visibilityTask?.cancel()
         shortcut.stop()
         for observer in observers {
             NSWorkspace.shared.notificationCenter.removeObserver(observer)
@@ -120,6 +123,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func syncWithDisplays() {
+        if visibilityTask != nil { visibilityDirty = true }
         let screens = NSScreen.screens
         let full = FullScreenDisplays.current(for: screens)
         let previous = hub.islands
@@ -165,9 +169,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func refreshVisibility() {
         guard !hub.islands.isEmpty else { return }
-        let full = FullScreenDisplays.current(for: NSScreen.screens)
-        for island in hub.islands { island.setFullScreen(full.contains(island.displayID)) }
-        updateShortcut()
+        if visibilityTask != nil {
+            // Always re-check once the running query finishes: the settled refresh after a Space switch must not
+            // be dropped just because the first query was still out.
+            visibilityDirty = true
+            return
+        }
+        visibilityTask = Task { [weak self] in
+            guard let self else { return }
+            defer { visibilityTask = nil }
+            repeat {
+                visibilityDirty = false
+                let request = FullScreenDisplays.Request(displays: hub.islands.map(\.displayID))
+                let full = await Task.detached(priority: .userInitiated) { request.current() }.value
+                guard !Task.isCancelled else { return }
+                // A Space, display or app switch can arrive while WindowServer is answering.
+                // Recheck the current state before applying a result for an older Space.
+                if visibilityDirty { continue }
+                for island in hub.islands { island.setFullScreen(full.contains(island.displayID)) }
+                updateShortcut()
+            } while visibilityDirty && !hub.islands.isEmpty
+        }
     }
 
     private func updateShortcut() {
@@ -189,11 +211,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         add(menu, "Settings…", #selector(openSettings), ",", enabled: true)
         add(menu, "Permission Guide…", #selector(openOnboarding), "", enabled: true)
         if DebugBridge.isEnabled {
-            let live = island?.machine.hasLiveActivity ?? false
-            add(menu, live ? "End demo activity" : "Start demo activity", #selector(toggleDemo), "d", enabled: hasNotch)
-            add(menu, island?.presentation.isExpanded == true ? "Close island" : "Pin open", #selector(togglePinned), "p", enabled: hasNotch)
-            let chin = add(menu, "Preview chin layout", #selector(toggleChin), "", enabled: hasNotch)
+            // Developer tools only (DebugCommands on), kept out of the main list.
+            let tools = NSMenu()
+            add(tools, island?.presentation.isExpanded == true ? "Close island" : "Pin open", #selector(togglePinned), "", enabled: hasNotch)
+            let chin = add(tools, "Preview chin layout", #selector(toggleChin), "", enabled: hasNotch)
             chin.state = island?.previewChin == true ? .on : .off
+            let item = NSMenuItem(title: "Developer", action: nil, keyEquivalent: "")
+            item.submenu = tools
+            menu.addItem(item)
         }
         if let tray = hub.notchedIsland?.tray, tray.dividerPlaced {
             // Always reachable, even without Accessibility or the island open (Codex review M3 #1).
@@ -261,7 +286,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func reconnectCalendar() { hub.reconnectCalendar() }
 
-    @objc private func toggleDemo() { island.map { $0.setDemoActivity(!$0.machine.hasLiveActivity) } }
     @objc private func togglePinned() { island?.togglePinned() }
     @objc private func toggleChin() { island.map { $0.previewChin.toggle() } }
 }

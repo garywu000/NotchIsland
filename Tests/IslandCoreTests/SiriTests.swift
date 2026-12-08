@@ -269,3 +269,21 @@ struct SiriBackendTests {
         #expect(gate.observe(PrivacyUsage(microphoneApps: [zoom]), at: 2) == nil)   // within 10 s
     }
 }
+
+@Test func wakeAppearancePreferencesSurviveUpgradeAndRoundTrip() throws {
+    let previous = try AppSettings.decode(Data(#"{"version":1,"siriGlowEnabled":false}"#.utf8))
+    #expect(!previous.siriGlowEnabled)
+    #expect(previous.siriWakeAppearance == .siriAI)
+    var settings = previous
+    settings.siriWakeAppearance = .appleIntelligence
+    #expect(try AppSettings.decode(JSONEncoder().encode(settings)) == settings)
+}
+
+@Test func privacyIndicatorFitsEvenlyAndKeepsTheKnownRecorderName() {
+    let recording = PrivacyUsage(screenRecording: true,
+                                 screenRecordingApp: CaptureApp(pid: 42, bundleID: "com.apple.screencaptureui", name: "Screenshot"))
+    #expect(PrivacyPresentation.screenRecordingText(recording) == "Screenshot · Screen recording")
+    #expect(PrivacyPresentation.screenRecordingText(.init(screenRecording: true)) == "Screen recording active")
+    #expect(IslandLayout.privacyCompactStyle(leftRoom: 37, rightRoom: 63, dotCount: 3) == .wings(leading: 34, trailing: 34))
+    #expect(IslandLayout.privacyCompactStyle(leftRoom: 12, rightRoom: 63, dotCount: 2) == .chin)
+}

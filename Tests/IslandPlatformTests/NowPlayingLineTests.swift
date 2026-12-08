@@ -80,3 +80,18 @@ func nowPlayingLineAcceptsBooleanAndIntegerPlaying(playing: String) throws {
     let track = try #require(NowPlayingLine.parse(data, previous: nil)?.value)
     #expect(track.duration == nil)
 }
+
+@Test func backgroundDecoderPreservesArtworkAcrossPipeChunksAndClearsItOnIdle() {
+    let reader = NowPlayingDecoder()
+    var tracks: [NowPlayingInfo?] = []
+    reader.decode(Data(#"{"title":"Track","artworkChanged":true,"artwork":"AQID"}"#.utf8)) { tracks.append($0) }
+    #expect(tracks.isEmpty)
+    reader.decode(Data(("\n" + #"{"invalid":true}"# + "\n" + #"{"title":"Track","playing":true}"# + "\n").utf8)) {
+        tracks.append($0)
+    }
+    reader.decode(Data((#"{"none":true}"# + "\n" + #"{"title":"Next"}"# + "\n").utf8)) { tracks.append($0) }
+
+    #expect(tracks.map { $0?.title } == ["Track", "Track", nil, "Next"])
+    #expect(tracks.compactMap { $0?.artwork } == [Data([1, 2, 3]), Data([1, 2, 3])])
+    #expect(tracks.last.flatMap { $0 }?.artwork == nil)
+}
