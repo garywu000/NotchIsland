@@ -94,7 +94,9 @@ struct TransientBanner: View {
             }
         )
         .padding(.horizontal, 14)
-        .frame(width: bannerWidth, height: 28)
+        .frame(maxWidth: .infinity)
+        .frame(minWidth: 0, idealWidth: bannerWidth, maxWidth: bannerWidth)
+        .frame(height: 28)
         .onHover { hovering in if event.kind.acceptsClicks { controller?.send(.transientHover(hovering)) } }
         .background(Capsule().fill(.white.opacity(0.08)))
         .accessibilityElement(children: event.kind.acceptsClicks ? .contain : .combine)

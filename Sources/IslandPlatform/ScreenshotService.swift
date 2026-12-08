@@ -14,15 +14,15 @@ public final class ScreenshotService {
     }
     public private(set) var items: [ScreenshotItem] = []
     public private(set) var needsDesktopAccess = false
-    /// During first-run setup the Desktop isn't read yet, so macOS's Desktop question doesn't pop up over the welcome
-    /// screen; setup asks on its Screenshots page (or when it closes).
-    public var holdDesktop = false
-    /// The Desktop is the folder and hasn't been asked about yet (setup still holding it).
-    public var desktopNotAsked: Bool { holdDesktop && isDesktop(folder) }
+    /// The Screenshot Inbox waits for the user to ask before touching the Desktop.
+    public var desktopNotAsked: Bool { isDesktopAccessDeferred(for: folder) }
     private func isDesktop(_ url: URL) -> Bool { url.path == home.appendingPathComponent("Desktop").path }
+    private func isDesktopAccessDeferred(for folder: URL) -> Bool {
+        !settings.screenshotDesktopAccessRequested && isDesktop(folder)
+    }
     @ObservationIgnored private let directory: URL
     @ObservationIgnored private let shelf: ShelfService
-    @ObservationIgnored private var settings = AppSettings()
+    private var settings = AppSettings()
     @ObservationIgnored private var kept: [Kept] = []
     @ObservationIgnored private var seen: [URL: UInt64] = [:]
     @ObservationIgnored private var samples: [ScreenshotItem] = []
@@ -59,7 +59,9 @@ public final class ScreenshotService {
         return home.appendingPathComponent("Desktop", isDirectory: true).standardizedFileURL
     }
     public func applySettings(_ settings: AppSettings) {
-        let changed = self.settings.screenshotsEnabled != settings.screenshotsEnabled || self.settings.screenshotsManaged != settings.screenshotsManaged
+        let changed = self.settings.screenshotsEnabled != settings.screenshotsEnabled
+            || self.settings.screenshotsManaged != settings.screenshotsManaged
+            || self.settings.screenshotDesktopAccessRequested != settings.screenshotDesktopAccessRequested
         self.settings = settings
         if changed {
             stop()
@@ -71,10 +73,14 @@ public final class ScreenshotService {
         self.settings = settings
         guard settings.screenshotsEnabled, query == nil else { return }
         let folder = folder
-        if holdDesktop, isDesktop(folder) { return }
+        if isDesktopAccessDeferred(for: folder) {
+            items = samples
+            needsDesktopAccess = false
+            return
+        }
         watchedFolder = folder
         let listing = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
-        needsDesktopAccess = listing == nil && folder.path == home.appendingPathComponent("Desktop").path
+        needsDesktopAccess = listing == nil && isDesktop(folder)
         guard let listing else { return }
         seen = Dictionary(uniqueKeysWithValues: listing.compactMap { url in inode(url).map { (url.standardizedFileURL, $0) } })
         let query = NSMetadataQuery()
@@ -114,9 +120,17 @@ public final class ScreenshotService {
     }
     /// Rebind when the system screenshot location changes, and retry access when Settings is revisited.
     public func reconcileFolder(retryAccess: Bool = false) {
-        guard settings.screenshotsEnabled, !desktopNotAsked else { return }
-        // While the Desktop is off limits, look again on every call (one directory read every few seconds), so
-        // turning access on in System Settings works at once, without reopening the app.
+        guard settings.screenshotsEnabled else { return }
+        let folder = folder
+        if isDesktopAccessDeferred(for: folder) {
+            if watchedFolder != nil {
+                stop()
+                items = samples
+                needsDesktopAccess = false
+            }
+            return
+        }
+        // Recheck a denied request so enabling Desktop access in System Settings takes effect without a restart.
         if watchedFolder != folder || (query == nil && (retryAccess || needsDesktopAccess)) {
             stop()
             start(settings: settings)
@@ -154,7 +168,8 @@ public final class ScreenshotService {
         return url.deletingLastPathComponent().path == folder.appendingPathComponent("Kept", isDirectory: true).path
     }
     private func refresh() {
-        guard settings.screenshotsEnabled else { return }
+        let folder = folder
+        guard settings.screenshotsEnabled, !isDesktopAccessDeferred(for: folder) else { return }
         let listed = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.creationDateKey])) ?? []
         var captures = Set(listed.filter { isRegular($0) && Self.isCapture($0) }.map(\.standardizedFileURL))
         if let query {
@@ -162,7 +177,8 @@ public final class ScreenshotService {
             for result in query.results {
                 if let item = result as? NSMetadataItem, let path = item.value(forAttribute: NSMetadataItemPathKey) as? String {
                     let url = URL(fileURLWithPath: path).standardizedFileURL
-                    if url.deletingLastPathComponent().path == folder.path && isRegular(url) && Self.isCapture(url) { captures.insert(url) }
+                    if url.deletingLastPathComponent().path == folder.path, !captures.contains(url),
+                       isRegular(url), Self.isCapture(url) { captures.insert(url) }
                 }
             }
             query.enableUpdates()
@@ -296,8 +312,8 @@ public final class ScreenshotService {
             && now.timeIntervalSince($0.date) > Double(days) * 86400 && isCapture($0.url) }.map(\.url)
     }
     public func tidy() {
-        guard settings.screenshotsEnabled, settings.screenshotTidyDays > 0 else { return }
         let folder = folder
+        guard settings.screenshotsEnabled, settings.screenshotTidyDays > 0, !isDesktopAccessDeferred(for: folder) else { return }
         let listed = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.creationDateKey])) ?? []
         let candidates = listed.compactMap { url -> ScreenshotItem? in
             guard let date = try? url.resourceValues(forKeys: [.creationDateKey]).creationDate else { return nil }

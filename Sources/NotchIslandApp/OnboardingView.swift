@@ -233,7 +233,7 @@ struct OnboardingView: View {
                            title: "Keep saving to the Desktop",
                            badge: "Recommended",
                            detail: (Self.renderFresh || hub.screenshots.desktopNotAsked)
-                               ? "Screenshots stay on the Desktop with the preview in the corner. Allow Notch Island to see them there; macOS asks once."
+                               ? "Screenshots stay on the Desktop with the preview in the corner. Choose Allow to include them in the island. You can do this later from the Screenshot Inbox."
                                : hub.screenshots.needsDesktopAccess
                                ? "Turn on Desktop Folder for Notch Island in System Settings to see new screenshots there."
                                : "Screenshots stay on the Desktop with the preview in the corner, and show up in the island too. Nothing to change.",
@@ -243,11 +243,7 @@ struct OnboardingView: View {
                         Button("Allow") { hub.askForScreenshotFolder(); refresh = .now }
                             .buttonStyle(.borderedProminent)
                     } else if hub.screenshots.needsDesktopAccess {
-                        Button("Open System Settings…") {
-                            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders") {
-                                NSWorkspace.shared.open(url)
-                            }
-                        }
+                        Button("Open System Settings…") { hub.openScreenshotFolderSettings() }
                     }
                 }
                 OptionCard(symbol: "camera.viewfinder", tint: .gray,

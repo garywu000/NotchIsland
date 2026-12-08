@@ -506,17 +506,18 @@ struct SettingsView: View {
                                 showManagedScreenshotsSheet = true
                             }
                         }
-                        if hub.screenshots.needsDesktopAccess {
+                        if store.value.screenshotsEnabled && (hub.screenshots.desktopNotAsked || hub.screenshots.needsDesktopAccess) {
                             HStack {
-                                Text("Watching ~/Desktop requires Desktop folder access.")
+                                Text("Show screenshots saved to your Desktop.")
                                     .font(.caption).foregroundStyle(.secondary)
                                 Spacer()
-                                Button("Open Settings") {
-                                    if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders") {
-                                        NSWorkspace.shared.open(url)
-                                    }
+                                if hub.screenshots.needsDesktopAccess {
+                                    Button("Open Settings") { hub.openScreenshotFolderSettings() }
+                                        .controlSize(.small)
+                                } else {
+                                    Button("Allow Desktop Access") { hub.askForScreenshotFolder() }
+                                        .controlSize(.small)
                                 }
-                                .controlSize(.small)
                             }
                         }
                     }

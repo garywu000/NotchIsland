@@ -271,6 +271,15 @@ public struct IslandStateMachine: Sendable {
             return hovered ? cancel(.transientExpire) : schedule(.transientExpire, after: 2)
         case let .transient(event):
             guard !disabledPopups.contains(event.kind.rawValue) else { return [] }
+            if case let .appNotification(current) = currentTransient, case let .appNotification(incoming) = event {
+                guard current.id != incoming.id else { return [] }
+                if current.isCall, !incoming.isCall { return [] }
+                if incoming.isCall, !current.isCall { transientHovered = false }
+                if let grouped = current.grouping(incoming, keepCurrent: transientHovered) {
+                    currentTransient = .appNotification(grouped)
+                    return transientHovered ? [] : schedule(.transientExpire, after: event.duration)
+                }
+            }
             if let showing = currentTransient {
                 if showing.kind == .systemAlert && event.kind == .systemAlert {
                     enqueueSystemAlert(event)

@@ -33,9 +33,9 @@ struct NotificationRow: View {
                         VStack(alignment: .leading, spacing: 1.5) {
                             HStack(spacing: 5) {
                                 Text(heading).font(.system(size: 13, weight: .semibold)).foregroundStyle(.white)
+                                    .layoutPriority(1)
                                 if !note.title.isEmpty, note.title != note.app {
                                     Text(note.app).font(.system(size: 11, weight: .medium)).foregroundStyle(.white.opacity(0.45))
-                                        .fixedSize()
                                 }
                             }
                             if !note.body.isEmpty {
@@ -51,6 +51,17 @@ struct NotificationRow: View {
             .buttonStyle(.plain)
             .layoutPriority(1)
             .accessibilityLabel("Open \(note.app) notification")
+
+            if note.additionalCount > 0 {
+                Text(note.additionalCount >= 100 ? "99+" : "+\(note.additionalCount)")
+                    .font(.system(size: compact ? 9 : 10, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(.white.opacity(0.78))
+                    .padding(.horizontal, 5)
+                    .frame(height: compact ? 15 : 18)
+                    .background(.white.opacity(0.11), in: Capsule())
+                    .fixedSize(horizontal: true, vertical: false)
+                    .accessibilityLabel(note.additionalCount >= 100 ? "At least 100 more from \(note.app)" : "\(note.additionalCount) more from \(note.app)")
+            }
 
             ForEach(note.actions, id: \.self) { action in pill(action) }
             closeButton
@@ -80,8 +91,10 @@ struct NotificationRow: View {
         let on = hovered == action
         let name = MirroredNotificationParser.actionName(action)
         return Button {
-            hub?.notificationMirror.perform(action, on: note)
+            guard let hub else { return }
+            let succeeded = hub.notificationMirror.perform(action, on: note)
             onDismiss()
+            if !succeeded { hub.island?.showTransient(.notice(title: "Call action unavailable", symbol: "phone.fill")) }
         } label: {
             Image(systemName: accept ? "phone.fill" : "phone.down.fill")
                 .font(.system(size: compact ? 9 : 12, weight: .semibold))
@@ -119,6 +132,8 @@ struct NotificationRow: View {
         if let id = note.bundleID, let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) {
             return NSWorkspace.shared.icon(forFile: url.path)
         }
-        return NSWorkspace.shared.runningApplications.first { $0.localizedName == note.app }?.icon
+        return NSWorkspace.shared.runningApplications.first {
+            note.matchesSource(name: $0.localizedName, bundleIdentifier: $0.bundleIdentifier)
+        }?.icon
     }
 }

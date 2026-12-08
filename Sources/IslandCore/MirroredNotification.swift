@@ -11,6 +11,7 @@ public struct MirroredNotification: Sendable, Equatable, Hashable {
     public var body: String
     /// Buttons the banner offers that the island repeats (calls: Accept / Decline). Names as macOS gives them.
     public var actions: [String]
+    public private(set) var additionalCount = 0
 
     public init(id: String, app: String, bundleID: String? = nil, title: String, body: String, actions: [String] = []) {
         self.id = id
@@ -23,6 +24,20 @@ public struct MirroredNotification: Sendable, Equatable, Hashable {
 
     /// An incoming call (FaceTime and other calling apps): it gets Accept / Decline and stays longer.
     public var isCall: Bool { actions.contains { MirroredNotificationParser.isAccept($0) } }
+
+    public func matchesSource(name: String?, bundleIdentifier: String?) -> Bool {
+        if let bundleID { return bundleID == bundleIdentifier }
+        return !app.isEmpty && app == name
+    }
+
+    /// Keep only the displayed preview and a count. Hovering keeps the current preview's click target.
+    public func grouping(_ incoming: MirroredNotification, keepCurrent: Bool) -> MirroredNotification? {
+        guard !isCall, !incoming.isCall, bundleID == incoming.bundleID,
+              matchesSource(name: incoming.app, bundleIdentifier: incoming.bundleID) else { return nil }
+        var displayed = keepCurrent ? self : incoming
+        displayed.additionalCount = min(additionalCount + 1, 100)
+        return displayed
+    }
 }
 
 public enum MirroredNotificationParser {
