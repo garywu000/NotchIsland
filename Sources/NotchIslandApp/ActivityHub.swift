@@ -250,7 +250,6 @@ final class ActivityHub {
         appActivationObserver = NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.quickControls.refresh() }
         }
-        screenshots.holdDesktop = !settings.onboardingCompleted
         screenshots.start(settings: settings)
         listen(activityAPI.updates) { hub, activities in
             hub.center.setExternalActivities(activities)
@@ -437,7 +436,6 @@ final class ActivityHub {
             clipboard.applySettings(value)
             activityAPI.enabled = value.activityAPIEnabled
             screenshots.applySettings(value)
-            if value.onboardingCompleted, screenshots.holdDesktop { askForScreenshotFolder() }
             if previous.folderWatches != value.folderWatches { dropActions.configureWatches(value.folderWatches) }
         }
         calendar.watchedCalendarIDs = value.watchedCalendarIDs

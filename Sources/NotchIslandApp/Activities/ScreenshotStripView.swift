@@ -49,11 +49,13 @@ struct ScreenshotStripView: View {
         VStack(alignment: .leading, spacing: 6) {
             headerRow(items: items)
 
-            if service.needsDesktopAccess {
-                DesktopAccessPromptCard {
+            if service.desktopNotAsked || service.needsDesktopAccess {
+                DesktopAccessPromptCard(needsSettings: service.needsDesktopAccess) {
                     controller.send(.backgroundTapped)
-                    if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders") {
-                        NSWorkspace.shared.open(url)
+                    if service.needsDesktopAccess {
+                        controller.hub.openScreenshotFolderSettings()
+                    } else {
+                        controller.hub.askForScreenshotFolder()
                     }
                 }
             } else if items.isEmpty {
@@ -394,7 +396,8 @@ private struct ScreenshotEmptyStrip: View {
 }
 
 private struct DesktopAccessPromptCard: View {
-    let onOpenSettings: () -> Void
+    let needsSettings: Bool
+    let onAllow: () -> Void
 
     @State private var isHovered = false
 
@@ -415,15 +418,15 @@ private struct DesktopAccessPromptCard: View {
                     .font(.system(size: 12.5, weight: .semibold))
                     .foregroundStyle(.white)
                     .lineLimit(1)
-                Text("Or switch to ~/Screenshots in NotchIsland Settings.")
+                Text("Show screenshots saved to your Desktop.")
                     .font(.system(size: 11))
                     .foregroundStyle(.white.opacity(0.62))
                     .lineLimit(1)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            Button(action: onOpenSettings) {
-                Text("Open Settings…")
+            Button(action: onAllow) {
+                Text(needsSettings ? "Open Settings…" : "Allow")
                     .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(.white)
                     .padding(.horizontal, 10)
@@ -433,7 +436,7 @@ private struct DesktopAccessPromptCard: View {
             }
             .buttonStyle(IslandPressButtonStyle())
             .onHover { isHovered = $0 }
-            .accessibilityLabel("Open Desktop folder privacy settings")
+            .accessibilityLabel(needsSettings ? "Open Desktop folder privacy settings" : "Allow Desktop access for screenshots")
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)

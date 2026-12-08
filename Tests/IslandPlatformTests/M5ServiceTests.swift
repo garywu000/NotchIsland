@@ -677,23 +677,40 @@ private final class FakeCameraSession: @unchecked Sendable {
     #expect(store.value.screenshotsDesktopRestored)
 }
 
-/// Setup holds the Desktop: nothing reads it (so macOS's Desktop question can't pop up over the welcome screen) until
-/// the Screenshots page asks or setup closes.
-@Test @MainActor func desktopIsNotReadDuringSetup() async throws {
+@Test @MainActor func desktopIsNotReadUntilScreenshotAccessIsRequested() throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }
     // No Desktop folder under this home, so any read of it fails and shows up as needsDesktopAccess.
     let preferences = FakeScreenshotPreferences(.init(location: nil, showThumbnail: nil))
     let service = ScreenshotService(directory: root, preferences: preferences, home: root)
-    service.holdDesktop = true
-    service.start(settings: AppSettings())
+    var settings = AppSettings()
+    service.start(settings: settings)
+    defer { service.stop() }
     service.reconcileFolder(retryAccess: true)
     #expect(service.desktopNotAsked)
-    #expect(!service.needsDesktopAccess)   // never looked
+    #expect(!service.needsDesktopAccess)
 
-    service.holdDesktop = false
+    settings.onboardingCompleted = true
+    service.applySettings(settings)
     service.reconcileFolder(retryAccess: true)
+    #expect(service.desktopNotAsked)
+    #expect(!service.needsDesktopAccess)
+
+    let reopened = ScreenshotService(directory: root, preferences: preferences, home: root)
+    reopened.start(settings: try AppSettings.decode(JSONEncoder().encode(settings)))
+    defer { reopened.stop() }
+    #expect(reopened.desktopNotAsked)
+    #expect(!reopened.needsDesktopAccess)
+
+    settings.screenshotDesktopAccessRequested = true
+    service.applySettings(settings)
     #expect(!service.desktopNotAsked)
-    #expect(service.needsDesktopAccess)    // looked now
-    service.stop()
+    #expect(service.needsDesktopAccess)
+}
+
+@Test func existingOnboardedScreenshotUsersKeepTheirDesktopWatchingPreference() throws {
+    let existing = try AppSettings.decode(Data(#"{"onboardingCompleted":true}"#.utf8))
+    let unfinished = try AppSettings.decode(Data(#"{"onboardingCompleted":false}"#.utf8))
+    #expect(existing.screenshotDesktopAccessRequested)
+    #expect(!unfinished.screenshotDesktopAccessRequested)
 }

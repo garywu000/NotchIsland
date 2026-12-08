@@ -527,6 +527,8 @@ final class IslandController: TrayHost {
         guard let event else { lastAnnounced = nil; return }
         guard event != previously, event != lastAnnounced else { return }
         lastAnnounced = event
+        if case let .appNotification(current) = event, case let .appNotification(previous) = previously,
+           current.id == previous.id { return }
         if case .capsLock = event, NSWorkspace.shared.isVoiceOverEnabled { return }
         NSAccessibility.post(element: panel, notification: .announcementRequested,
                              userInfo: [.announcement: TransientAnnouncement.text(for: event),

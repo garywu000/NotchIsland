@@ -57,6 +57,61 @@ import Testing
         #expect(decoded.mirrorNotifications && decoded.mirrorNotificationApps == ["WeChat"])
     }
 
+    @Test func opensTheMatchingAppWhenTheBannerIsGone() {
+        let known = MirroredNotification(id: "1", app: "Messages", bundleID: "com.apple.MobileSMS", title: "", body: "")
+        #expect(known.matchesSource(name: "Messages", bundleIdentifier: "com.apple.MobileSMS"))
+        #expect(!known.matchesSource(name: "Messages", bundleIdentifier: "com.example.messages"))
+        let byName = MirroredNotification(id: "2", app: "Sample", title: "", body: "")
+        #expect(byName.matchesSource(name: "Sample", bundleIdentifier: "com.example.sample"))
+        #expect(!byName.matchesSource(name: "Other app", bundleIdentifier: nil))
+    }
+
+    @Test(arguments: [false, true])
+    func sameAppGroupsPreviewsAndKeepsTheHoveredTarget(hovered: Bool) throws {
+        let first = MirroredNotification(id: "1", app: "Messages", bundleID: "com.apple.MobileSMS", title: "First", body: "")
+        let second = MirroredNotification(id: "2", app: "Messages", bundleID: "com.apple.MobileSMS", title: "Second", body: "")
+        let third = MirroredNotification(id: "3", app: "Messages", bundleID: "com.apple.MobileSMS", title: "Third", body: "")
+        var machine = IslandStateMachine(geometry: try milestoneGeometry())
+        _ = machine.send(.transient(.appNotification(first)))
+        if hovered { _ = machine.send(.transientHover(true)) }
+        let effects = machine.send(.transient(.appNotification(second)))
+        #expect(effects == (hovered ? [] : [.schedule(.transientExpire, after: 6)]))
+        _ = machine.send(.transient(.appNotification(third)))
+        guard case let .appNotification(displayed) = machine.currentTransient else {
+            Issue.record("Expected a grouped preview.")
+            return
+        }
+        #expect(displayed.id == (hovered ? first.id : third.id))
+        #expect(displayed.additionalCount == 2)
+    }
+
+    @Test func duplicateIDsAndDifferentSourcesDoNotAddToTheGroup() throws {
+        let first = MirroredNotification(id: "1", app: "Messages", bundleID: "com.apple.MobileSMS", title: "", body: "First")
+        let otherApp = MirroredNotification(id: "2", app: "Messages", bundleID: "com.example.messages", title: "", body: "Other app")
+        var machine = IslandStateMachine(geometry: try milestoneGeometry())
+        _ = machine.send(.transient(.appNotification(first)))
+        #expect(machine.send(.transient(.appNotification(first))).isEmpty)
+        #expect(machine.currentTransient == .appNotification(first))
+        _ = machine.send(.transient(.appNotification(otherApp)))
+        #expect(machine.currentTransient == .appNotification(otherApp))
+    }
+
+    @Test func ringingCallsReplaceMessagesAndKeepTheirControls() throws {
+        let message = TransientEvent.appNotification(.init(id: "1", app: "Messages", title: "", body: "Sample"))
+        let call = TransientEvent.appNotification(.init(id: "2", app: "FaceTime", title: "Sample call", body: "", actions: ["Decline", "Accept"]))
+        var machine = IslandStateMachine(geometry: try milestoneGeometry())
+        _ = machine.send(.transient(message))
+        _ = machine.send(.transientHover(true))
+        #expect(machine.send(.transient(call)) == [.schedule(.transientExpire, after: 30)])
+        #expect(machine.currentTransient == call)
+
+        let nextMessage = TransientEvent.appNotification(.init(id: "3", app: "Messages", title: "", body: "New sample"))
+        #expect(machine.send(.transient(nextMessage)).isEmpty)
+        #expect(machine.currentTransient == call)
+        _ = machine.send(.timerFired(.transientExpire))
+        #expect(machine.currentTransient == nil)
+    }
+
     @Test(arguments: [false, true], [false, true])
     func disablingPreviewDismissesBannerAndRejectsNewOnes(isCall: Bool, expanded: Bool) throws {
         let banner = MirroredNotification(id: "sample", app: isCall ? "FaceTime" : "Messages",

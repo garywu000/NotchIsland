@@ -97,7 +97,7 @@ public final class NotificationMirrorWatcher {
 
     private func activateApp(_ note: MirroredNotification) {
         let app = NSWorkspace.shared.runningApplications.first {
-            $0.bundleIdentifier == note.bundleID || $0.localizedName == note.app
+            note.matchesSource(name: $0.localizedName, bundleIdentifier: $0.bundleIdentifier)
         }
         app?.activate()
     }
@@ -171,9 +171,10 @@ public final class NotificationMirrorWatcher {
         guard depth < 12, found.count < 12 else { return }
         let id = attribute(element, kAXIdentifierAttribute) as? String
         if id?.hasPrefix("widget") == true { return }
+        let subrole = attribute(element, kAXSubroleAttribute) as? String
         // The open Notification Center panel lists old notifications: those aren't new arrivals.
-        if MirroredNotificationParser.isHistoryList(subrole: attribute(element, kAXSubroleAttribute) as? String, identifier: id) { return }
-        if MirroredNotificationParser.isNotificationSubrole(attribute(element, kAXSubroleAttribute) as? String) {
+        if MirroredNotificationParser.isHistoryList(subrole: subrole, identifier: id) { return }
+        if MirroredNotificationParser.isNotificationSubrole(subrole) {
             found.append((id ?? fallbackID(element), element))
             return
         }

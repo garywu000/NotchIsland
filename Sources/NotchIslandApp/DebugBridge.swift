@@ -275,15 +275,19 @@ final class DebugBridge {
         case "render-alerts":   // off-screen: ~/Library/Caches/NotchIsland/render-alerts-<n>.png
             renderAlerts()
         case "render-notifications":   // off-screen, made-up text: ~/Library/Caches/NotchIsland/render-notifications-<n>.png
+            let message = MirroredNotification(id: "1", app: "Messages", bundleID: "com.apple.MobileSMS",
+                title: "Sample Contact", body: "Are we still on for 7? I booked the table by the window.")
+            let reply = MirroredNotification(id: "5", app: "Messages", bundleID: "com.apple.MobileSMS",
+                title: "Sample Contact", body: "I’m on my way.")
             renderAlerts(prefix: "render-notifications", only: [
-                ("message", .appNotification(MirroredNotification(id: "1", app: "Messages", bundleID: "com.apple.MobileSMS",
-                    title: "Sample Contact", body: "Are we still on for 7? I booked the table by the window."))),
+                ("message", .appNotification(message)),
                 ("app-only", .appNotification(MirroredNotification(id: "2", app: "Reminders", bundleID: "com.apple.reminders",
                     title: "", body: "Water the plants"))),
                 ("call", .appNotification(MirroredNotification(id: "3", app: "FaceTime", bundleID: "com.apple.FaceTime",
                     title: "Sample Contact", body: "FaceTime Video", actions: ["Decline", "Accept"]))),
                 ("unknown-app", .appNotification(MirroredNotification(id: "4", app: "Some Long App Name", title: "A rather long title that will not fit",
                     body: "And a body that goes on for quite a while so it has to be cut off somewhere"))),
+                ("grouped", .appNotification(message.grouping(reply, keepCurrent: false) ?? reply)),
             ])
         case "transient":   // e.g. transient:volume:0.6, transient:charging, transient:bluetooth …
             let v = parts.count > 2 ? Double(parts[2]) ?? 0.6 : 0.6
