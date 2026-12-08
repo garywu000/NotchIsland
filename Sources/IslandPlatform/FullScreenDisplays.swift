@@ -2,11 +2,10 @@ import AppKit
 
 /// A fullscreen Space stays fullscreen when focus moves to a different display. The Space query
 /// also covers the letterboxed mode macOS uses for some apps on screens with a camera housing.
-@MainActor
 public enum FullScreenDisplays {
     private typealias Connection = @convention(c) () -> UInt32
     private typealias CopySpaces = @convention(c) (UInt32) -> Unmanaged<CFArray>?
-    static let spaces: (() -> [[String: Any]]?)? = {
+    static let spaces: (@Sendable () -> [[String: Any]]?)? = {
         guard let handle = dlopen(nil, RTLD_LAZY) else { return nil }
         defer { dlclose(handle) }
         guard let connection = dlsym(handle, "_CGSDefaultConnection"),
@@ -29,30 +28,58 @@ public enum FullScreenDisplays {
         }
     }
 
-    public static func current(for screens: [NSScreen]) -> Set<CGDirectDisplayID> {
-        let managed = spaces?() ?? []
-        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
-            as? [[String: Any]] ?? []
-        let frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
-        let bounds = windows.compactMap { window -> CGRect? in
-            guard window[kCGWindowLayer as String] as? Int == 0,
-                  window[kCGWindowOwnerPID as String] as? pid_t == frontPID,
-                  let rect = window[kCGWindowBounds as String] as? NSDictionary else { return nil }
-            return CGRect(dictionaryRepresentation: rect)
+    public struct Request: Sendable {
+        private let displays: [CGDirectDisplayID]
+        private let frontPID: pid_t?
+        private let main: CGDirectDisplayID
+        private let separateSpaces: Bool
+
+        @MainActor
+        public init(displays: [CGDirectDisplayID]) {
+            self.displays = displays
+            frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
+            main = CGMainDisplayID()
+            separateSpaces = NSScreen.screensHaveSeparateSpaces
         }
-        let main = CGMainDisplayID()
-        return Set(screens.compactMap { screen in
-            let id = screen.displayID
-            let space = managedDisplay(in: managed, uuid: displayUUID(id), isMain: id == main,
-                                       separateSpaces: NSScreen.screensHaveSeparateSpaces)?["Current Space"] as? [String: Any]
-            if space?["type"] as? Int == 4 { return id }
-            // Public fallback, also detects borderless full-display video on an ordinary desktop.
-            let target = CGDisplayBounds(id)
-            return bounds.contains(where: {
-                abs($0.minX - target.minX) < 1 && abs($0.minY - target.minY) < 1 &&
-                abs($0.width - target.width) < 1 && abs($0.height - target.height) < 1
-            }) ? id : nil
-        })
+
+        public func current() -> Set<CGDirectDisplayID> {
+            let managed = spaces?() ?? []
+            var full: Set<CGDirectDisplayID> = []
+            var remaining: [CGDirectDisplayID: CGRect] = [:]
+            for id in displays {
+                let space = managedDisplay(in: managed, uuid: displayUUID(id), isMain: id == main,
+                                           separateSpaces: separateSpaces)?["Current Space"] as? [String: Any]
+                if space?["type"] as? Int == 4 { full.insert(id) }
+                else { remaining[id] = CGDisplayBounds(id) }
+            }
+            // The public fallback also detects borderless full-display video on an ordinary desktop.
+            // Only ask WindowServer for the window list when a display still needs that fallback.
+            guard !remaining.isEmpty, let frontPID,
+                  let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+                    as? [[String: Any]] else { return full }
+            for window in windows where !remaining.isEmpty {
+                guard window[kCGWindowLayer as String] as? Int == 0,
+                      window[kCGWindowOwnerPID as String] as? pid_t == frontPID,
+                      let rect = window[kCGWindowBounds as String] as? NSDictionary,
+                      let bounds = CGRect(dictionaryRepresentation: rect)
+                else { continue }
+                for (id, target) in remaining where Self.fillsDisplay(bounds, target: target) {
+                    full.insert(id)
+                    remaining.removeValue(forKey: id)
+                }
+            }
+            return full
+        }
+
+        private static func fillsDisplay(_ bounds: CGRect, target: CGRect) -> Bool {
+            abs(bounds.minX - target.minX) < 1 && abs(bounds.minY - target.minY) < 1
+                && abs(bounds.width - target.width) < 1 && abs(bounds.height - target.height) < 1
+        }
+    }
+
+    @MainActor
+    public static func current(for screens: [NSScreen]) -> Set<CGDirectDisplayID> {
+        Request(displays: screens.map(\.displayID)).current()
     }
 }
 

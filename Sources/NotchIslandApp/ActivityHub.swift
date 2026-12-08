@@ -117,6 +117,7 @@ final class ActivityHub {
     static let pendingCaptureLimit = 3
 
     func deliverPendingCapture() {
+        guard !pendingCaptures.isEmpty else { return }
         let now = ProcessInfo.processInfo.systemUptime
         let live = privacy.usage
         pendingCaptures.removeAll { item in
@@ -246,7 +247,14 @@ final class ActivityHub {
         quickControls.refresh()
         for name in [NSWorkspace.didActivateApplicationNotification, NSWorkspace.didWakeNotification] {
             controlObservers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.quickControls.refresh() }
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    if name == NSWorkspace.didWakeNotification || self.quickControlsVisible {
+                        self.quickControls.refresh()
+                    } else if self.focusAffectsPlayback {
+                        self.quickControls.refreshFocusStatus()
+                    }
+                }
             })
         }
         appActivationObserver = NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
@@ -299,7 +307,7 @@ final class ActivityHub {
         }
         reconcileCalendarAccess()
         // Priority windows depend on the clock (paused > 30 s, meetings approaching): re-evaluate gently.
-        tick = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
+        let tick = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
                 // Accessibility granted while running → take over the keys without a relaunch.
@@ -310,16 +318,22 @@ final class ActivityHub {
                 self.screenshots.reconcileFolder()
                 self.reconcileScreenshotAccess()
                 self.reconcileCalendarAccess()
-                self.quickControls.refreshFocusStatus()
+                if self.focusAffectsPlayback || self.quickControlsVisible { self.quickControls.refreshFocusStatus() }
                 self.pruneMeetingDismissals()
                 // Accessibility granted while running → Caps Lock starts working without a relaunch.
                 if !self.settings.disabledPopups.contains(TransientKind.capsLock.rawValue) { self.capsLock.start() }
                 if !self.settings.disabledPopups.contains(TransientKind.copied.rawValue) { self.copies.start() }
                 if self.settings.shows(.notification) { self.notificationMirror.start() }
-                if CBManager.authorization == .allowedAlways { self.bluetooth.start() }
-                self.changed()
+                self.bluetooth.start()
+                // With no timed activity or meeting, unchanged service state leaves the island alone.
+                if !self.center.activities.isEmpty || self.calendar.inProgressMeeting != nil
+                    || self.calendar.upcomingMeeting != nil || self.meetingContext.isActive {
+                    self.changed()
+                }
             }
         }
+        tick.tolerance = 0.25
+        self.tick = tick
     }
 
     func stop() {
@@ -362,6 +376,17 @@ final class ActivityHub {
     // MARK: Activities
 
     var primary: LiveActivity? { center.primary(now: .now, suppressNowPlaying: hidesNowPlayingForFocus) }
+    private var quickControlsVisible: Bool {
+        islands.contains {
+            if case .expanded(_, .now) = $0.presentation { return !$0.machine.isFullScreen }
+            return false
+        }
+    }
+
+    private var focusAffectsPlayback: Bool {
+        settings.hideNowPlayingDuringFocus && focusSample == nil && center.activities[.nowPlaying] != nil
+    }
+
     /// Design §2: during any Focus the closed island leaves Now Playing out (the open island keeps the player).
     var hidesNowPlayingForFocus: Bool {
         settings.hideNowPlayingDuringFocus && (focusSample ?? quickControls.isFocusActive)
@@ -403,8 +428,14 @@ final class ActivityHub {
         let activity = displayed.map(LiveActivity.nowPlaying)
         // Samples have no real audio behind them: the bars keep their built-in animation.
         LiveWaveform.shared.setSource(bundleID: sampleNowPlaying == nil ? live?.bundleID : nil, playing: live?.isPlaying == true)
-        guard center.activities[.nowPlaying] != activity else { return }
-        if let activity { center.update(activity, now: .now) } else { center.remove(.nowPlaying) }
+        let previous = center.activities[.nowPlaying]
+        guard previous != activity else { return }
+        if let activity {
+            if previous == nil, settings.hideNowPlayingDuringFocus { quickControls.refreshFocusStatus() }
+            center.update(activity, now: .now)
+        } else {
+            center.remove(.nowPlaying)
+        }
         changed()
     }
 
@@ -481,6 +512,7 @@ final class ActivityHub {
     }
 
     func startTimer(_ duration: TimeInterval, label: String = "") {
+        guard TimerSpeech.isValid(duration) else { return }
         reconcileTimer()   // an expired timer gets its sound and pop-up first (Codex review r2 #7)
         let info = TimerInfo(label: label, endDate: Date().addingTimeInterval(duration), totalDuration: duration)
         center.update(.timer(info), now: .now)
@@ -631,7 +663,12 @@ final class ActivityHub {
         calendarAccess = actual
         UserDefaults.standard.set(actual == .granted ? "granted" : actual == .denied ? "denied" : nil, forKey: "CalendarAccess")
         if actual == .granted, !wasGranted { startCalendar() }
-        if actual != .granted, wasGranted { calendar.stop(); center.remove(.upcomingEvent) }
+        if actual != .granted, wasGranted {
+            calendar.stop()
+            todayEvents = []
+            center.remove(.upcomingEvent)
+        }
+        changed()
     }
 
     private func startCalendar() { loadMeetingDismissals(); calendar.start() }

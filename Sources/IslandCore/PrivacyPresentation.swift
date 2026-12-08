@@ -20,6 +20,12 @@ public struct PrivacyPresentation: Equatable, Sendable {
         return qualifiers.isEmpty ? "Camera on" : "Camera on (\(qualifiers.joined(separator: "; ")))"
     }
 
+    public static func screenRecordingText(_ usage: PrivacyUsage) -> String {
+        guard let app = usage.screenRecordingApp?.name.trimmingCharacters(in: .whitespacesAndNewlines),
+              !app.isEmpty else { return "Screen recording active" }
+        return "\(app) · Screen recording"
+    }
+
     public static func activeDevices(_ usage: PrivacyUsage) -> Set<Device> {
         var devices: Set<Device> = []
         if usage.microphoneOn { devices.insert(.microphone) }
@@ -92,6 +98,7 @@ public struct PrivacyStart: Equatable, Sendable {
             result.cameraSharedWithMirror = false
         }
         result.screenRecording = false
+        result.screenRecordingApp = nil
         return result
     }
 }

@@ -23,15 +23,19 @@ public struct PrivacyUsage: Hashable, Sendable {
     public var cameraLikelyApp: CaptureApp?
     public var cameraSharedWithMirror: Bool
     public var screenRecording: Bool
+    public var screenRecordingApp: CaptureApp?
     public var microphoneMuteState: InputMuteState
     public var microphoneMuted: Bool {
         get { microphoneMuteState == .muted }
         set { microphoneMuteState = newValue ? .muted : .unmuted }
     }
     public init(microphoneApps: [CaptureApp] = [], microphoneInUseUnattributed: Bool = false, cameraOn: Bool = false, cameraLikelyApp: CaptureApp? = nil,
-                screenRecording: Bool = false, microphoneMuted: Bool = false, cameraSharedWithMirror: Bool = false, microphoneMuteState: InputMuteState? = nil) {
+                screenRecording: Bool = false, microphoneMuted: Bool = false, cameraSharedWithMirror: Bool = false, microphoneMuteState: InputMuteState? = nil,
+                screenRecordingApp: CaptureApp? = nil) {
         self.microphoneApps = microphoneApps; self.microphoneInUseUnattributed = microphoneInUseUnattributed; self.cameraOn = cameraOn; self.cameraLikelyApp = cameraLikelyApp
-        self.cameraSharedWithMirror = cameraSharedWithMirror; self.screenRecording = screenRecording; self.microphoneMuteState = microphoneMuteState ?? (microphoneMuted ? .muted : .unmuted)
+        self.cameraSharedWithMirror = cameraSharedWithMirror; self.screenRecording = screenRecording
+        self.screenRecordingApp = screenRecording ? screenRecordingApp : nil
+        self.microphoneMuteState = microphoneMuteState ?? (microphoneMuted ? .muted : .unmuted)
     }
     public var microphoneOn: Bool { !microphoneApps.isEmpty || microphoneInUseUnattributed }
     public var isEmpty: Bool { !microphoneOn && !cameraOn && !screenRecording }

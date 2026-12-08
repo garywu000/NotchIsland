@@ -13,8 +13,8 @@ public final class NowPlayingService {
     private var stdinPipe: Pipe?
     private var running = false
     private var backoff: TimeInterval = 1
-    private var buffer = Data()
     private var current: NowPlayingInfo?
+    private var receivedState = false
     /// Each helper launch gets a generation; callbacks from an older process are ignored (Codex review M2 #2).
     private var generation = 0
     private var restartTask: Task<Void, Never>?
@@ -63,7 +63,7 @@ public final class NowPlayingService {
         if let input = stdinPipe { writeQueue.async { try? input.fileHandleForWriting.close() } }   // helper exits on EOF
         process = nil
         stdinPipe = nil
-        buffer.removeAll()
+        receivedState = false
         if publishNil, current != nil {   // never keep showing a track the dead helper can't vouch for
             current = nil
             continuation.yield(nil)
@@ -101,12 +101,12 @@ public final class NowPlayingService {
         p.standardError = FileHandle.nullDevice
         generation += 1
         let gen = generation
-        // Lines are assembled on the reader thread (one handler at a time, in order) and handed to the main
-        // queue FIFO, so a large artwork record split across reads can't be reordered (Codex review M2 r2 #5).
-        let assembler = LineAssembler()
-        out.fileHandleForReading.readabilityHandler = { [weak self] h in
-            for line in assembler.append(h.availableData) {
-                DispatchQueue.main.async { MainActor.assumeIsolated { self?.consumeLine(line, generation: gen) } }
+        // Decode on the reader thread, including artwork processing. Each helper gets its own
+        // decoder so a late response can't carry a previous helper's artwork into a new session.
+        let reader = NowPlayingDecoder()
+        out.fileHandleForReading.readabilityHandler = { [weak self] handle in
+            reader.decode(handle.availableData) { info in
+                DispatchQueue.main.async { MainActor.assumeIsolated { self?.consume(info, generation: gen) } }
             }
         }
         p.terminationHandler = { [weak self] _ in
@@ -136,11 +136,13 @@ public final class NowPlayingService {
         }
     }
 
-    private func consumeLine(_ line: Data, generation gen: Int) {
-        guard gen == generation, let info = NowPlayingLine.parse(line, previous: current) else { return }
+    private func consume(_ info: NowPlayingInfo?, generation gen: Int) {
+        guard gen == generation else { return }
         backoff = 1
-        current = info.value
-        continuation.yield(info.value)
+        guard !receivedState || info != current else { return }
+        receivedState = true
+        current = info
+        continuation.yield(info)
     }
 }
 
@@ -176,33 +178,37 @@ public enum NowPlayingLine {
 
 /// Average colour of an image, for the waveform tint and the card glow.
 public enum ArtworkTint {
+    private static let context = CIContext(options: [.workingColorSpace: NSNull(), .cacheIntermediates: false])
+
     public static func average(of data: Data) -> RGB? {
         guard let image = CIImage(data: data) else { return nil }
         let filter = CIFilter(name: "CIAreaAverage", parameters: [kCIInputImageKey: image,
                                                                   kCIInputExtentKey: CIVector(cgRect: image.extent)])
         guard let output = filter?.outputImage else { return nil }
         var px = [UInt8](repeating: 0, count: 4)
-        CIContext(options: [.workingColorSpace: NSNull()])
-            .render(output, toBitmap: &px, rowBytes: 4, bounds: CGRect(x: 0, y: 0, width: 1, height: 1),
+        context.render(output, toBitmap: &px, rowBytes: 4, bounds: CGRect(x: 0, y: 0, width: 1, height: 1),
                     format: .RGBA8, colorSpace: nil)
         return RGB(r: Double(px[0]) / 255, g: Double(px[1]) / 255, b: Double(px[2]) / 255)
     }
 }
 
-/// Splits a byte stream into newline-terminated lines. Called from one reader thread at a time.
-final class LineAssembler: @unchecked Sendable {
+/// Splits a helper's byte stream into newline-terminated lines and decodes them in order.
+final class NowPlayingDecoder: @unchecked Sendable {
     private var buffer = Data()
+    private var previousInfo: NowPlayingInfo?
     private let lock = NSLock()
 
-    func append(_ chunk: Data) -> [Data] {
-        lock.lock(); defer { lock.unlock() }
-        guard !chunk.isEmpty else { return [] }
-        buffer.append(chunk)
-        var lines: [Data] = []
-        while let nl = buffer.firstIndex(of: 0x0A) {
-            lines.append(Data(buffer[buffer.startIndex..<nl]))
-            buffer.removeSubrange(buffer.startIndex...nl)
+    func decode(_ chunk: Data, deliver: (NowPlayingInfo?) -> Void) {
+        guard !chunk.isEmpty else { return }
+        lock.withLock {
+            buffer.append(chunk)
+            while let end = buffer.firstIndex(of: 0x0A) {
+                let line = Data(buffer[buffer.startIndex..<end])
+                buffer.removeSubrange(buffer.startIndex...end)
+                guard let parsed = NowPlayingLine.parse(line, previous: previousInfo) else { continue }
+                previousInfo = parsed.value
+                deliver(parsed.value)
+            }
         }
-        return lines
     }
 }

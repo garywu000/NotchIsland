@@ -61,7 +61,7 @@ struct IslandRootView: View {
                 .shadow(color: .black.opacity(presentation.isExpanded ? 0.45 : 0), radius: 18, y: 8)
                 // Siri listening: a halo behind the shell (traced around the hardware notch too, where the
                 // shell itself is hidden) and a rim on top of it.
-                .background { SiriGlowLayer(part: .halo, shape: glowShape, active: siriListening, muted: siriMuted, hidden: !closed, edgeAnchored: !geometry.isFloating, reduceMotion: controller.reduceMotion) }
+                .background { SiriGlowLayer(part: .halo, shape: glowShape, active: siriListening, muted: siriMuted, hidden: !closed, edgeAnchored: !geometry.isFloating, reduceMotion: controller.reduceMotion, appearance: hub.settings.siriWakeAppearance) }
                 .overlay(alignment: .top) {
                     ZStack(alignment: .top) {
                         // Keep the rim below the camera glass. A flat stroke avoids
@@ -80,7 +80,7 @@ struct IslandRootView: View {
                     .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .top)
                     .clipShape(shape)
                 }
-                .overlay { SiriGlowLayer(part: .rim, shape: glowShape, active: siriListening, muted: siriMuted, hidden: !closed, edgeAnchored: !geometry.isFloating, reduceMotion: controller.reduceMotion) }
+                .overlay { SiriGlowLayer(part: .rim, shape: glowShape, active: siriListening, muted: siriMuted, hidden: !closed, edgeAnchored: !geometry.isFloating, reduceMotion: controller.reduceMotion, appearance: hub.settings.siriWakeAppearance) }
                 // Height (and corner radii) on the vertical spring…
                 .frame(height: height)
                 .animation(controller.motion.vertical, value: d.frame.height)
@@ -147,9 +147,7 @@ private struct IslandContent: View {
                 TransientView(event: event, controller: event.kind.acceptsClicks || event.kind == .volume ? controller : nil)
                     .frame(width: target.width, height: target.height)
                     .id(event.presentationID)   // same kind updates in place; a new kind (or alert subtype) cross-fades
-                    .transition(controller.reduceMotion ? AnyTransition.opacity
-                        : AnyTransition.opacity.combined(with: AnyTransition(.blurReplace))
-                            .animation(.easeOut(duration: 0.2).delay(0.06)))
+                    .transition(popupTransition(for: event.kind))
             }
         case .dropTarget:
             if controller.dropActions.count > 1 {
@@ -165,6 +163,16 @@ private struct IslandContent: View {
         case .idle, .anticipation:
             Color.clear.frame(width: 1, height: 1)
         }
+    }
+}
+
+private extension IslandContent {
+    func popupTransition(for kind: TransientKind) -> AnyTransition {
+        if controller.reduceMotion { return .opacity }
+        if kind == .privacy {
+            return .opacity.combined(with: .offset(y: -3)).animation(.easeOut(duration: 0.25))
+        }
+        return .opacity.combined(with: AnyTransition(.blurReplace)).animation(.easeOut(duration: 0.2).delay(0.06))
     }
 }
 
@@ -519,7 +527,8 @@ private struct CompactActivity: View {
         let usage = controller.hub.compactPrivacyUsage
         switch controller.hub.primary {
         case let .nowPlaying(info)?: NowPlayingCompactView(info: info, style: style, notchWidth: notchWidth) { dots(usage) }
-        case let .timer(info)?: TimerCompactView(info: info, style: style, notchWidth: notchWidth) { dots(usage) }
+        case let .timer(info)?:
+            TimerCompactView(info: info, style: style, notchWidth: notchWidth, hasPrivacyDots: !usage.isEmpty) { dots(usage) }
         case let .upcomingEvent(info)?:
             EventCompactView(info: info, style: style, notchWidth: notchWidth) { dots(usage) }
                 .contextMenu {
@@ -576,49 +585,6 @@ extension ExpandedTab {
         case .audio: ("speaker.wave.2", "App Volume", "")
         case .shelf: ("tray.and.arrow.down", "File Shelf", "Drag-and-drop file holding arrives in a later update.")
         }
-    }
-}
-
-// MARK: Compact (demo activity, Milestone 1 only)
-
-private struct CompactView: View {
-    let controller: IslandController
-    @State private var pulse = false
-
-    var body: some View {
-        let notchWidth = controller.geometry.notchRect.width
-        Group {
-            switch controller.machine.compactStyle {
-            case let .wings(leading, trailing):
-                HStack(spacing: 0) {
-                    dot(size: 8).frame(width: leading).opacity(leading > 0 ? 1 : 0)
-                    Color.clear.frame(width: notchWidth)
-                    Text("Demo").font(.system(size: 11, weight: .semibold)).foregroundStyle(.white)
-                        .lineLimit(1).minimumScaleFactor(0.7)
-                        .frame(width: trailing).opacity(trailing > 0 ? 1 : 0)
-                }
-                .frame(maxHeight: .infinity)
-            case .chin:
-                // 22 pt visible strip below the camera: glyph + short label.
-                HStack(spacing: 6) {
-                    dot(size: 7)
-                    Text("Demo").font(.system(size: 11, weight: .semibold)).foregroundStyle(.white)
-                }
-                .frame(maxHeight: .infinity, alignment: .bottom)
-                .padding(.bottom, 4)
-            }
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("Demo activity")
-        .onAppear {
-            guard !controller.reduceMotion else { pulse = true; return }
-            withAnimation(.easeInOut(duration: 0.9).repeatForever()) { pulse = true }
-        }
-    }
-
-    private func dot(size: CGFloat) -> some View {
-        Circle().fill(.green).frame(width: size, height: size)
-            .scaleEffect(pulse ? 1 : 0.6).opacity(pulse ? 1 : 0.5)
     }
 }
 

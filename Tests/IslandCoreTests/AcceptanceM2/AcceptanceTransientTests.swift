@@ -729,3 +729,11 @@ struct AcceptanceTransientTests {
         #expect(outcomes.filter { $0.0 == .expanded(.pinned, .now) && $0.1 == nil }.count == 4)
     }
 }
+
+@Test func compactTimerKeepsTheCountdownBesideAllPrivacyDots() {
+    #expect(MenuBarLayout.timerWithPrivacyStyle(leftRoom: 48, rightRoom: 35, dotCount: 3)
+            == .wings(leading: 48, trailing: 35))
+    #expect(MenuBarLayout.timerWithPrivacyStyle(leftRoom: 15, rightRoom: 80, dotCount: 1)
+            == .wings(leading: 0, trailing: 67.5))
+    #expect(MenuBarLayout.timerWithPrivacyStyle(leftRoom: 25, rightRoom: 48, dotCount: 3) == .chin)
+}

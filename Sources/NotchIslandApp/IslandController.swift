@@ -719,12 +719,20 @@ final class IslandController: TrayHost {
         if machine.isFullScreen, case .pointerMoved = input { return }
         // Escape on a stuck-app alert is a dismissal: don't bring it back for that process (Codex review r1 #3).
         if input == .escape, case let .systemAlert(alert)? = machine.currentTransient { hub.acknowledgeAlert(alert) }
-        let transientBefore = machine.currentTransient
-        defer { announcePresented(machine.currentTransient, previously: transientBefore) }
-        let before = machine.presentation
-        let lastTabBefore = machine.lastTab
-        var next = machine
+        var next = storedMachine
         let effects = next.send(input)
+        let changesAppearance = visuallyChanged(from: storedMachine, to: next)
+        if case let .pointerMoved(point, _, _) = input, !changesAppearance {
+            storedMachine = next
+            effects.forEach(apply)
+            updateMouseHandling(at: point)
+            if storedMachine.canPresentCaptureStart { hub.deliverPendingCapture() }
+            return
+        }
+        let transientBefore = storedMachine.currentTransient
+        defer { announcePresented(machine.currentTransient, previously: transientBefore) }
+        let before = storedMachine.presentation
+        let lastTabBefore = storedMachine.lastTab
         if next.presentation != before {
             let beforeSpec = spec
             // While the shape animates, hit-test against the SMALLER of the old and new shapes: the visible
@@ -745,7 +753,7 @@ final class IslandController: TrayHost {
         }
         // Motion is scoped to visible changes. A pointer update still records
         // dwell and velocity state without starting a SwiftUI transaction.
-        if visuallyChanged(from: storedMachine, to: next) {
+        if changesAppearance {
             withAnimation(motion.horizontal) { machine = next }
         } else {
             storedMachine = next
@@ -805,6 +813,7 @@ final class IslandController: TrayHost {
     /// so a click 1 pt beside the island still reaches whatever is underneath (Codex review M1 #1).
     private var pointerOverIsland: Bool { isOnIsland(NSEvent.mouseLocation) }
 
+    @ObservationIgnored private var hitPath: (spec: IslandShapeSpec, path: Path)?
     @ObservationIgnored private var transitionHitSpec: IslandShapeSpec?
     @ObservationIgnored private var transitionHitUntil: TimeInterval = 0
     @ObservationIgnored private var hitExpiry: DispatchWorkItem?
@@ -823,15 +832,18 @@ final class IslandController: TrayHost {
         let top = geometry.notchRect.maxY
         // Silhouette in top-down coordinates, exactly as IslandRootView draws it.
         let rect = CGRect(x: s.frame.minX - s.earRadius, y: 0, width: s.frame.width + 2 * s.earRadius, height: s.frame.height)
-        let path = IslandSilhouette(bottomRadius: s.bottomRadius, earRadius: s.earRadius,
-                                    minBodyWidth: geometry.notchRect.width, minHeight: geometry.notchRect.height,
-                                    isFloating: geometry.isFloating).path(in: rect)
-        return path.contains(CGPoint(x: p.x, y: top - p.y))
+        if hitPath?.spec != s {
+            let path = IslandSilhouette(bottomRadius: s.bottomRadius, earRadius: s.earRadius,
+                                        minBodyWidth: geometry.notchRect.width, minHeight: geometry.notchRect.height,
+                                        isFloating: geometry.isFloating).path(in: rect)
+            hitPath = (s, path)
+        }
+        return hitPath?.path.contains(CGPoint(x: p.x, y: top - p.y)) ?? false
     }
 
     /// Clicks pass through everywhere except the island itself.
-    func updateMouseHandling() {
-        let ignore = isMeasuringAnimation || shelfDropArmed || !pointerOverIsland
+    func updateMouseHandling(at point: CGPoint? = nil) {
+        let ignore = isMeasuringAnimation || shelfDropArmed || !isOnIsland(point ?? NSEvent.mouseLocation)
         if panel.ignoresMouseEvents != ignore { panel.ignoresMouseEvents = ignore }
     }
 
@@ -843,6 +855,10 @@ final class IslandController: TrayHost {
         if swiping {
             let s = Animation.interactiveSpring(response: 0.15, dampingFraction: 0.86)
             return Motion(horizontal: s, vertical: s, veil: .easeOut(duration: 0.2))
+        }
+        if to == .transient(.privacy) || (from == .transient(.privacy) && (to == .idle || to == .compact)) {
+            let settled = Animation.spring(response: 0.34, dampingFraction: 0.96)
+            return Motion(horizontal: settled, vertical: settled, veil: settled)
         }
         // The action grid blooms like the open island: width leads, height follows with a little flex.
         if to == .dropTarget && from != .dropTarget {
@@ -1128,13 +1144,28 @@ final class IslandController: TrayHost {
     /// 15 pt wide), so it still fits beside the « button on a crowded menu bar (user request).
     /// Everything else uses the general rules (≥ 36 pt wings, or one ≥ 56 pt wing; the chin only when neither side has room).
     private func measuredStyle() -> CompactStyle {
-        if geometry.isFloating { return .wings(leading: 50, trailing: 50) }
+        let kind = hub.primary?.kind
+        let dots = Self.dotCount(hub.compactPrivacyUsage)
+        if geometry.isFloating {
+            return kind == nil && dots > 0
+                ? IslandLayout.privacyCompactStyle(leftRoom: 50, rightRoom: 50, dotCount: dots)
+                : .wings(leading: 50, trailing: 50)
+        }
         // Nothing measured yet, or no Accessibility: modest wings, never the chin (it hangs over window tabs).
         let right = measuredRightMinX ?? .some(MenuBarLayout.uncertainRightBoundary(readable: [], geometry: geometry))
         let g = geometry
         let leftMaxX = measuredLeftMaxX ?? g.notchRect.minX
-        let kind = hub.primary?.kind
-        let accessory = !hub.compactPrivacyUsage.isEmpty
+        let accessory = dots > 0
+        if kind == nil, accessory {
+            return IslandLayout.privacyCompactStyle(leftRoom: g.notchRect.minX - leftMaxX - 12,
+                                                     rightRoom: right.map { $0 - g.notchRect.maxX - 12 } ?? 44,
+                                                     dotCount: dots)
+        }
+        if kind == .timer, accessory {
+            return MenuBarLayout.timerWithPrivacyStyle(leftRoom: g.notchRect.minX - leftMaxX - 12,
+                                                        rightRoom: right.map { $0 - g.notchRect.maxX - 12 } ?? 44,
+                                                        dotCount: dots)
+        }
         if kind == .nowPlaying {
             // The iPhone layout: cover on the left, waveform on the right, in two equal wings. With privacy dots
             // the right wing holds the small waveform (14.5 pt), 3 pt, the dots (6 pt each, 3 pt apart) and
@@ -1254,10 +1285,6 @@ final class IslandController: TrayHost {
 
     // MARK: Debug actions
 
-    /// Debug: a 5 min timer stands in for the M1 demo activity.
-    func setDemoActivity(_ live: Bool) {
-        if live { hub.startTimer(300) } else { hub.cancelTimer() }
-    }
     func togglePinned() {
         send(.togglePinned)
     }

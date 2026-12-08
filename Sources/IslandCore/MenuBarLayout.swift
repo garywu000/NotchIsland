@@ -107,6 +107,18 @@ public enum MenuBarLayout {
         return hasAccessory ? base + 9 : base
     }
 
+    /// Fit the countdown and privacy dots on separate wings. A lone wing needs room for both.
+    public static func timerWithPrivacyStyle(leftRoom: CGFloat, rightRoom: CGFloat, dotCount: Int) -> CompactStyle {
+        let dotWidth = CGFloat(dotCount) * 9 - 3
+        let left = min(67.5, leftRoom)
+        let right = min(67.5, rightRoom)
+        if left >= 36 && right >= dotWidth + 8 { return .wings(leading: left, trailing: right) }
+        let singleMinimum = singleWingMinimum + dotWidth + 4
+        if left >= singleMinimum { return .wings(leading: left, trailing: 0) }
+        if right >= singleMinimum { return .wings(leading: 0, trailing: right) }
+        return .chin
+    }
+
     /// The user's order of preference: content split across both sides of the notch; failing that, all of it on
     /// one side; below the menu bar (the chin) only when neither fits. `measured` is the roomiest layout the menu
     /// bar allows (possibly one wing), `narrow` the symmetric split that still fits, if any.

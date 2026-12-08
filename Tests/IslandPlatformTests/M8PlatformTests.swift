@@ -123,6 +123,30 @@ private struct TemporaryHome {
         #expect(try home.backups(for: settings).isEmpty)
     }
 
+    @Test func codexRepairRemovesOnlyOlderNotchIslandHooks() throws {
+        let home = try TemporaryHome()
+        defer { home.remove() }
+        let installer = AgentHookInstaller(homeDirectory: home.url, cliSource: cli)
+        #expect(installer.installCodex() == .installed)
+        let file = home.url.appendingPathComponent(".codex/hooks.json")
+        var root = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+        var events = try #require(root["hooks"] as? [String: [[String: Any]]])
+        let installedHook = try #require(events["UserPromptSubmit"]?.first?["hooks"] as? [[String: Any]])
+        let oldCommand = try #require(installedHook.first?["command"] as? String)
+        let otherHook: [String: Any] = ["type": "command", "command": "/usr/bin/true"]
+        events["PreToolUse"] = [["hooks": [otherHook, ["type": "command", "command": oldCommand, "async": true]]]]
+        root["hooks"] = events
+        try JSONSerialization.data(withJSONObject: root).write(to: file)
+        #expect(installer.codexStatus() == .needsUpdate)
+        #expect(installer.installCodex() == .installed)
+        #expect(installer.codexStatus() == .installed)
+
+        let repaired = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+        let repairedEvents = try #require(repaired["hooks"] as? [String: [[String: Any]]])
+        let preTool = try #require(repairedEvents["PreToolUse"]?.first?["hooks"] as? [[String: Any]])
+        #expect(preTool.compactMap { $0["command"] as? String } == ["/usr/bin/true"])
+    }
+
     @Test func codexUsesNativeHooksAndRemovesLegacyNotify() throws {
         let home = try TemporaryHome()
         defer { home.remove() }
@@ -136,7 +160,8 @@ private struct TemporaryHome {
         let hooksFile = home.url.appendingPathComponent(".codex/hooks.json")
         let root = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: hooksFile)) as? [String: Any])
         let hooks = try #require(root["hooks"] as? [String: [[String: Any]]])
-        #expect(Set(hooks.keys) == ["UserPromptSubmit", "PreToolUse", "PermissionRequest", "Stop", "SessionEnd"])
+        #expect(Set(hooks.keys) == ["UserPromptSubmit", "PermissionRequest", "PostToolUse", "Stop", "Interrupt", "SessionEnd"])
+        #expect(hooks.values.allSatisfy { $0.count == 1 && ($0[0]["hooks"] as? [[String: Any]])?.first?["async"] as? Bool == false })
         #expect(try String(contentsOf: config, encoding: .utf8) == legacy)   // install never edits config.toml
         #expect(installer.uninstallCodex() == .notInstalled)
         #expect(try String(contentsOf: config, encoding: .utf8) == "model = \"test\"\n[tui]\nnotify = false")
@@ -252,7 +277,10 @@ struct M8HookTests {
         }
         try run("UserPromptSubmit").expectPost(["kind": "codex", "session": "thr_42", "project": "api", "state": "working"])
         try run("PermissionRequest").expectPost(["kind": "codex", "session": "thr_42", "project": "api", "state": "needsInput", "detail": "Needs permission"])
+        try run("PostToolUse").expectPost(["kind": "codex", "session": "thr_42", "project": "api", "state": "working"])
+        #expect(try run("PostToolUse").stderr.isEmpty)
         try run("Stop").expectPost(["kind": "codex", "session": "thr_42", "project": "api", "state": "done"])
+        try run("Interrupt").expectPost(["kind": "codex", "session": "thr_42", "project": "api", "action": "end"])
     }
 
     @Test func nestedLookAlikeFieldsAreNeverUsed() throws {

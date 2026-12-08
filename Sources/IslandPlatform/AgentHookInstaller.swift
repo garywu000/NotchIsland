@@ -2,7 +2,7 @@ import Darwin
 import Foundation
 
 public enum HookStatus: Equatable, Sendable {
-    case notInstalled, installed, conflict(String), error(String)
+    case notInstalled, needsUpdate, installed, conflict(String), error(String)
 }
 
 /// Connects Claude Code and Codex to the island through their native JSON command hooks.
@@ -46,7 +46,7 @@ public struct AgentHookInstaller {
     private static func events(_ agent: Agent) -> [String] {
         switch agent {
         case .claude: ["UserPromptSubmit", "PreToolUse", "Notification", "Stop", "SessionEnd"]
-        case .codex: ["UserPromptSubmit", "PreToolUse", "PermissionRequest", "Stop", "SessionEnd"]
+        case .codex: ["UserPromptSubmit", "PermissionRequest", "PostToolUse", "Stop", "Interrupt", "SessionEnd"]
         }
     }
 
@@ -136,25 +136,39 @@ public struct AgentHookInstaller {
             return c == command(agent) || c == legacyCommand(agent)
         }
         let createdByUs = Set(installRecord()[agent.rawValue] ?? [])
+        let events = Self.events(agent)
+        let obsolete = agent == .codex ? ["PreToolUse"] : []
+        let background = agent == .claude
         var installedCount = 0, current = 0
         var changed = false
         var created: [String] = []
 
-        for event in Self.events(agent) {
+        for event in events + obsolete {
             guard hooks[event] == nil || hooks[event] is [Object] else { throw InstallError.corrupt(name) }
             var groups = hooks[event] as? [Object] ?? []
             let entries = groups.flatMap { $0["hooks"] as? [Object] ?? [] }
             if entries.contains(where: ours) { installedCount += 1 }
-            let upToDate = entries.contains { ours($0) && $0["command"] as? String == command(agent) && $0["async"] as? Bool == true }
+            let isObsolete = obsolete.contains(event)
+            let upToDate = !isObsolete && entries.contains {
+                ours($0) && $0["command"] as? String == command(agent)
+                    && ($0["async"] as? Bool ?? false) == background
+            }
             if upToDate { current += 1 }
 
+            if isObsolete && operation == .install {
+                guard entries.contains(where: ours) else { continue }
+                groups = removing(ours, from: groups)
+                hooks[event] = groups.isEmpty && createdByUs.contains(event) ? nil : groups
+                changed = true
+                continue
+            }
             switch operation {
             case .status: break
             case .install:
                 guard !upToDate else { continue }
                 if hooks[event] == nil { created.append(event) }
                 groups = removing(ours, from: groups)
-                groups.append(["hooks": [["type": "command", "command": command(agent), "async": true, "timeout": 10]]])
+                groups.append(["hooks": [["type": "command", "command": command(agent), "async": background, "timeout": 10]]])
                 hooks[event] = groups
                 changed = true
             case .uninstall:
@@ -167,9 +181,11 @@ public struct AgentHookInstaller {
 
         switch operation {
         case .status:
-            let total = Self.events(agent).count
-            _ = installedCount
-            return (current == total ? .installed : .notInstalled, nil, [])
+            guard installedCount > 0 else { return (.notInstalled, nil, []) }
+            let helperCurrent = agent == .claude || (helperSource.flatMap { try? Data(contentsOf: $0) }.map { bytes in
+                !isSymlink(helper) && (try? Data(contentsOf: helper)) == bytes && fm.isExecutableFile(atPath: helper.path)
+            } ?? false)
+            return (current == events.count && installedCount == current && helperCurrent ? .installed : .needsUpdate, nil, [])
         case .install:
             guard changed else { return (.installed, nil, []) }
         case .uninstall:

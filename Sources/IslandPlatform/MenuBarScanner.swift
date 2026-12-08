@@ -281,8 +281,21 @@ public actor MenuBarScanner {
         return (kids as! [AnyObject]).compactMap { CFGetTypeID($0) == AXUIElementGetTypeID() ? ($0 as! AXUIElement) : nil }
     }
     private static func frame(of el: AXUIElement, primaryHeight: CGFloat) -> CGRect? {
-        guard let p = value(el, kAXPositionAttribute), CFGetTypeID(p) == AXValueGetTypeID(),
-              let s = value(el, kAXSizeAttribute), CFGetTypeID(s) == AXValueGetTypeID() else { return nil }
+        // Read both coordinates in one IPC when the AX provider supports batch reads.
+        var attributes: CFArray?
+        let error = AXUIElementCopyMultipleAttributeValues(el, [kAXPositionAttribute, kAXSizeAttribute] as CFArray,
+                                                          AXCopyMultipleAttributeOptions(rawValue: 0), &attributes)
+        if error == .success, let values = attributes as? [AnyObject], values.count == 2,
+           let frame = frame(position: values[0], size: values[1], primaryHeight: primaryHeight) {
+            return frame
+        }
+        // Some providers expose these attributes only through individual reads.
+        guard let position = value(el, kAXPositionAttribute), let size = value(el, kAXSizeAttribute) else { return nil }
+        return frame(position: position, size: size, primaryHeight: primaryHeight)
+    }
+
+    private static func frame(position p: CFTypeRef, size s: CFTypeRef, primaryHeight: CGFloat) -> CGRect? {
+        guard CFGetTypeID(p) == AXValueGetTypeID(), CFGetTypeID(s) == AXValueGetTypeID() else { return nil }
         var pt = CGPoint.zero, sz = CGSize.zero
         guard AXValueGetValue(p as! AXValue, .cgPoint, &pt), AXValueGetValue(s as! AXValue, .cgSize, &sz) else { return nil }
         guard pt.x.isFinite, pt.y.isFinite, sz.width.isFinite, sz.height.isFinite,

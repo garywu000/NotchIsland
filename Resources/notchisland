@@ -90,19 +90,20 @@ agent_post() {
     fi
 }
 
-# Hook worker (M8). Returns to Claude Code / Codex at once: a detached child drains stdin to EOF
-# (bounded memory, hard deadline), keeps only allow-listed metadata and posts one URL.
+# The hook drains stdin to EOF, keeps only allow-listed metadata and posts one URL.
+# Claude keeps its detached worker. Codex waits for this handler so the next event cannot overtake it.
 # Never prints to stdout, never forwards prompt, tool, message or transcript fields.
 HOOK_PERL='
 use strict; use warnings; use POSIX (); use Fcntl qw(:flock); use Time::HiRes qw(time);
 my $kind = shift @ARGV // ""; exit 0 unless $kind =~ /\A(?:claude|codex)\z/;
 my $dry = ($ENV{NOTCHISLAND_DRY_RUN} // "") eq "1";
-unless ($dry) {
+my $detached = !$dry && $kind eq "claude";
+if ($detached) {
     my $pid = fork(); exit 0 unless defined $pid; exit 0 if $pid;   # parent returns immediately
     POSIX::setsid();
     open(STDOUT, ">", "/dev/null"); open(STDERR, ">", "/dev/null");
 }
-local $SIG{ALRM} = sub { kill "KILL", -$$ unless $dry; POSIX::_exit(0) }; alarm(10);
+local $SIG{ALRM} = sub { kill "KILL", -$$ if $detached; POSIX::_exit(0) }; alarm(10);
 umask 077;
 my $limit = 32 << 20; my ($head, $truncated) = ("", 0);
 binmode STDIN;
@@ -125,9 +126,9 @@ undef $head;
 my $event = $f{hook_event_name} // ""; my $session = $f{session_id} // "";
 exit 0 unless $session =~ /\A[A-Za-z0-9._-]{1,80}\z/;
 my ($state, $detail) = ("", "");
-if ($event eq "UserPromptSubmit" || $event eq "PreToolUse") { $state = "working" }
+if ($event =~ /\A(?:UserPromptSubmit|PreToolUse|PostToolUse)\z/) { $state = "working" }
 elsif ($event eq "Stop") { $state = "done" }
-elsif ($event eq "SessionEnd") { $state = "end" }
+elsif ($event eq "SessionEnd" || $event eq "Interrupt") { $state = "end" }
 elsif ($event eq "PermissionRequest") { ($state, $detail) = ("needsInput", "Needs permission") }
 elsif ($event eq "Notification") {
     my $t = $f{notification_type} // "";
@@ -142,7 +143,7 @@ mkdir $dir, 0700; my @st = lstat $dir;
 my $cache = (@st && -d _ && ($st[2] & 07777) == 0700 && $st[4] == $<) ? "$dir/$kind-$session" : undef;
 my $lock;
 if ($cache && open($lock, ">>", "$dir/.lock")) { flock($lock, LOCK_EX) }
-if ($cache && $event eq "PreToolUse" && open(my $c, "<", $cache)) {
+if ($cache && ($event eq "PreToolUse" || $event eq "PostToolUse") && open(my $c, "<", $cache)) {
     my $line = <$c> // ""; close $c; chomp $line; my ($s, $t) = split / /, $line;
     exit 0 if ($s // "") eq "working" && defined $t && $t =~ /\A\d+\z/ && time - $t >= 0 && time - $t < 300;
 }
@@ -159,7 +160,9 @@ my $host = $ENV{__CFBundleIdentifier} // "";
 $q .= "&host=$host" if $host =~ /\A[A-Za-z0-9.-]{1,120}\z/;
 my $url = "notchisland://agent?$q";
 my $posted = 1;
-if ($dry) { print STDERR "$url\n" } else { $posted = system("/usr/bin/open", "-g", $url) == 0 }
+if ($dry) { print STDERR "$url\n" }
+elsif ($kind eq "codex") { $posted = system("/usr/bin/open", "-g", "-b", "dev.notchisland.app", $url) == 0 }
+else { $posted = system("/usr/bin/open", "-g", $url) == 0 }
 if ($cache && $posted) {
     if ($state eq "end") { unlink $cache }
     elsif (open(my $c, ">", $cache)) { print $c "$state " . int(time) . "\n"; close $c }

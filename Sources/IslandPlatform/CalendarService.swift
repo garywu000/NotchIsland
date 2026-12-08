@@ -7,18 +7,28 @@ public final class CalendarService {
     private let store = EKEventStore()
     private let stream = AsyncStream<CalendarEventInfo?>.makeStream(bufferingPolicy: .bufferingNewest(1))
     public var updates: AsyncStream<CalendarEventInfo?> { stream.stream }
-    public private(set) var inProgressMeeting: CalendarEventInfo?
-    public private(set) var upcomingMeeting: CalendarEventInfo?
+    public var inProgressMeeting: CalendarEventInfo? { snapshot?.inProgress }
+    public var upcomingMeeting: CalendarEventInfo? { snapshot?.upcoming }
     /// Today's timed events that haven't ended yet, soonest first (the Simple layout's Calendar widget).
-    public private(set) var todaysEvents: [CalendarEventInfo] = []
+    public var todaysEvents: [CalendarEventInfo] { snapshot?.today ?? [] }
+    public var dismissedMeeting: CalendarEventInfo? { snapshot?.dismissed }
+
+    private struct Snapshot: Equatable {
+        var inProgress: CalendarEventInfo?
+        var upcoming: CalendarEventInfo?
+        var today: [CalendarEventInfo] = []
+        var visible: CalendarEventInfo?
+        var dismissed: CalendarEventInfo?
+    }
+
+    private var snapshot: Snapshot?
+    private var cachedEvents = EventCache()
     private var observer: NSObjectProtocol?
     private var timer: Timer?
-    public var watchedCalendarIDs: Set<String>? { didSet { refresh() } }
-    public var meetingAlertMinutes = 2 { didSet { refresh() } }
+    public var watchedCalendarIDs: Set<String>? { didSet { if watchedCalendarIDs != oldValue { refresh() } } }
+    public var meetingAlertMinutes = 2 { didSet { if meetingAlertMinutes != oldValue { refresh() } } }
     /// Meetings the user dismissed from the closed island (persisted by the hub).
-    public var dismissals = MeetingDismissals() { didSet { if dismissals != oldValue { refresh() } } }
-    /// The meeting that would be showing now if it hadn't been dismissed (for "Show Again").
-    public private(set) var dismissedMeeting: CalendarEventInfo?
+    public var dismissals = MeetingDismissals() { didSet { if dismissals != oldValue { refresh(invalidate: false) } } }
     private var alerts = MeetingAlertScheduler()
     private let eventStream = AsyncStream<TransientEvent>.makeStream()
     public var events: AsyncStream<TransientEvent> { eventStream.stream }
@@ -65,8 +75,9 @@ public final class CalendarService {
             MainActor.assumeIsolated { self?.refresh() }
         }
         let timer = Timer(fire: Date.now.addingTimeInterval(5), interval: 5, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.refresh() }
+            MainActor.assumeIsolated { self?.refresh(invalidate: false) }
         }
+        timer.tolerance = 0.5
         self.timer = timer
         RunLoop.main.add(timer, forMode: .common)
         refresh()
@@ -77,53 +88,80 @@ public final class CalendarService {
         timer = nil
         if let observer { NotificationCenter.default.removeObserver(observer) }
         observer = nil
-        inProgressMeeting = nil
-        upcomingMeeting = nil
-        todaysEvents = []
+        cachedEvents = EventCache()
+        snapshot = nil
     }
 
     isolated deinit { stop(); stream.continuation.finish() }
 
-    private func refresh() {
+    private func refresh(invalidate: Bool = true) {
         guard observer != nil else { return }
-        inProgressMeeting = nil
-        upcomingMeeting = nil
-        dismissedMeeting = nil
-        todaysEvents = []
-        guard EKEventStore.authorizationStatus(for: .event) == .fullAccess else {
-            stream.continuation.yield(nil)
+        let now = Date.now
+        guard EKEventStore.authorizationStatus(for: .event) == .fullAccess,
+              let day = Calendar.current.dateInterval(of: .day, for: now) else {
+            cachedEvents = EventCache()
+            publish(Snapshot())
             return
         }
-        let now = Date.now
-        guard let endOfToday = Calendar.current.dateInterval(of: .day, for: now)?.end else { return }
-        let calendars = watchedCalendarIDs.map { ids in store.calendars(for: .event).filter { ids.contains($0.calendarIdentifier) } }
-        guard calendars?.isEmpty != true else { stream.continuation.yield(nil); return }
-        let end = max(endOfToday, now.addingTimeInterval(max(MeetingWindow.leadTime, Double(max(0, meetingAlertMinutes)) * 60) + 1))
-        let window = store.predicateForEvents(withStart: Calendar.current.startOfDay(for: now).addingTimeInterval(-86400), end: end, calendars: calendars)
-        let eligible = store.events(matching: window).filter {
-            Self.isEligible(isAllDay: $0.isAllDay, status: $0.status,
-                            attendees: ($0.attendees ?? []).map { ($0.isCurrentUser, $0.participantStatus) }) &&
-            ($0.endDate > now && $0.startDate < end)
-        }.sorted { $0.startDate < $1.startDate }
 
-        let infos = eligible.map { event in
+        let leadTime = max(MeetingWindow.leadTime, Double(max(0, meetingAlertMinutes)) * 60)
+        let infos = cachedEvents.events(now: now, day: day, leadTime: leadTime, invalidate: invalidate) { start, end in
+            loadEvents(from: start, through: end)
+        }
+        let visible = infos.filter { MeetingWindow.isVisible($0, now: now) }
+        publish(Snapshot(
+            inProgress: infos.first { $0.start <= now && $0.joinURL != nil },
+            upcoming: infos.first { $0.start > now && $0.joinURL != nil },
+            today: infos.filter { $0.start < day.end },
+            visible: visible.first { !dismissals.contains($0) },
+            dismissed: visible.first { dismissals.contains($0) }
+        ))
+        for info in alerts.due(infos, minutes: meetingAlertMinutes, now: now) where !dismissals.contains(info) {
+            eventStream.continuation.yield(.meetingStarting(info))
+        }
+    }
+
+    private func publish(_ next: Snapshot) {
+        guard next != snapshot else { return }
+        snapshot = next
+        stream.continuation.yield(next.visible)
+    }
+
+    private func loadEvents(from start: Date, through end: Date) -> [CalendarEventInfo] {
+        let calendars = watchedCalendarIDs.map { ids in store.calendars(for: .event).filter { ids.contains($0.calendarIdentifier) } }
+        guard calendars?.isEmpty != true else { return [] }
+        let predicate = store.predicateForEvents(withStart: start, end: end, calendars: calendars)
+        return store.events(matching: predicate).filter {
+            Self.isEligible(isAllDay: $0.isAllDay, status: $0.status,
+                            attendees: ($0.attendees ?? []).map { ($0.isCurrentUser, $0.participantStatus) })
+        }.sorted { $0.startDate < $1.startDate }.map { event in
             let color = event.calendar?.color?.usingColorSpace(.sRGB).map {
                 RGB(r: Double($0.redComponent), g: Double($0.greenComponent), b: Double($0.blueComponent))
             } ?? RGB(r: 1, g: 1, b: 1)
             return CalendarEventInfo(id: event.eventIdentifier ?? event.calendarItemIdentifier, title: event.title ?? "",
-                                     start: event.startDate, end: event.endDate,
-                                     calendarColor: color,
+                                     start: event.startDate, end: event.endDate, calendarColor: color,
                                      joinURL: Self.joinURL(url: event.url, location: event.location, notes: event.notes), notes: event.notes)
         }
-        todaysEvents = infos.filter { $0.end > now && $0.start < endOfToday }
-        inProgressMeeting = infos.first { $0.start <= now && $0.end > now && $0.joinURL != nil }
-        upcomingMeeting = infos.first { $0.start > now && $0.joinURL != nil }
-        // Any timed event, from an hour before until it ends; nothing otherwise (user, 2026-11-30).
-        let visible = infos.filter { MeetingWindow.isVisible($0, now: now) }
-        dismissedMeeting = visible.first { dismissals.contains($0) }
-        stream.continuation.yield(visible.first { !dismissals.contains($0) })
-        for info in alerts.due(infos, minutes: meetingAlertMinutes, now: now) where !dismissals.contains(info) {
-            eventStream.continuation.yield(.meetingStarting(info))
+    }
+
+    /// The five-second tick advances meeting windows in memory. EventKit invalidations reload immediately,
+    /// with a one-minute fallback for missed notifications and enough lookahead to cross midnight.
+    struct EventCache {
+        private var loaded: (time: Date, day: DateInterval, end: Date, events: [CalendarEventInfo])?
+        private static let lifetime: TimeInterval = 60
+
+        mutating func events(now: Date, day: DateInterval, leadTime: TimeInterval, invalidate: Bool,
+                             load: (Date, Date) -> [CalendarEventInfo]) -> [CalendarEventInfo] {
+            let end = max(day.end, now.addingTimeInterval(leadTime + 1))
+            let canReuse = loaded.map { cached in
+                cached.day == day && cached.end >= end && now >= cached.time
+                    && now.timeIntervalSince(cached.time) < Self.lifetime
+            } ?? false
+            if invalidate || !canReuse {
+                let through = end.addingTimeInterval(Self.lifetime)
+                loaded = (now, day, through, load(day.start.addingTimeInterval(-86_400), through))
+            }
+            return (loaded?.events ?? []).filter { $0.end > now && $0.start < end }
         }
     }
 
@@ -139,20 +177,26 @@ public final class CalendarService {
 
     private nonisolated static let linkDetector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
 
+    private nonisolated static let nativeZoomLink = try? NSRegularExpression(pattern: "zoommtg://[^\\s<>()]+",
+                                                                              options: .caseInsensitive)
+    private nonisolated static let teamsHosts: Set<String> = ["teams.microsoft.com", "teams.live.com", "teams.cloud.microsoft"]
+
     public nonisolated static func joinURL(url: URL?, location: String?, notes: String?) -> URL? {
         func isMeeting(_ url: URL) -> Bool {
-            if url.scheme?.lowercased() == "zoommtg" { return true }
-            guard url.scheme?.lowercased() == "https", let host = url.host?.lowercased() else { return false }
+            if url.scheme?.lowercased() == "zoommtg" { return webJoinURL(for: url) != nil }
+            guard url.scheme?.lowercased() == "https", let host = url.host?.lowercased(),
+                  url.user == nil, url.password == nil else { return false }
+            if teamsHosts.contains(host) { return true }
             if host == "app.slack.com" { return url.path.hasPrefix("/huddle/") }
-            return ["zoom.us", "zoom.com", "meet.google.com", "teams.microsoft.com", "teams.live.com", "webex.com", "meet.goto.com", "chime.aws"]
+            return ["zoom.us", "zoom.com", "meet.google.com", "webex.com", "meet.goto.com", "chime.aws"]
                 .contains { host == $0 || host.hasSuffix("." + $0) }
         }
         if let url, isMeeting(url) { return url }
         for field in [location, notes].compactMap({ $0 }) {
             let range = NSRange(field.startIndex..., in: field)
-            let native = try? NSRegularExpression(pattern: "zoommtg://[^\\s<>]+", options: .caseInsensitive)
-            if let match = native?.firstMatch(in: field, range: range), let r = Range(match.range, in: field),
-               let url = URL(string: String(field[r])) { return url }
+            for match in nativeZoomLink?.matches(in: field, range: range) ?? [] {
+                if let r = Range(match.range, in: field), let url = URL(string: String(field[r])), isMeeting(url) { return url }
+            }
             for match in linkDetector?.matches(in: field, range: range) ?? [] {
                 if let url = match.url, isMeeting(url) { return url }
             }
@@ -164,6 +208,7 @@ public final class CalendarService {
     static nonisolated func webJoinURL(for url: URL) -> URL? {
         if url.scheme?.lowercased() == "zoommtg" {
             guard url.host?.lowercased() == "zoom.us", url.path == "/join",
+                  url.user == nil, url.password == nil, url.port == nil,
                   let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
                   let number = items.first(where: { $0.name == "confno" })?.value,
                   !number.isEmpty, number.utf8.allSatisfy({ (48...57).contains($0) }) else { return nil }
@@ -204,11 +249,10 @@ public final class CalendarService {
                 + (URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.filter { $0.name == "pwd" } ?? [])
             return components.url ?? url
         }
-        if ["teams.microsoft.com", "teams.live.com"].contains(host),
+        if host == "teams.microsoft.com", url.path.hasPrefix("/l/meetup-join/"),
            installed("com.microsoft.teams2") || installed("com.microsoft.teams") {
             var components = URLComponents(url: url, resolvingAgainstBaseURL: false)
             components?.scheme = "msteams"
-            components?.host = nil
             return components?.url ?? url
         }
         return url

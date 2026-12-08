@@ -62,7 +62,7 @@ enum PrivacyCopy {
         }
         if usage.cameraSharedWithMirror { parts.append("Camera possibly shared with mirror") }
         if usage.screenRecording {
-            parts.append("Screen recording active")
+            parts.append(PrivacyPresentation.screenRecordingText(usage))
         }
         return parts.joined(separator: ", ")
     }
@@ -91,20 +91,19 @@ struct PrivacyDotsView: View {
             HStack(spacing: spacing) {
                 if usage.cameraOn {
                     dot(color: .green, opacity: 1.0)
-                        .transition(.scale(scale: 0.2).combined(with: .opacity))
+                        .transition(reduceMotion ? .opacity : .scale(scale: 0.82).combined(with: .opacity))
                 }
                 if usage.microphoneOn {
                     dot(color: .orange, opacity: usage.microphoneMuted ? 0.55 : 1.0)
-                        .transition(.scale(scale: 0.2).combined(with: .opacity))
+                        .transition(reduceMotion ? .opacity : .scale(scale: 0.82).combined(with: .opacity))
                 }
                 if usage.screenRecording {
                     dot(color: .red, opacity: 1.0)
-                        .transition(.scale(scale: 0.2).combined(with: .opacity))
+                        .transition(reduceMotion ? .opacity : .scale(scale: 0.82).combined(with: .opacity))
                 }
             }
-            // Dots pop in like iOS's, and dim (not vanish) when the microphone is muted.
-            .animation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.62), value: usage.cameraOn)
-            .animation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.62), value: usage.microphoneOn)
+            .animation(.easeInOut(duration: reduceMotion ? 0.15 : 0.24),
+                       value: [usage.cameraOn, usage.microphoneOn, usage.screenRecording])
             .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: usage.microphoneMuted)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(PrivacyCopy.accessibilitySummary(for: usage))
@@ -115,7 +114,7 @@ struct PrivacyDotsView: View {
         Circle()
             .fill(color.opacity(opacity))
             .frame(width: dotSize, height: dotSize)
-            .shadow(color: color.opacity(opacity * 0.65), radius: 3, x: 0, y: 0)
+            .shadow(color: color.opacity(opacity * 0.32), radius: 2)
     }
 }
 
@@ -131,28 +130,33 @@ struct PrivacyCompactView: View {
         self.notchWidth = notchWidth
     }
 
+    private var symbol: String {
+        if usage.cameraOn { return "video.fill" }
+        if usage.microphoneOn { return usage.microphoneMuted ? "mic.slash.fill" : "mic.fill" }
+        return "record.circle"
+    }
+
     var body: some View {
         CompactSlotLayout(style: style, notchWidth: notchWidth) {
-            Color.clear
+            badge
         } trailing: {
-            HStack(spacing: 0) {
-                Spacer(minLength: 0)
-                PrivacyDotsView(usage: usage)
-            }
-            .padding(.trailing, 7)
+            PrivacyDotsView(usage: usage).fixedSize()
         } singleWing: {
-            HStack(spacing: 0) {
-                Spacer(minLength: 0)
-                PrivacyDotsView(usage: usage)
-            }
-            .padding(.trailing, 7)
+            PrivacyDotsView(usage: usage).fixedSize()
         } chin: {
-            HStack(spacing: 0) {
-                Spacer(minLength: 0)
-                PrivacyDotsView(usage: usage)
+            HStack(spacing: 8) {
+                badge
+                PrivacyDotsView(usage: usage).fixedSize()
             }
-            .padding(.horizontal, 12)
+            .frame(maxWidth: .infinity)
         }
+    }
+
+    private var badge: some View {
+        Image(systemName: symbol)
+            .font(.system(size: 10, weight: .semibold))
+            .foregroundStyle(.white.opacity(0.78))
+            .accessibilityHidden(true)
     }
 }
 
@@ -241,7 +245,8 @@ struct PrivacyInUseRow: View {
                         .font(.system(size: 10.5, weight: .semibold))
                         .foregroundStyle(.red)
                         .accessibilityHidden(true)
-                    Text(usage.microphoneOn || usage.cameraOn ? "Screen" : "Screen Recording")
+                    Text(usage.screenRecordingApp?.name
+                         ?? (usage.microphoneOn || usage.cameraOn ? "Screen" : "Screen Recording"))
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(.white.opacity(0.90))
                         .lineLimit(1)

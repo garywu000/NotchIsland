@@ -1,5 +1,17 @@
 import Foundation
 
+public enum SiriWakeAppearance: String, Codable, CaseIterable, Sendable {
+    case siriAI, appleIntelligence, classic
+
+    public var title: String {
+        switch self {
+        case .siriAI: "Siri AI"
+        case .appleIntelligence: "Apple Intelligence"
+        case .classic: "Classic Siri"
+        }
+    }
+}
+
 public enum VoiceAssistant {
     public static let bundleIDs: Set<String> = [
         "com.apple.corespeech", "com.apple.corespeechd", "com.apple.siri",

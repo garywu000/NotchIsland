@@ -1,3 +1,4 @@
+import IslandCore
 import SwiftUI
 
 // While Siri listens, the island's edge turns to liquid glass, in the family of Siri's orb:
@@ -51,6 +52,7 @@ struct SiriGlowLayer<S: Shape>: View {
     /// Hanging from the screen's top edge (the notch). A floating pill on another display glows all round.
     var edgeAnchored = true
     let reduceMotion: Bool
+    var appearance: SiriWakeAppearance = .siriAI
     /// Debug renders: freeze the flow this long after it started (and show the rim fully drawn).
     var frozenTime: TimeInterval? = nil
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -63,6 +65,24 @@ struct SiriGlowLayer<S: Shape>: View {
 
     var body: some View {
         let drawn = frozenTime != nil ? 1 : reveal
+        Group {
+            if appearance == .siriAI { glassGlow(drawn) }
+            else { quietGlow(drawn) }
+        }
+        .opacity(active ? (muted ? 0.35 : 1) : 0)
+        .animation(active ? .easeOut(duration: 0.25) : .easeInOut(duration: 0.45), value: active)
+        .opacity(hidden ? 0 : 1)
+        .animation(hidden ? nil : .easeOut(duration: 0.3).delay(0.35), value: hidden)
+        .onAppear { if active { arrive() } }
+        .onChange(of: active) { _, now in
+            if now { arrive() }
+            else { withAnimation(reduceMotion ? nil : leaveMotion) { reveal = 0 } }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    private func glassGlow(_ drawn: Double) -> some View {
         TimelineView(.animation(paused: !active || hidden || still || frozenTime != nil)) { context in
             let elapsed = frozenTime ?? context.date.timeIntervalSince(startedAt)
             let p = SiriGlowStyle.position(elapsed: elapsed, still: still)
@@ -91,22 +111,32 @@ struct SiriGlowLayer<S: Shape>: View {
                 }
             }
         }
-        .opacity(active ? (muted ? 0.35 : 1) : 0)
-        .animation(active ? .easeOut(duration: 0.25) : .easeInOut(duration: 0.45), value: active)
-        .opacity(hidden ? 0 : 1)
-        // Back on the closed island: wait for the shell to settle, then fade in.
-        .animation(hidden ? nil : .easeOut(duration: 0.3).delay(0.35), value: hidden)
-        .onAppear { if active { arrive() } }
-        .onChange(of: active) { _, now in
-            if now { arrive() } else { withAnimation(reduceMotion ? nil : SiriGlowStyle.leave) { reveal = 0 } }
+    }
+
+    @ViewBuilder
+    private func quietGlow(_ drawn: Double) -> some View {
+        let intelligence = appearance == .appleIntelligence
+        // Match the two sides by using a vertical gradient. The alternate styles draw once per wake.
+        let light = intelligence
+            ? [Color(red: 0.52, green: 0.69, blue: 1), Color(red: 0.75, green: 0.52, blue: 1)]
+            : [Color(white: 0.65), Color(white: 0.92)]
+        let ink = LinearGradient(colors: light, startPoint: .top, endPoint: .bottom)
+        if part == .rim {
+            revealed(drawn).stroke(ink, style: round(intelligence ? 2 : 1.25))
+        } else if intelligence && !reduceTransparency {
+            revealed(drawn).stroke(ink.opacity(0.44), style: round(5))
+                .blur(radius: 4)
         }
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
+    }
+
+    private var leaveMotion: Animation {
+        appearance == .siriAI ? SiriGlowStyle.leave : .easeInOut(duration: 0.30)
     }
 
     private func arrive() {
         startedAt = Date()
-        if reduceMotion { reveal = 1 } else { withAnimation(SiriGlowStyle.arrive) { reveal = 1 } }
+        let motion = appearance == .siriAI ? SiriGlowStyle.arrive : .easeOut(duration: 0.36)
+        withAnimation(reduceMotion ? nil : motion) { reveal = 1 }
     }
 
     private func round(_ width: CGFloat) -> StrokeStyle { StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round) }

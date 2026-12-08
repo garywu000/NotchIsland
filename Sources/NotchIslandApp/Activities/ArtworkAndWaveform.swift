@@ -1,4 +1,5 @@
 import AppKit
+import ImageIO
 import IslandCore
 import SwiftUI
 
@@ -19,9 +20,28 @@ struct ArtworkView: View {
     private static var lastCover: (data: Data, image: NSImage?)?
     private static func cover(_ data: Data) -> NSImage? {
         if let cached = lastCover, cached.data == data { return cached.image }
-        let image = NSImage(data: data)
+        let image = displayCover(data)
         lastCover = (data, image)
         return image
+    }
+
+    static func displayCover(_ data: Data) -> NSImage? {
+        // The largest tile is 58 points. Decode big covers at more than four pixels per point
+        // so compact and expanded tiles can share the bitmap without keeping a full album scan.
+        let limit = 256
+        guard let source = CGImageSourceCreateWithData(data as CFData,
+                    [kCGImageSourceShouldCache: false] as CFDictionary),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = properties[kCGImagePropertyPixelWidth] as? Int,
+              let height = properties[kCGImagePropertyPixelHeight] as? Int,
+              max(width, height) > limit,
+              let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: limit
+              ] as CFDictionary)
+        else { return NSImage(data: data) }
+        return NSImage(cgImage: thumbnail, size: .zero)
     }
 
     /// True when the view falls back to the source app's icon (used to suppress duplicate badges).

@@ -20,11 +20,18 @@ public enum SafeURLOpener {
     }
 
     public static func openMeeting(_ url: URL, calendar: CalendarService) {
-        guard let web = CalendarService.webJoinURL(for: url) else { return }
-        let native = calendar.nativeJoinURL(for: web)
-        if native != web, ["zoommtg", "msteams"].contains(native.scheme?.lowercased() ?? ""),
-           perform(.nativeMeeting(native)) { return }
-        _ = perform(.browser(web))
+        for action in meetingActions(for: url, nativeTarget: calendar.nativeJoinURL) {
+            if perform(action) { return }
+        }
+    }
+
+    static func meetingActions(for url: URL, nativeTarget: (URL) -> URL) -> [Action] {
+        guard let web = CalendarService.webJoinURL(for: url) else { return [] }
+        let native = nativeTarget(web)
+        if native != web, ["zoommtg", "msteams"].contains(native.scheme?.lowercased() ?? "") {
+            return [.nativeMeeting(native), .browser(web)]
+        }
+        return [.browser(web)]
     }
 
     private static func perform(_ action: Action) -> Bool {

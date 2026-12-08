@@ -220,3 +220,66 @@ import Testing
     let hold = PowerReading(onAC: true, percent: 97, isCharging: false, isCharged: false)
     #expect(transitions.update(hold) == [.notCharging(percent: 97)])
 }
+
+@Test @MainActor func sampleMeetingInvitesRouteToClientOrBrowser() throws {
+    let links: [(String, String?)] = [
+        ("https://school.zoom.us/j/123?pwd=sample", "zoommtg://zoom.us/join?confno=123&pwd=sample"),
+        ("https://meet.google.com/abc-defg-hij", nil),
+        ("https://teams.microsoft.com/l/meetup-join/sample/0?context=%7B%7D",
+         "msteams://teams.microsoft.com/l/meetup-join/sample/0?context=%7B%7D"),
+        ("https://teams.cloud.microsoft/meet/123?p=sample", nil),
+        ("https://school.webex.com/meet/sample", nil),
+        ("https://app.slack.com/huddle/T000/C000", nil),
+    ]
+    for (invite, desktop) in links {
+        let web = try #require(URL(string: invite))
+        let selected = try #require(CalendarService.joinURL(
+            url: URL(string: "zoommtg://zoom.us/join"), location: "zoommtg://evil.example/join?confno=123",
+            notes: "Join (\(invite))"))
+        #expect(selected == web)
+        #expect(SafeURLOpener.meetingActions(for: selected) { CalendarService.nativeJoinURL(for: $0, installed: { _ in false }) }
+                == [.browser(web)])
+        let native = desktop.flatMap(URL.init(string:)).map { [SafeURLOpener.Action.nativeMeeting($0)] } ?? []
+        #expect(SafeURLOpener.meetingActions(for: selected) { CalendarService.nativeJoinURL(for: $0, installed: { _ in true }) }
+                == native + [.browser(web)])
+    }
+}
+
+@Test @MainActor func calendarRefreshKeepsMeetingWindowsCurrentWithoutReloadingEveryTick() throws {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = try #require(TimeZone(secondsFromGMT: 0))
+    let start = try #require(calendar.date(from: DateComponents(year: 2026, month: 12, day: 8, hour: 22, minute: 59, second: 30)))
+    let day = try #require(calendar.dateInterval(of: .day, for: start))
+    let nextDay = try #require(calendar.dateInterval(of: .day, for: day.end))
+    let finishing = CalendarEventInfo(id: "current", title: "Sample current meeting",
+                                      start: start.addingTimeInterval(-60), end: start.addingTimeInterval(15),
+                                      calendarColor: RGB(r: 0, g: 0, b: 0))
+    let tomorrow = CalendarEventInfo(id: "tomorrow", title: "Sample next-day meeting",
+                                     start: day.end.addingTimeInterval(15), end: day.end.addingTimeInterval(1800),
+                                     calendarColor: RGB(r: 0, g: 0, b: 0),
+                                     joinURL: URL(string: "https://meet.google.com/abc-defg-hij"))
+    var cache = CalendarService.EventCache()
+    var loadCount = 0
+    func events(at now: Date, on date: DateInterval = day, invalidate: Bool = false) -> [CalendarEventInfo] {
+        cache.events(now: now, day: date, leadTime: 3_600, invalidate: invalidate) { from, through in
+            loadCount += 1
+            return [finishing, tomorrow].filter { $0.end > from && $0.start < through }
+        }
+    }
+
+    #expect(events(at: start) == [finishing])
+    for seconds in stride(from: 5, through: 55, by: 5) {
+        let now = start.addingTimeInterval(Double(seconds))
+        let expected = seconds < 15 ? [finishing] : seconds < 45 ? [] : [tomorrow]
+        #expect(events(at: now) == expected)
+    }
+    #expect(loadCount == 1)
+    #expect(events(at: start.addingTimeInterval(55), invalidate: true) == [tomorrow])
+    #expect(loadCount == 2)
+    #expect(events(at: start.addingTimeInterval(115)) == [tomorrow])
+    #expect(loadCount == 3)
+    #expect(events(at: day.end, on: nextDay) == [tomorrow])
+    #expect(loadCount == 4)
+    #expect(events(at: start) == [finishing])
+    #expect(loadCount == 5)
+}

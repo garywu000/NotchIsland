@@ -42,6 +42,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public var agentsEnabled = true
     public var systemStatsEnabled = true
     public var siriGlowEnabled: Bool = true
+    public var siriWakeAppearance: SiriWakeAppearance = .siriAI
     public var activityAPIEnabled: Bool = true
     public var screenshotsEnabled: Bool = true
     public var screenshotTidyDays: Int = 7
@@ -85,7 +86,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
 
     private enum CodingKeys: String, CodingKey {
         case alertThermal, alertMemory, alertStuckApp, alertIgnoredApps, alertSpaceSwitch, spaceLabels, hideNowPlayingDuringFocus
-        case agentsEnabled, systemStatsEnabled, siriGlowEnabled
+        case agentsEnabled, systemStatsEnabled, siriGlowEnabled, siriWakeAppearance
         case updateChecksEnabled, announcedUpdateVersion, autoInstallUpdates, screenshotsDesktopRestored, screenshotDesktopAccessRequested
         case dropActions, dropGridEnabled, trashOnDropGrid, didAddTrashTile, folderWatches, downloadsFolder
         case cameraNotesConfig, cameraNotesAutoPromoteInMeetings, cameraNotesStayOpen, perAppVolumeEnabled, rememberAppLevels
@@ -139,6 +140,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
         agentsEnabled = try c.decodeIfPresent(Bool.self, forKey: .agentsEnabled) ?? agentsEnabled
         systemStatsEnabled = try c.decodeIfPresent(Bool.self, forKey: .systemStatsEnabled) ?? systemStatsEnabled
         siriGlowEnabled = try c.decodeIfPresent(Bool.self, forKey: .siriGlowEnabled) ?? siriGlowEnabled
+        siriWakeAppearance = (try? c.decodeIfPresent(SiriWakeAppearance.self, forKey: .siriWakeAppearance)) ?? siriWakeAppearance
         activityAPIEnabled = try c.decodeIfPresent(Bool.self, forKey: .activityAPIEnabled) ?? activityAPIEnabled
         screenshotsEnabled = try c.decodeIfPresent(Bool.self, forKey: .screenshotsEnabled) ?? screenshotsEnabled
         screenshotTidyDays = try c.decodeIfPresent(Int.self, forKey: .screenshotTidyDays) ?? screenshotTidyDays
