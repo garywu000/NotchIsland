@@ -7,6 +7,7 @@ import SwiftUI
 // Sampling runs only while the strip is on screen.
 
 struct SystemStatsStrip: View {
+    @Environment(\.islandAccent) private var accent
     let service: SystemStatsService
 
     var body: some View {
@@ -39,20 +40,20 @@ struct SystemStatsStrip: View {
     }
 
     private func ringTint(_ v: Double?) -> Color {
-        guard let v else { return .white }
-        return v >= 0.9 ? .orange : .white
+        guard let v else { return accent.fill }
+        return v >= 0.9 ? .orange : accent.fill
     }
 
     private func memoryTint(_ p: MemoryPressure?) -> Color {
         switch p {
         case .warning?: .yellow
         case .critical?: .red
-        default: .white
+        default: accent.fill
         }
     }
 
     private func batteryTint(_ percent: Int, charging: Bool) -> Color {
-        charging ? .green : percent <= 20 ? .red : .white
+        charging ? .green : percent <= 20 ? .red : accent.fill
     }
 
     private func batteryLabel(_ s: SystemSnapshot) -> String {

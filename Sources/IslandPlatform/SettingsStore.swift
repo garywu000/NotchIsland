@@ -7,13 +7,16 @@ public final class SettingsStore {
         didSet {
             guard oldValue != value else { return }
             save()
-            publishDropActions()
+            // The actions file only lists drop actions: rewrite it only when they change (0.8.0 performance pass).
+            if oldValue.dropActions != value.dropActions || actionsExportFailed { publishDropActions() }
             onChange?(value)
         }
     }
     public private(set) var error: String?
     @ObservationIgnored public var onChange: ((AppSettings) -> Void)?
     @ObservationIgnored private let file: URL
+    /// The last actions.txt write failed: retry on the next save and keep its error showing (Codex 0.8.0 r2 #5).
+    @ObservationIgnored private var actionsExportFailed = false
 
     public init(file: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("NotchIsland/settings.json")) {
@@ -38,7 +41,11 @@ public final class SettingsStore {
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             try Data(lines.utf8).write(to: directory.appendingPathComponent("actions.txt"), options: .atomic)
-        } catch { self.error = "Actions could not be published: \(error.localizedDescription)" }
+            actionsExportFailed = false
+        } catch {
+            actionsExportFailed = true
+            self.error = "Actions could not be published: \(error.localizedDescription)"
+        }
     }
 
     private func save() {
@@ -47,7 +54,7 @@ public final class SettingsStore {
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
             try encoder.encode(value).write(to: file, options: .atomic)
-            error = nil
+            if !actionsExportFailed { error = nil }
         } catch { self.error = "Settings could not be saved: \(error.localizedDescription)" }
     }
 }

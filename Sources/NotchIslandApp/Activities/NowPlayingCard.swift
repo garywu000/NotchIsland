@@ -37,9 +37,8 @@ struct NowPlayingCard: View {
         self.interacted = interacted
     }
 
-    private var tint: Color {
-        info.artworkTint?.vibrantTint ?? .white.opacity(0.85)
-    }
+    @Environment(\.islandAccent) private var accent
+    private var tint: Color { accent.media(for: info.artworkTint) }
 
     private var displayTitle: String {
         let trimmed = info.title.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -359,6 +358,7 @@ private struct TransportButton: View {
 
 /// AirPlay-style output picker. Shows the current route's glyph when audio leaves the Mac.
 private struct OutputRouteButton: View {
+    @Environment(\.islandAccent) private var accent
     let service: AudioRouteService
     let interacted: () -> Void
     var size: CGFloat = 40
@@ -387,7 +387,7 @@ private struct OutputRouteButton: View {
         } label: {
             Image(systemName: isLocal ? "airplay.audio" : (current?.symbol ?? "airplay.audio"))
                 .font(.system(size: symbolSize, weight: .regular))
-                .foregroundStyle(isLocal ? Color.white.opacity(0.6) : Color.accentColor)
+                .foregroundStyle(isLocal ? Color.white.opacity(0.6) : accent.selection)
                 .frame(width: size, height: size)
                 .background(Circle().fill(.white.opacity(isHovered ? 0.10 : 0)))
                 .contentShape(Circle())

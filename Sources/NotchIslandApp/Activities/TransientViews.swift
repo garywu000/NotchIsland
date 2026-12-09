@@ -905,6 +905,7 @@ private struct LevelCapsuleBar: View {
     let height: CGFloat
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.islandAccent) private var accent
 
     var body: some View {
         let clamped = min(max(0, level), 1)
@@ -914,7 +915,7 @@ private struct LevelCapsuleBar: View {
                     .fill(.white.opacity(dimmed ? 0.15 : 0.20))
                 if !dimmed && clamped > 0.001 {
                     Capsule()
-                        .fill(.white)
+                        .fill(accent.fill)
                         .frame(width: max(height, geo.size.width * clamped))
                         .frame(maxWidth: geo.size.width, alignment: .leading)
                 }

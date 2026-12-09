@@ -83,6 +83,27 @@ extension RGB {
     }
 }
 
+/// The 0.8.0 accent (Settings → Layout) for highlights and progress. With no colour chosen, everything keeps the
+/// original look: white fills, the system accent for selection outlines.
+struct IslandAccentStyle: Equatable {
+    var rgb: RGB?
+    var isClassic: Bool { rgb == nil }
+    /// Level bars, meters and rings.
+    var fill: Color { rgb?.swiftUIColor ?? .white }
+    /// Outlines on a selected shelf item or screenshot.
+    var selection: Color { rgb?.swiftUIColor ?? .accentColor }
+    /// Waveform and progress for music whose artwork has no colour of its own.
+    var media: Color { rgb?.swiftUIColor ?? .white.opacity(0.85) }
+    /// Background of the selected tab.
+    var selectedTab: Color { rgb.map { $0.swiftUIColor.opacity(0.42) } ?? .white.opacity(0.16) }
+    /// Artwork colour first, then the accent.
+    func media(for artwork: RGB?) -> Color { artwork?.vibrant?.swiftUIColor ?? media }
+}
+
+extension EnvironmentValues {
+    @Entry var islandAccent = IslandAccentStyle(rgb: nil)
+}
+
 enum ActivityMetrics {
     static let controlSize: CGFloat = 24
 }

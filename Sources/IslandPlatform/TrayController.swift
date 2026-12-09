@@ -90,6 +90,7 @@ public final class TrayController {
                 self.showTuckedIcons()   // permission revoked while tucked → give the icons back
             }
         }
+        watchdog?.tolerance = 2
     }
 
     public func detach() {

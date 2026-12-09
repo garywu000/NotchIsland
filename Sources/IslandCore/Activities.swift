@@ -33,7 +33,7 @@ public struct NowPlayingInfo: Sendable, Equatable {
     }
 }
 
-public struct RGB: Sendable, Hashable { public var r, g, b: Double; public init(r: Double, g: Double, b: Double) { self.r = r; self.g = g; self.b = b } }
+public struct RGB: Sendable, Hashable, Codable { public var r, g, b: Double; public init(r: Double, g: Double, b: Double) { self.r = r; self.g = g; self.b = b } }
 
 public enum MediaCommand: Sendable, Equatable { case play, pause, togglePlayPause, next, previous, seek(TimeInterval) }
 

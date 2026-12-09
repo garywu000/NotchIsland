@@ -292,7 +292,7 @@ struct NowTabView: View {
         .animation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.86), value: resolvedPrivacyUsage.isEmpty)
         .animation(reduceMotion ? nil : .spring(response: 0.38, dampingFraction: 0.86), value: condensePlayer)
         .onAppear {
-            controller?.hub.quickControls.refresh()
+            controller?.hub.refreshQuickControlsSoon()
         }
     }
 }

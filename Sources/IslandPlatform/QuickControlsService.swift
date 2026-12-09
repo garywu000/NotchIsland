@@ -139,8 +139,13 @@ public final class QuickControlsService {
     @ObservationIgnored private var pendingAppearance: (dark: Bool, until: Date)?
 
     public func applySettings(_ settings: AppSettings) {
-        if self.settings.focusShortcutName != settings.focusShortcutName { failures[.focus] = nil }
+        let previous = self.settings
+        if previous.focusShortcutName != settings.focusShortcutName { failures[.focus] = nil }
         self.settings = settings
+        // A full refresh reads Focus, Wi-Fi, appearance and Finder's prefs (~4 ms): only when something it shows
+        // changed, not on every unrelated Settings click (0.8.0 performance pass).
+        guard previous.quickControls != settings.quickControls || previous.focusShortcutName != settings.focusShortcutName
+                || previous.keepAwakeDefaultMinutes != settings.keepAwakeDefaultMinutes || states.isEmpty else { return }
         refresh()
     }
 

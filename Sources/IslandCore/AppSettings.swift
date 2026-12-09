@@ -77,6 +77,14 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public var simpleTopWidget: SimpleWidget = .calendar
     public var simpleBottomWidget: SimpleWidget = .agents
     public var hiddenStandardTabs: Set<String> = []
+    /// Standard layout tab order (raw values, Now excluded: it always comes first). Empty means the default.
+    public var tabOrder: [String] = []
+    /// Colour for highlights and progress in the island.
+    public var accent: IslandAccent = .white
+    /// Simple layout: the widgets not shown, in the order they were last arranged.
+    public var simpleWidgetRest: [String] = []
+    /// The colour for the Custom accent.
+    public var customAccent = RGB(r: 1, g: 0.42, b: 0.3)
     /// Prototype: repeat macOS notification banners (and incoming calls) in the island. Off by default.
     public var mirrorNotifications = false
     /// Apps whose notifications are repeated (names or bundle IDs); empty means all. Calls always come through.
@@ -96,7 +104,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
         case dropActions, dropGridEnabled, trashOnDropGrid, didAddTrashTile, folderWatches, downloadsFolder
         case cameraNotesConfig, cameraNotesAutoPromoteInMeetings, cameraNotesStayOpen, perAppVolumeEnabled, rememberAppLevels
         case simpleLayout, simpleTopWidget, simpleBottomWidget, hiddenStandardTabs, liveWaveform, mirrorNotifications, mirrorNotificationApps
-        case hideSystemBanners, deviceBatteries
+        case hideSystemBanners, deviceBatteries, tabOrder, accent, customAccent, simpleWidgetRest
         case privacyIndicatorEnabled, quickControls, focusShortcutName, keepAwakeDefaultMinutes
         case version, hoverDelay, disabledPopups, nowPlayingEnabled, onboardingCompleted, externalPillEnabled
         case clipboardEnabled, clipboardLimit, clipboardPersistHistory, clipboardPasteDirectly, clipboardExcludedBundleIDs, activityAPIEnabled, screenshotsEnabled, screenshotTidyDays, screenshotsManaged, screenshotPreviousDefaults, meetingAlertMinutes, watchedCalendarIDs
@@ -170,9 +178,15 @@ public struct AppSettings: Codable, Sendable, Equatable {
         mirrorNotificationApps = try c.decodeIfPresent([String].self, forKey: .mirrorNotificationApps) ?? mirrorNotificationApps
         hideSystemBanners = try c.decodeIfPresent(Bool.self, forKey: .hideSystemBanners) ?? hideSystemBanners
         deviceBatteries = try c.decodeIfPresent(Bool.self, forKey: .deviceBatteries) ?? deviceBatteries
+        tabOrder = (try? c.decodeIfPresent([String].self, forKey: .tabOrder)) ?? []
+        // try?: a colour added by a newer version falls back to White instead of failing the whole file.
+        accent = (try? c.decodeIfPresent(IslandAccent.self, forKey: .accent)) ?? accent
+        customAccent = (try? c.decodeIfPresent(RGB.self, forKey: .customAccent)) ?? customAccent
         // try?: a widget added by a newer version must not make an older one throw away every setting.
         simpleTopWidget = (try? c.decodeIfPresent(SimpleWidget.self, forKey: .simpleTopWidget)) ?? simpleTopWidget
         simpleBottomWidget = (try? c.decodeIfPresent(SimpleWidget.self, forKey: .simpleBottomWidget)) ?? simpleBottomWidget
+        simpleWidgetRest = (try? c.decodeIfPresent([String].self, forKey: .simpleWidgetRest)) ?? []
+        normalizeSimpleWidgets()
         clipboardLimit = min(100, max(10, clipboardLimit))
     }
 
@@ -201,6 +215,8 @@ public struct AppSettings: Codable, Sendable, Equatable {
         simpleTopWidget = defaults.simpleTopWidget
         simpleBottomWidget = defaults.simpleBottomWidget
         hiddenStandardTabs = defaults.hiddenStandardTabs
+        tabOrder = defaults.tabOrder
+        simpleWidgetRest = defaults.simpleWidgetRest
     }
 
     public var interaction: InteractionConfig {
@@ -209,6 +225,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
         config.anticipationDelay = min(config.anticipationDelay, config.hoverOpenDwell / 2)
         config.simpleLayout = simpleLayout
         config.hiddenStandardTabs = hiddenStandardTabs
+        config.tabOrder = tabOrder
         return config
     }
 
