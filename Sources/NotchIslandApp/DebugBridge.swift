@@ -272,6 +272,8 @@ final class DebugBridge {
             OnboardingView.renderFresh = parts.dropFirst().first == "fresh"
             defer { OnboardingView.renderFresh = false }
             renderOnboarding()
+        case "render-tour":   // runs the live tour and renders each step off-screen: render-tour-<n>.png
+            renderTour()
         case "render-settings":   // off-screen: ~/Library/Caches/NotchIsland/render-settings-<section>.png (render-settings:popups)
             renderSettings(section: SettingsSection(rawValue: parts.dropFirst().first ?? "") ?? .layout)
         case "render-alerts":   // off-screen: ~/Library/Caches/NotchIsland/render-alerts-<n>.png
@@ -456,6 +458,40 @@ final class DebugBridge {
             view.cacheDisplay(in: view.bounds, to: rep)
             try? rep.representation(using: .png, properties: [:])?.write(to: dir.appendingPathComponent("render-onboarding-\(page.rawValue).png"))
             window.close()
+        }
+    }
+
+    private func renderTour() {
+        NotificationCenter.default.post(name: .notchIslandStartTour, object: nil)
+        Task { @MainActor [weak self] in
+            guard let self, let tour = IslandTour.active, tour.isRunning else { return }
+            let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("NotchIsland")
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            var states: [String] = []
+            for i in 0..<tour.debugStepCount {
+                try? await Task.sleep(for: .seconds(1.3))
+                guard tour.isRunning, let panel = tour.debugPanel, let tourView = panel.contentView,
+                      let islandView = self.island.panel.contentView else { break }
+                let frame = panel.frame
+                let image = NSImage(size: frame.size)
+                image.lockFocus()
+                NSColor(white: 0.82, alpha: 1).setFill()
+                CGRect(origin: .zero, size: frame.size).fill()
+                for (view, origin) in [(islandView, self.island.panel.frame.origin), (tourView, frame.origin)] {
+                    guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { continue }
+                    view.cacheDisplay(in: view.bounds, to: rep)
+                    rep.draw(in: CGRect(x: origin.x - frame.minX, y: origin.y - frame.minY, width: view.bounds.width, height: view.bounds.height),
+                             from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+                }
+                image.unlockFocus()
+                if let tiff = image.tiffRepresentation, let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
+                    try? png.write(to: dir.appendingPathComponent("render-tour-\(i).png"))
+                }
+                states.append("\(i):\(self.island.presentation) spec=\(self.island.spec.frame.integral) panel=\(frame.integral) islandPanel=\(self.island.panel.frame) host=\(islandView.frame) flipped=\(islandView.isFlipped) screen=\(self.island.panel.screen?.frame ?? .zero) notch=\(self.island.geometry.notchRect)")
+                if i < tour.debugStepCount - 1 { tour.debugNext() }
+            }
+            UserDefaults.standard.set(states.joined(separator: " | "), forKey: "LastTourState")
+            tour.end()
         }
     }
 

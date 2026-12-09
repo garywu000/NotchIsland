@@ -303,6 +303,9 @@ public final class PrivacyMonitor {
     @ObservationIgnored private var cameraIDs: Set<CMIOObjectID> = []
     @ObservationIgnored private var workspaceObservers: [NSObjectProtocol] = []
     @ObservationIgnored private var screenTimer: Timer?
+    /// The screenshot UI stays running long after a screenshot; listing every app each tick only to find it again
+    /// was most of this check's cost, so the list is refreshed when apps launch or quit.
+    @ObservationIgnored private var recorderApps: [NSRunningApplication] = []
     @ObservationIgnored private var input: AudioObjectID = 0
     @ObservationIgnored private var processesAvailable = false
     @ObservationIgnored private let recovery: MicrophoneVolumeRecovery
@@ -651,11 +654,14 @@ public final class PrivacyMonitor {
         return success && microphoneMuteState.confirms(muted)
     }
 
-    private func checkScreenRecording() {
+    private func checkScreenRecording(relist: Bool = true) {
         guard started else { return }
-        let apps = NSWorkspace.shared.runningApplications.filter {
-            $0.bundleIdentifier == "com.apple.screencaptureui" || $0.executableURL?.lastPathComponent == "screencaptureui"
+        if relist {
+            recorderApps = NSWorkspace.shared.runningApplications.filter {
+                $0.bundleIdentifier == "com.apple.screencaptureui" || $0.executableURL?.lastPathComponent == "screencaptureui"
+            }
         }
+        let apps = recorderApps.filter { !$0.isTerminated }
         let recorder = AXIsProcessTrusted() ? apps.first { app in
             let element = AXUIElementCreateApplication(app.processIdentifier)
             var bar: CFTypeRef?
@@ -671,8 +677,8 @@ public final class PrivacyMonitor {
         if sample == nil { publish(liveUsage) }
         if apps.isEmpty { screenTimer?.invalidate(); screenTimer = nil }
         else if screenTimer == nil {
-            let timer = Timer(timeInterval: 2, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.checkScreenRecording() } }
-            timer.tolerance = 0.2
+            let timer = Timer(timeInterval: 2, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.checkScreenRecording(relist: false) } }
+            timer.tolerance = 0.5
             screenTimer = timer
             RunLoop.main.add(timer, forMode: .common)
         }

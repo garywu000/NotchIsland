@@ -108,7 +108,7 @@ enum SettingsPage: String, CaseIterable, Identifiable, Hashable, Sendable {
 
     private var keywords: String {
         switch self {
-        case .general: "hover delay shortcut keyboard login startup external display pill"
+        case .general: "mode simple standard hover delay shortcut keyboard login startup external display pill"
         case .layout: "tabs simple standard widgets menu bar tuck divider icons"
         case .popups: "volume brightness battery charging airpods bluetooth caps lock copy input source timer desktop space hud alerts hot memory cpu"
         case .notifications: "messages wechat banner calls facetime accept decline"
@@ -315,7 +315,7 @@ struct SettingsView: View {
 
     @ViewBuilder private func pageContent(_ page: SettingsPage) -> some View {
         switch page {
-        case .general: generalSection
+        case .general: modeSection; generalSection
         case .layout: layoutSection; menuBarSection
         case .popups: popupsSection; alertsSection
         case .notifications: notificationsSection
@@ -398,11 +398,11 @@ struct SettingsView: View {
 
     @ViewBuilder private var layoutSection: some View {
         Section {
-            Picker("Layout", selection: $store.value.simpleLayout) {
-                Text("Standard").tag(false)
-                Text("Simple").tag(true)
+            LabeledContent("Mode") {
+                Button(store.value.simpleLayout ? "Simple" : "Standard") { page = .general }
+                    .buttonStyle(.link)
+                    .help("Choose Simple or Standard in General")
             }
-            .pickerStyle(.segmented)
             if store.value.simpleLayout {
                 simpleLayoutPreview
                 Picker("Top right", selection: $store.value.simpleTopWidget) {
@@ -426,6 +426,54 @@ struct SettingsView: View {
             Text("Layout")
         }
         .id(SettingsSection.layout)
+    }
+
+    /// Simple or Standard: the first choice in General, since it decides what the open island looks like.
+    @ViewBuilder private var modeSection: some View {
+        Section {
+            HStack(spacing: 12) {
+                modeCard(simple: false, symbol: "rectangle.split.3x1", title: "Standard",
+                         detail: "Tabs for Now, Clipboard, Shelf and Menu Bar. Swipe sideways to switch.")
+                modeCard(simple: true, symbol: "rectangle.split.2x1", title: "Simple",
+                         detail: "One page: what’s playing and two widgets you choose. No tabs.")
+            }
+            .padding(.vertical, 2)
+        } header: {
+            Text("Mode")
+        } footer: {
+            Text(store.value.simpleLayout ? "Pick the two widgets in Layout." : "Choose which tabs show in Layout.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    private func modeCard(simple: Bool, symbol: String, title: String, detail: String) -> some View {
+        let selected = store.value.simpleLayout == simple
+        return Button { store.value.simpleLayout = simple } label: {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Image(systemName: symbol).font(.system(size: 17, weight: .medium))
+                        .foregroundStyle(selected ? Color.accentColor : .secondary)
+                    Spacer()
+                    Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                        .foregroundStyle(selected ? Color.accentColor : Color.secondary.opacity(0.6))
+                }
+                Text(title).font(.body.weight(.semibold))
+                Text(detail).font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, minHeight: 104, alignment: .topLeading)
+            .background(RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(selected ? Color.accentColor.opacity(0.12) : Color.primary.opacity(0.04)))
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(selected ? Color.accentColor : Color.primary.opacity(0.1), lineWidth: selected ? 1.5 : 1))
+            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(title) mode")
+        .accessibilityValue(selected ? "Selected" : "")
+        .accessibilityHint(detail)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     @ViewBuilder private var generalSection: some View {
@@ -1069,7 +1117,8 @@ struct SettingsView: View {
                  ? "Every few hours Notch Island asks GitHub for the latest release, its only network request. A new version installs itself a couple of minutes after you step away (never during a call), then reopens with your settings and permissions."
                  : "Once a day, Notch Island asks GitHub for the latest release. That's its only network request.")
                 .font(.caption).foregroundStyle(.secondary)
-            Button("Show Welcome Tour") { NotificationCenter.default.post(name: .notchIslandOpenGuide, object: nil) }
+            Button("Take the Tour") { NotificationCenter.default.post(name: .notchIslandStartTour, object: nil) }
+            Button("Setup Guide") { NotificationCenter.default.post(name: .notchIslandOpenGuide, object: nil) }
             Button("Quit Notch Island") { NSApp.terminate(nil) }
             Button("Uninstall…", role: .destructive, action: confirmUninstall)
         }

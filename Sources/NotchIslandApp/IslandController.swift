@@ -16,7 +16,7 @@ final class IslandPanel: NSPanel {
     init(geometry: NotchGeometry) {
         super.init(contentRect: IslandPanel.frame(for: geometry),
                    styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.mainMenuWindow)) + 3)
+        level = Self.islandLevel
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         isOpaque = false
         backgroundColor = .clear
@@ -26,6 +26,8 @@ final class IslandPanel: NSPanel {
         ignoresMouseEvents = true
         animationBehavior = .none   // no window-server animation when Spaces change
     }
+
+    static let islandLevel = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.mainMenuWindow)) + 3)
 
     static func frame(for g: NotchGeometry) -> CGRect {
         CGRect(x: g.notchRect.midX - size.width / 2, y: g.notchRect.maxY - size.height,
@@ -699,7 +701,27 @@ final class IslandController: TrayHost {
 
     // MARK: Input → state machine → effects
 
+    // MARK: Live tour
+
+    /// While the tour shows the island, the pointer doesn't move it: a click on the callout would otherwise close
+    /// what is being shown. Escape ends the tour.
+    var tourHold = false
+    @ObservationIgnored var onTourEscape: (() -> Void)?
+
+    /// The tour's sample pop-ups show whatever the Pop-ups settings say.
+    func tourPopup(_ event: TransientEvent) {
+        guard !isMeasuringAnimation else { return }
+        send(.transient(event))
+    }
+
     func send(_ input: IslandInput) {
+        if tourHold {
+            switch input {
+            case .escape: onTourEscape?(); return
+            case .pointerMoved, .click, .scroll, .backgroundTapped, .transientHover, .fileDragApproached: return
+            default: break
+            }
+        }
         if dropInterface != nil {
             switch input {
             case .click(let point):
@@ -1070,6 +1092,10 @@ final class IslandController: TrayHost {
 
     @ObservationIgnored private var pendingRefresh: DispatchWorkItem?
     @ObservationIgnored private var periodicScan: DispatchWorkItem?
+    /// Asking every app for its menu bar icons wakes them all, so the blind re-scan backs off while nothing moves.
+    @ObservationIgnored private var periodicScanInterval: TimeInterval = IslandController.minPeriodicScanInterval
+    static let minPeriodicScanInterval: TimeInterval = 10
+    static let maxPeriodicScanInterval: TimeInterval = 60
     @ObservationIgnored private var scanGeneration = 0
     @ObservationIgnored private var scanTask: Task<Void, Never>?
 
@@ -1261,6 +1287,11 @@ final class IslandController: TrayHost {
                 } else {
                     self.scanDiagnostics = "scan unavailable (Accessibility)"
                 }
+                // Blind re-scans slow down while the menu bar stays the same: 10 s, 20 s, 40 s, then once a minute.
+                // Any change, and every app launch, quit, switch or capture indicator, scans again at once.
+                let unchanged = self.measuredRightMinX == right && self.measuredLeftMaxX == left
+                self.periodicScanInterval = unchanged ? min(self.periodicScanInterval * 2, Self.maxPeriodicScanInterval)
+                                                      : Self.minPeriodicScanInterval
                 // nil (no Accessibility) → modest wings from measuredStyle, not the chin.
                 self.measuredRightMinX = right
                 self.measuredLeftMaxX = left
@@ -1273,7 +1304,7 @@ final class IslandController: TrayHost {
         if machine.hasLiveActivity {
             let item = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.refreshMenuBarLayout() } }
             periodicScan = item
-            DispatchQueue.main.asyncAfter(deadline: .now() + 10, execute: item)
+            DispatchQueue.main.asyncAfter(deadline: .now() + periodicScanInterval, execute: item)
         }
     }
 
@@ -1323,7 +1354,7 @@ extension CGRect {
 
     private override init() {
         super.init()
-        for (title, action) in [("Settings…", #selector(openSettings)), ("Welcome Tour…", #selector(openGuide))] {
+        for (title, action) in [("Settings…", #selector(openSettings)), ("Take the Tour…", #selector(openTour))] {
             let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
             item.target = self
             menu.addItem(item)
@@ -1333,5 +1364,5 @@ extension CGRect {
     }
 
     @objc private func openSettings() { NotificationCenter.default.post(name: .notchIslandOpenSettings, object: nil) }
-    @objc private func openGuide() { NotificationCenter.default.post(name: .notchIslandOpenGuide, object: nil) }
+    @objc private func openTour() { NotificationCenter.default.post(name: .notchIslandStartTour, object: nil) }
 }

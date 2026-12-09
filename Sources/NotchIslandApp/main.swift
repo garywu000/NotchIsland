@@ -21,6 +21,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let settings = SettingsStore()
     private let settingsWindow = SettingsWindow()
     private let onboarding = OnboardingWindow()
+    private let tour = IslandTour()
     private var debug: DebugBridge?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -209,7 +210,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         add(menu, "Camera Notes", #selector(openCameraNotes), "", enabled: hasNotch)
         add(menu, "Reset App Volumes", #selector(resetAppVolumes), "", enabled: true)
         add(menu, "Settings…", #selector(openSettings), ",", enabled: true)
-        add(menu, "Welcome Tour…", #selector(openOnboarding), "", enabled: true)
+        add(menu, "Take the Tour…", #selector(startTour), "", enabled: hub.island != nil)
+        add(menu, "Setup Guide…", #selector(openOnboarding), "", enabled: true)
         if DebugBridge.isEnabled {
             // Developer tools only (DebugCommands on), kept out of the main list.
             let tools = NSMenu()
@@ -269,10 +271,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func openOnboarding() { onboarding.show(store: settings, hub: hub) }
+    @objc private func startTour() { tour.start(on: hub.notchedIsland ?? hub.island) }
 
     @objc private func openSettings() { settingsWindow.show(store: settings, hub: hub) }
     private var openSettingsObserver: NSObjectProtocol?
     private var openGuideObserver: NSObjectProtocol?
+    private var startTourObserver: NSObjectProtocol?
     /// Views inside the island ask for a Settings section (e.g. Quick Controls setup) through a notification.
     private func observeSettingsRequests() {
         openSettingsObserver = NotificationCenter.default.addObserver(forName: .notchIslandOpenSettings, object: nil, queue: .main) { [weak self] note in
@@ -281,6 +285,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         openGuideObserver = NotificationCenter.default.addObserver(forName: .notchIslandOpenGuide, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.openOnboarding() }
+        }
+        startTourObserver = NotificationCenter.default.addObserver(forName: .notchIslandStartTour, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.startTour() }
         }
     }
 
