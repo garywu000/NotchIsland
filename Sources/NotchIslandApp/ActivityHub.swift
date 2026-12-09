@@ -17,6 +17,7 @@ final class ActivityHub {
     let agents = AgentService()
     let systemStats = SystemStatsService()
     let deviceBatteries = DeviceBatteryService()
+    let wallpaper = WallpaperTintService()
     let activityAPI = ActivityAPIService()
     let camera = CameraMirrorService()
     let cameraNotes = CameraNotesStore()
@@ -109,6 +110,7 @@ final class ActivityHub {
             updateCameraVisibility()
             updateAppVolumeVisibility()
             deliverPendingCapture()
+            wallpaper.refresh()   // the notched display may have just appeared (Codex review 0.8.0 r1 #7)
         }
     }
     /// Capture starts no display could show yet (full screen, another pop-up). Only recent ones whose device is
@@ -137,6 +139,46 @@ final class ActivityHub {
     @ObservationIgnored var checkDisplayVisibility: (() -> Void)?
     var shortcutAvailable = false
     var notchedIsland: IslandController? { islands.first { !$0.geometry.isFloating } }
+    /// Highlights and progress in the island (0.8.0); nil keeps the original white look.
+    /// Reads only the chosen accent's source, so a wallpaper read or a song change doesn't redraw the island
+    /// while, say, Blue is chosen (Codex review 0.8.0 r1 #8).
+    var accentRGB: RGB? {
+        switch settings.accent {
+        case .wallpaper: settings.accent.resolved(AccentSources(wallpaper: wallpaper.average))
+        case .music: settings.accent.resolved(AccentSources(music: musicTint))
+        case .system: settings.accent.resolved(AccentSources(system: systemAccent))
+        case .custom: settings.accent.resolved(AccentSources(custom: settings.customAccent))
+        default: settings.accent.rgb
+        }
+    }
+    /// Opening the island used to read Focus, Wi-Fi, appearance and permissions twice, inside the opening spring.
+    /// Now it's one read once the spring has settled; the row shows the last states until then (they rarely
+    /// change while it's closed, and the services' own observers cover most changes).
+    /// Each opening restarts the wait, and the read is skipped if Now was closed meanwhile (Codex 0.8.0 r2 #8).
+    func refreshQuickControlsSoon() {
+        quickControlsRefresh?.cancel()
+        quickControlsRefresh = Task { @MainActor [weak self] in
+            do { try await Task.sleep(for: .milliseconds(380)) } catch { return }
+            guard let self else { return }
+            self.quickControlsRefresh = nil
+            if self.quickControlsVisible { self.quickControls.refresh() }
+        }
+    }
+    @ObservationIgnored private var quickControlsRefresh: Task<Void, Never>?
+
+    /// Every source, for the Settings swatches.
+    func accentSources() -> AccentSources {
+        AccentSources(wallpaper: wallpaper.average, music: musicTint, system: systemAccent, custom: settings.customAccent)
+    }
+    /// Artwork colour of the song that's loaded (playing or paused); only changes when the colour does.
+    private(set) var musicTint: RGB?
+    /// macOS's accent colour (System Settings → Appearance), kept current for the macOS Accent choice.
+    private(set) var systemAccent: RGB? = ActivityHub.readSystemAccent()
+    @ObservationIgnored private var accentObservers: [NSObjectProtocol] = []
+    static func readSystemAccent() -> RGB? {
+        guard let c = NSColor.controlAccentColor.usingColorSpace(.sRGB) else { return nil }
+        return RGB(r: Double(c.redComponent), g: Double(c.greenComponent), b: Double(c.blueComponent))
+    }
     /// Address the display under the pointer. If it has no island, use the built-in one.
     var island: IslandController? {
         islands.first { $0.geometry.screenFrame.contains(NSEvent.mouseLocation) } ?? notchedIsland ?? islands.first
@@ -186,6 +228,18 @@ final class ActivityHub {
     /// The island attaches itself via `island` and may come and go with the notched display.
     func start() {
         guard !started else { return }
+        let refreshAccent: @Sendable (Notification) -> Void = { [weak self] _ in
+            Task { @MainActor in self?.systemAccent = ActivityHub.readSystemAccent() }
+        }
+        accentObservers = [
+            NotificationCenter.default.addObserver(forName: NSColor.systemColorsDidChangeNotification, object: nil, queue: .main, using: refreshAccent),
+            DistributedNotificationCenter.default().addObserver(forName: .init("AppleColorPreferencesChangedNotification"), object: nil, queue: .main, using: refreshAccent),
+        ]
+        wallpaper.screen = { [weak self] in
+            let id = self?.notchedIsland?.displayID
+            return NSScreen.screens.first { ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == id }
+                ?? NSScreen.main
+        }
         if let helper = Bundle.main.resourceURL?.appendingPathComponent("libMediaRemoteHelper.dylib") {
             let service = NowPlayingService(helperURL: helper)
             nowPlaying = service
@@ -199,6 +253,7 @@ final class ActivityHub {
             return island.machine.isFullScreen || island.presentation == .dropTarget || island.isMeasuringAnimation
         }
         started = true
+        wallpaper.refresh()   // now with the notched screen, not the launch-time main one
         // Default to lazy discovery. Opted-in remembered levels can reattach on new playback.
         appVolume.setMixerVisible(false)
         appVolume.rememberLevels = settings.rememberAppLevels
@@ -340,7 +395,7 @@ final class ActivityHub {
                 }
             }
         }
-        tick.tolerance = 0.25
+        tick.tolerance = 1   // housekeeping: let macOS batch this wakeup with others
         self.tick = tick
     }
 
@@ -358,6 +413,14 @@ final class ActivityHub {
         if settings.downloadsFolder != nil { downloads.configure(folder: nil) }
         shelf.flush()
         quickControls.stop(); privacy.stop()
+        for token in accentObservers {
+            NotificationCenter.default.removeObserver(token)
+            DistributedNotificationCenter.default().removeObserver(token)
+        }
+        accentObservers.removeAll()
+        wallpaper.active = false
+        quickControlsRefresh?.cancel()
+        quickControlsRefresh = nil
         for observer in controlObservers { NSWorkspace.shared.notificationCenter.removeObserver(observer) }
         controlObservers = []
         if let appActivationObserver { NotificationCenter.default.removeObserver(appActivationObserver) }
@@ -436,6 +499,8 @@ final class ActivityHub {
         let activity = displayed.map(LiveActivity.nowPlaying)
         // Samples have no real audio behind them: the bars keep their built-in animation.
         LiveWaveform.shared.setSource(bundleID: sampleNowPlaying == nil ? live?.bundleID : nil, playing: live?.isPlaying == true)
+        let tint = displayed?.artworkTint
+        if musicTint != tint { musicTint = tint }
         let previous = center.activities[.nowPlaying]
         guard previous != activity else { return }
         if let activity {
@@ -466,6 +531,7 @@ final class ActivityHub {
         if value.updateChecksEnabled { updates.startAutomaticChecks() } else { updates.stopAutomaticChecks() }
         if !value.autoInstallUpdates || !value.updateChecksEnabled { cancelQuietInstall() }
         if !value.systemStatsEnabled { systemStats.stop() }
+        wallpaper.active = value.accent == .wallpaper
         noteEditor.updateSharing(hideFromScreenShare: value.cameraNotesConfig.hideFromScreenShare)
         if previous.rememberAppLevels != value.rememberAppLevels { appVolume.rememberLevels = value.rememberAppLevels }
         if !value.perAppVolumeEnabled { appVolume.stop() }
@@ -484,7 +550,10 @@ final class ActivityHub {
         calendar.watchedCalendarIDs = value.watchedCalendarIDs
         calendar.meetingAlertMinutes = value.meetingAlertMinutes
         if started { applyAlertSettings(value) }
-        if previous.hideNowPlayingDuringFocus != value.hideNowPlayingDuringFocus { changed() }
+        if previous.hideNowPlayingDuringFocus != value.hideNowPlayingDuringFocus {
+            if value.hideNowPlayingDuringFocus { quickControls.refreshFocusStatus() }   // Codex 0.8.0 r2 #3
+            changed()
+        }
         keys.takesVolumeKeys = value.shows(.volume)
         keys.takesBrightnessKeys = value.shows(.brightness)
         if previous.nowPlayingEnabled != value.nowPlayingEnabled {

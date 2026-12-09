@@ -24,9 +24,10 @@ Agreed plan (December 2026). 0.6.0 is the next feature release; 1.0.0 follows on
 2. **Done: battery levels on hover.** The open island shows connected AirPods (left, right, case), headphones, Magic Keyboard, Mouse and Trackpad under the system stats, and the Simple layout's Battery widget lists them too. Read only while the island is open; nothing new asked. macOS doesn't expose iPhone or Apple Watch charge to apps, so those aren't shown.
 3. **AirDrop drop target:** already there: drag a file onto the island and drop it on the AirDrop tile.
 
-## 0.8.0: Customization, same design language
-- Drag to rearrange tabs and the Simple layout's widgets.
-- Accent colors (a small curated palette plus "match wallpaper") for highlights and progress, never the black island itself.
+## 0.8.0: Customization, same design language (shipped)
+- Done: drag to rearrange tabs and the Simple layout's widgets. Settings → Layout draws the island's tab row; drag a tab and its neighbours slide aside on the island's spring (Now stays first). In Simple, the five widgets sit in a column and the top two are shown. Every move also works from a context menu and VoiceOver actions. Swipes follow the new order.
+- Done: accent colors for highlights and progress, never the black island itself. White (the original look), Blue, Purple, Pink, Orange, Yellow, Green and Teal, plus four that follow something: Match Wallpaper, Match Music (album art), macOS Accent and Custom. Used for the selected tab, volume and brightness bars, CPU/memory/battery rings, selection outlines and the music progress bar. Camera and microphone dots, low battery and the timer keep their own colors. Match Wallpaper reads a 48 px thumbnail off the main thread, only while chosen, and again only when the file or Space changes.
+- Done: performance pass. A Settings click no longer touches the disk (about 100× less work), quick controls are read once after the island finishes opening, and background polls are slower and coalesced.
 - System fonts, existing spacing and motion; nothing that breaks the iPhone-like feel.
 
 ## 0.9.x: Release candidates

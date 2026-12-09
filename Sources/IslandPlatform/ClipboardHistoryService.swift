@@ -91,7 +91,7 @@ public final class ClipboardHistoryService {
             let source = app.map { SourceApp(pid: $0.processIdentifier, bundleID: $0.bundleIdentifier) }
             MainActor.assumeIsolated { self?.recordActivation(source) }
         }
-        applySettings(settings)
+        applyStorage(force: true, previous: settings)
         // The pasteboard has no change notification, so it's polled. Half a second with a loose tolerance lets
         // macOS batch these wakeups with others (it was 4 per second all day); a ⌘C copy is also captured at
         // once through `captureNow()`, so quick copies in a row aren't missed.
@@ -109,7 +109,16 @@ public final class ClipboardHistoryService {
         save()
     }
     public func applySettings(_ value: AppSettings) {
+        let previous = settings
         settings = value
+        applyStorage(force: false, previous: previous)
+    }
+
+    /// Trimming and saving touch the disk for every saved item (tens of ms with a full history), so they run only
+    /// when a setting they depend on changed, not on every unrelated Settings click (0.8.0 performance pass).
+    private func applyStorage(force: Bool, previous: AppSettings) {
+        guard force || previous.clipboardLimit != settings.clipboardLimit
+                || previous.clipboardPersistHistory != settings.clipboardPersistHistory else { return }
         trim()
         save()
     }

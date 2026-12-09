@@ -371,6 +371,7 @@ private struct SimpleDeviceLine: View {
 }
 
 private struct SimpleSystemWidget: View {
+    @Environment(\.islandAccent) private var accent
     let service: SystemStatsService
 
     var body: some View {
@@ -391,7 +392,7 @@ private struct SimpleSystemWidget: View {
             GeometryReader { g in
                 ZStack(alignment: .leading) {
                     Capsule().fill(.white.opacity(0.1))
-                    Capsule().fill(v > 0.85 ? Color.orange : Color.white.opacity(0.85)).frame(width: g.size.width * v)
+                    Capsule().fill(v > 0.85 ? Color.orange : accent.isClassic ? Color.white.opacity(0.85) : accent.fill).frame(width: g.size.width * v)
                 }
             }
             .frame(height: 5)

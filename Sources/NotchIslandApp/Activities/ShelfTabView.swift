@@ -324,6 +324,7 @@ private struct ShelfTrashButton: View {
 // MARK: Tile
 
 private struct ShelfTile: View {
+    @Environment(\.islandAccent) private var accent
     let item: ShelfItem
     let service: ShelfService
     let isSelected: Bool
@@ -387,7 +388,7 @@ private struct ShelfTile: View {
         .overlay {
             if isSelected {
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(Color.accentColor, lineWidth: 2)
+                    .strokeBorder(accent.selection, lineWidth: 2)
                     .allowsHitTesting(false)
             }
         }

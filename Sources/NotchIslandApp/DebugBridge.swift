@@ -148,6 +148,20 @@ final class DebugBridge {
             let w = LiveWaveform.shared
             let levels = w.frame().map { $0.map { String(format: "%.2f", $0) }.joined(separator: " ") } ?? "none"
             UserDefaults.standard.set("enabled=\(w.enabled) permitted=\(w.permitted) live=\(w.isLive) playing=\(w.source.playing) viewers=\(w.viewerCount) app=\(w.source.bundleID ?? "nil") levels=\(levels)", forKey: "LastWaveformDiagnostics")
+        case "accent":   // accent:<white|blue|…|wallpaper> — same as Settings → Layout → Accent Color
+            if let a = parts.dropFirst().first.flatMap({ IslandAccent(rawValue: String($0)) }) { island.hub.settingsStore?.value.accent = a }
+        case "tab-order":   // tab-order:menuBar,shelf,clipboard or tab-order:default
+            let list = parts.dropFirst().first.map { String($0) } ?? "default"
+            island.hub.settingsStore?.value.tabOrder = list == "default" ? [] : list.split(separator: ",").map(String.init)
+        case "wallpaper-sample":   // wallpaper-sample:0.1,0.2,0.6 or :off — a made-up wallpaper colour for renders
+            let v = (parts.dropFirst().first.map { String($0) } ?? "off").split(separator: ",").compactMap { Double($0) }
+            let rgb = v.count == 3 ? RGB(r: v[0], g: v[1], b: v[2]) : nil
+            island.hub.wallpaper.inject(rgb?.isValid == true ? rgb : nil)
+        case "wallpaper":   // the wallpaper read: file type, timing and the colour (no path)
+            island.hub.wallpaper.refresh()
+            let avg = island.hub.wallpaper.average.map { String(format: "%.2f,%.2f,%.2f", $0.r, $0.g, $0.b) } ?? "nil"
+            let accent = island.hub.accentRGB.map { String(format: "%.2f,%.2f,%.2f", $0.r, $0.g, $0.b) } ?? "white"
+            UserDefaults.standard.set("active=\(island.hub.wallpaper.active) ext=\(island.hub.wallpaper.lastURL?.pathExtension ?? "nil") us=\(island.hub.wallpaper.lastReadMicroseconds) avg=\(avg) accent=\(accent) tabs=\(island.machine.standardTabs.map(\.rawValue))", forKey: "LastWallpaper")
         case "simple":   // simple:on|off — same as Settings → Layout
             island.hub.settingsStore?.value.simpleLayout = parts.last == "on"
         case "render-simple":   // off-screen, sample data only: ~/Library/Caches/NotchIsland/render-simple-<n>.png
@@ -282,6 +296,8 @@ final class DebugBridge {
             renderTour()
         case "render-settings":   // off-screen: ~/Library/Caches/NotchIsland/render-settings-<section>.png (render-settings:popups)
             renderSettings(section: SettingsSection(rawValue: parts.dropFirst().first ?? "") ?? .layout)
+        case "render-accent":   // volume and brightness with the current accent: render-accent-<n>.png
+            renderAlerts(prefix: "render-accent", only: [("volume", .volume(level: 0.62, muted: false)), ("brightness", .brightness(level: 0.4))])
         case "render-alerts":   // off-screen: ~/Library/Caches/NotchIsland/render-alerts-<n>.png
             renderAlerts()
         case "render-notifications":   // off-screen, made-up text: ~/Library/Caches/NotchIsland/render-notifications-<n>.png
@@ -515,11 +531,21 @@ final class DebugBridge {
         ]
         hub.deviceBatteries.injectSample(true)
         hub.systemStats.injectSample(true)
-        defer { hub.todayEvents = saved; hub.deviceBatteries.injectSample(false); hub.systemStats.injectSample(false) }
+        // Never the user's real song: the sample track stands in unless one was already set.
+        let savedTrack = hub.sampleNowPlaying
+        if savedTrack == nil {
+            hub.sampleNowPlaying = NowPlayingInfo(title: "Midnight City", artist: "Sample Artist", album: "Sample",
+                duration: 243, elapsed: 61, elapsedTimestamp: .now, isPlaying: true, bundleID: "com.apple.Music",
+                artwork: DebugBridge.sampleArtwork, artworkTint: RGB(r: 0.55, g: 0.35, b: 0.95))
+        }
+        defer {
+            hub.todayEvents = saved; hub.deviceBatteries.injectSample(false); hub.systemStats.injectSample(false)
+            hub.sampleNowPlaying = savedTrack
+        }
         let notch = island.geometry.notchRect.width
         let pairs: [(SimpleWidget, SimpleWidget)] = [(.calendar, .agents), (.timer, .battery), (.system, .calendar)]
         func save(_ view: some View, _ name: String) {
-            let renderer = ImageRenderer(content: view.environment(\.colorScheme, .dark))
+            let renderer = ImageRenderer(content: view.environment(\.colorScheme, .dark).environment(\.islandAccent, IslandAccentStyle(rgb: hub.accentRGB)))
             renderer.scale = 2
             guard let image = renderer.nsImage, let tiff = image.tiffRepresentation,
                   let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) else { return }
@@ -590,7 +616,7 @@ final class DebugBridge {
         .padding(20)
         .background(Color(white: 0.85))
         .environment(\.colorScheme, .dark)
-        let renderer = ImageRenderer(content: view)
+        let renderer = ImageRenderer(content: view.environment(\.islandAccent, IslandAccentStyle(rgb: island.hub.accentRGB)))
         renderer.scale = 2
         guard let image = renderer.nsImage, let tiff = image.tiffRepresentation,
               let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) else { return }
@@ -633,7 +659,7 @@ final class DebugBridge {
         .padding(20)
         .background(Color(white: 0.16))
         .environment(\.colorScheme, .dark)
-        let renderer = ImageRenderer(content: view)
+        let renderer = ImageRenderer(content: view.environment(\.islandAccent, IslandAccentStyle(rgb: island.hub.accentRGB)))
         renderer.scale = 2
         guard let image = renderer.nsImage, let tiff = image.tiffRepresentation,
               let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) else { return }
@@ -677,7 +703,7 @@ final class DebugBridge {
                     .background(UnevenRoundedRectangle(bottomLeadingRadius: 28, bottomTrailingRadius: 28, style: .continuous).fill(.black))
             }
             .frame(width: DropGridLayout.width + 80, height: layout.height + 30)
-            let renderer = ImageRenderer(content: view)
+            let renderer = ImageRenderer(content: view.environment(\.islandAccent, IslandAccentStyle(rgb: island.hub.accentRGB)))
             renderer.scale = 2
             guard let image = renderer.nsImage, let tiff = image.tiffRepresentation,
                   let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) else { continue }
@@ -734,7 +760,7 @@ final class DebugBridge {
             }
             .padding(14)
             .background(Color(white: 0.9))
-            let renderer = ImageRenderer(content: view)
+            let renderer = ImageRenderer(content: view.environment(\.islandAccent, IslandAccentStyle(rgb: island.hub.accentRGB)))
             renderer.scale = 2
             guard let image = renderer.nsImage, let tiff = image.tiffRepresentation,
                   let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) else { continue }
@@ -793,7 +819,7 @@ final class DebugBridge {
             }
             .padding(16)
             .background(Color(white: dark ? 0.05 : 0.85))
-            let renderer = ImageRenderer(content: view)
+            let renderer = ImageRenderer(content: view.environment(\.islandAccent, IslandAccentStyle(rgb: island.hub.accentRGB)))
             renderer.scale = 2
             guard let image = renderer.nsImage, let tiff = image.tiffRepresentation,
                   let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) else { continue }
@@ -864,7 +890,7 @@ final class DebugBridge {
                 .padding(20)
                 .background(Color(white: 0.16))
                 .environment(\.colorScheme, ColorScheme.dark)
-            let renderer = ImageRenderer(content: view)
+            let renderer = ImageRenderer(content: view.environment(\.islandAccent, IslandAccentStyle(rgb: island.hub.accentRGB)))
             renderer.scale = 2
             guard let image = renderer.nsImage, let tiff = image.tiffRepresentation,
                   let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) else { continue }

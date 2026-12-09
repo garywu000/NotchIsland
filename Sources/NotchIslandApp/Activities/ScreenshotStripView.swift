@@ -230,6 +230,7 @@ struct ScreenshotStripView: View {
 // MARK: Tile
 
 private struct ScreenshotTile: View {
+    @Environment(\.islandAccent) private var accent
     let item: ScreenshotItem
     let service: ScreenshotService
     let isSelected: Bool
@@ -259,7 +260,7 @@ private struct ScreenshotTile: View {
         .overlay {
             RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .strokeBorder(
-                    isSelected ? Color.accentColor : Color.white.opacity(isHovered ? 0.30 : 0.14),
+                    isSelected ? accent.selection : Color.white.opacity(isHovered ? 0.30 : 0.14),
                     lineWidth: isSelected ? 2 : 0.75
                 )
                 .allowsHitTesting(false)

@@ -92,6 +92,7 @@ struct IslandRootView: View {
                 .animation(controller.motion.horizontal, value: d.frame.width)
                 .animation(controller.motion.horizontal, value: offsetX)
                 .environment(\.colorScheme, .dark)
+                .environment(\.islandAccent, IslandAccentStyle(rgb: hub.accentRGB))
                 .accessibilityElement(children: .contain)
                 .accessibilityLabel("Notch Island")
         }
@@ -244,6 +245,7 @@ private struct CompactConnectionContent: View {
 // MARK: Expanded
 
 private struct ExpandedView: View {
+    @Environment(\.islandAccent) private var accent
     let controller: IslandController
     let mode: OpenMode
     let tab: ExpandedTab
@@ -304,7 +306,7 @@ private struct ExpandedView: View {
                         Text(t.title)
                             .font(.system(size: 12, weight: .medium))
                             .padding(.horizontal, 7).padding(.vertical, 5)
-                            .background(Capsule().fill(.white.opacity(t == tab ? 0.16 : 0)))
+                            .background(Capsule().fill(t == tab ? accent.selectedTab : .clear))
                             .foregroundStyle(.white.opacity(t == tab ? 1 : 0.6))
                             .contentShape(Capsule())
                     }

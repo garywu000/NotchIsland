@@ -20,9 +20,8 @@ struct NowPlayingCompactView<TrailingAccessory: View>: View {
         self.trailingAccessory = trailingAccessory
     }
 
-    private var tint: Color {
-        info.artworkTint?.vibrantTint ?? .white.opacity(0.85)
-    }
+    @Environment(\.islandAccent) private var accent
+    private var tint: Color { accent.media(for: info.artworkTint) }
 
     private var narrowTrailingWing: Bool {
         if case let .wings(_, t) = style, t > 0, t < 46 { return true }

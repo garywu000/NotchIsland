@@ -24,7 +24,8 @@ struct ConnectionMorphView: View {
     /// a ~2.5 pt margin inside its wing, mirroring each other (user request: symmetric, not cramped).
     private var tight: Bool { min(compactLeading, compactTrailing) < 28 }
     private var displayedDevice: Device? { device ?? lastDevice }
-    private var tint: Color { info.artworkTint?.vibrantTint ?? .white.opacity(0.85) }
+    @Environment(\.islandAccent) private var accent
+    private var tint: Color { accent.media(for: info.artworkTint) }
     private var deviceScale: CGFloat { min(1, bluetoothWing / 24) }
 
     private func incoming(_ isIncoming: Bool) -> Animation {

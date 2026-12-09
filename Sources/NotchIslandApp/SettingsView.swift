@@ -109,7 +109,7 @@ enum SettingsPage: String, CaseIterable, Identifiable, Hashable, Sendable {
     private var keywords: String {
         switch self {
         case .general: "mode simple standard hover delay shortcut keyboard login startup external display pill"
-        case .layout: "tabs simple standard widgets menu bar tuck divider icons battery airpods devices keyboard mouse trackpad"
+        case .layout: "tabs simple standard widgets menu bar tuck divider icons battery airpods devices keyboard mouse trackpad order rearrange reorder drag accent color colour tint wallpaper highlight theme"
         case .popups: "volume brightness battery charging airpods bluetooth caps lock copy input source timer desktop space hud alerts hot memory cpu"
         case .notifications: "messages wechat banner hide duplicate group calls facetime accept decline"
         case .media: "music waveform focus siri app volume audio"
@@ -405,13 +405,9 @@ struct SettingsView: View {
             }
             if store.value.simpleLayout {
                 simpleLayoutPreview
-                Picker("Top right", selection: $store.value.simpleTopWidget) {
-                    ForEach(SimpleWidget.allCases) { Label($0.title, systemImage: $0.symbol).tag($0) }
-                }
-                Picker("Bottom right", selection: $store.value.simpleBottomWidget) {
-                    ForEach(SimpleWidget.allCases) { Label($0.title, systemImage: $0.symbol).tag($0) }
-                }
+                SimpleWidgetOrderEditor(store: store)
             } else {
+                TabOrderEditor(store: store, accent: hub.accentRGB)
                 ForEach(ExpandedTab.visibleTabs.filter { $0 != .now }, id: \.self) { tab in
                     Toggle("Show \(tab.title) tab", isOn: Binding(
                         get: { !store.value.hiddenStandardTabs.contains(tab.rawValue) },
@@ -428,6 +424,13 @@ struct SettingsView: View {
             Text("Layout")
         }
         .id(SettingsSection.layout)
+        Section {
+            AccentPicker(store: store, sources: hub.accentSources(), sampleWallpaper: { hub.wallpaper.refresh(evenIfInactive: true) })
+        } header: {
+            Text("Accent Color")
+        } footer: {
+            Text("Used for the selected tab, volume and brightness bars, meters and selection outlines. The ones after the line change by themselves. Camera, microphone and battery warnings keep their own colors.")
+        }
     }
 
     /// Simple or Standard: the first choice in General, since it decides what the open island looks like.

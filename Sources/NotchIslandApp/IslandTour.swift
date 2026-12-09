@@ -26,7 +26,8 @@ struct TourStep {
     @MainActor static func steps(for island: IslandController) -> [TourStep] {
         let settings = island.hub.settings
         let simple = settings.simpleLayout
-        let tabs = island.geometry.tabs.filter { $0 != .now && !settings.hiddenStandardTabs.contains($0.rawValue) }
+        let tabs = TabOrder.ordered(island.geometry.tabs, by: settings.tabOrder)
+            .filter { $0 != .now && !settings.hiddenStandardTabs.contains($0.rawValue) }
         var steps: [TourStep] = [
             TourStep(symbol: "sparkles", tint: .blue, title: "This is Notch Island",
                      detail: "It lives around your camera and stays the size of the notch until there’s something to show.",

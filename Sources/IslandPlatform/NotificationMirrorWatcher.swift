@@ -7,7 +7,7 @@ import IslandCore
 /// body the banner itself shows, nothing from the notification database, and nothing is stored.
 ///
 /// Cost: an Accessibility observer on the Notification Center process wakes it when a banner window appears; a light
-/// check every 1.5 s backs that up (macOS doesn't always send the event). Off unless Settings turns it on.
+/// check every 3 s backs that up (macOS doesn't always send the event). Off unless Settings turns it on.
 @MainActor
 public final class NotificationMirrorWatcher {
     private let stream = AsyncStream<TransientEvent>.makeStream()
@@ -30,6 +30,7 @@ public final class NotificationMirrorWatcher {
     private var observer: AXObserver?
     private var observedPID: pid_t = 0
     private var poll: Timer?
+    private var followUp: Task<Void, Never>?
     private(set) var pendingScan: Task<Void, Never>?
     /// Banners already reported (by Accessibility id), so a banner that stays on screen is shown once.
     private var seen: [String] = []
@@ -71,9 +72,15 @@ public final class NotificationMirrorWatcher {
         seeded = false
         retryUntil.removeAll()
         if let pid = notificationCenterPID() { attach(to: pid) }
-        poll = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
+        // The AX events catch almost every banner; this is the fallback. Every 3 s (was 1.5) with a loose
+        // tolerance still lands inside a banner's ~5 s on screen, at half the wakeups for both this app and
+        // Notification Center (0.8.0 battery pass).
+        let poll = Timer(timeInterval: 3, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.queueScan() }
         }
+        poll.tolerance = 0.75
+        RunLoop.main.add(poll, forMode: .common)
+        self.poll = poll
         queueScan()
     }
 
@@ -81,6 +88,8 @@ public final class NotificationMirrorWatcher {
         poll?.invalidate(); poll = nil
         pendingScan?.cancel()
         pendingScan = nil
+        followUp?.cancel()
+        followUp = nil
         if let observer { CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .defaultMode) }
         observer = nil; observedPID = 0
         elements.removeAll()
@@ -219,6 +228,15 @@ public final class NotificationMirrorWatcher {
         }
     }
 
+    private func scheduleFollowUp() {
+        guard followUp == nil else { return }
+        followUp = Task { @MainActor [weak self] in
+            do { try await Task.sleep(for: .milliseconds(600)) } catch { return }
+            self?.followUp = nil
+            self?.queueScan()
+        }
+    }
+
     private func scan() {
         guard isRunning, isTrusted(), let pid = notificationCenterPID() else { return }
         attach(to: pid)   // Notification Center restarts now and then
@@ -238,6 +256,9 @@ public final class NotificationMirrorWatcher {
             elements[id].flatMap { read($0, id: id) }
         }
         lastScanMicroseconds = Int((DispatchTime.now().uptimeNanoseconds - started) / 1000)
+        // A banner seen with its text not filled in yet gets a quick second look, instead of waiting for the next
+        // 3 s poll, by which time it may be gone (Codex 0.8.0 r2 #4).
+        if !retryUntil.isEmpty { scheduleFollowUp() }
         if tracing { recordShape(app) }
         for note in notes {
             reportedCount += 1

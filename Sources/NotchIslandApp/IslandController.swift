@@ -73,7 +73,8 @@ final class IslandController: TrayHost {
             old.compactStyle != new.compactStyle || old.currentTransient != new.currentTransient ||
             old.lastTab != new.lastTab || old.expandedHeight != new.expandedHeight || old.dropTileCount != new.dropTileCount ||
             old.hasLiveActivity != new.hasLiveActivity || old.isFullScreen != new.isFullScreen ||
-            old.interactionConfig.hiddenStandardTabs != new.interactionConfig.hiddenStandardTabs
+            old.interactionConfig.hiddenStandardTabs != new.interactionConfig.hiddenStandardTabs ||
+            old.interactionConfig.tabOrder != new.interactionConfig.tabOrder
     }
     @ObservationIgnored var isMeasuringAnimation = false {
         didSet { if !isMeasuringAnimation { hub.deliverPendingCapture() } }
@@ -803,7 +804,8 @@ final class IslandController: TrayHost {
             updateSharingType()
             hub.updateAppVolumeVisibility()
             hub.updateCameraVisibility()
-            if case .expanded(_, .now) = presentation { hub.quickControls.refresh() }
+            if case .expanded(_, .now) = presentation { hub.refreshQuickControlsSoon() }
+            if presentation.isExpanded, !before.isExpanded { hub.wallpaper.refresh() }
             if case .expanded(_, .clipboard) = presentation {} else {
                 clipboardSearchPanel?.close()
                 clipboardSearchPanel = nil

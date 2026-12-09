@@ -13,6 +13,7 @@ public struct InteractionConfig: Sendable, Equatable {
     public var tabSwipeDistance: CGFloat = 40
     public var simpleLayout = false
     public var hiddenStandardTabs: Set<String> = []
+    public var tabOrder: [String] = []
     public var axisLockDistance: CGFloat = 8
     public var axisLockRatio: CGFloat = 1.5
 
@@ -103,7 +104,8 @@ public struct IslandStateMachine: Sendable {
     /// Read-only, for the app's own swipe routing (it locks direction the same way the island does).
     public var interactionConfig: InteractionConfig { config }
     public var standardTabs: [ExpandedTab] {
-        geometry.tabs.filter { $0 == .now || !config.hiddenStandardTabs.contains($0.rawValue) }
+        TabOrder.ordered(geometry.tabs.filter { $0 == .now || !config.hiddenStandardTabs.contains($0.rawValue) },
+                         by: config.tabOrder)
     }
     private var disabledPopups: Set<String> = []
     private var runningTimers: Set<TimerID> = []
