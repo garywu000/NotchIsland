@@ -521,6 +521,23 @@ final class IslandController: TrayHost {
         send(.transient(event))   // announced by send() when it is actually presented
     }
 
+    /// Shows a repeated notification and says whether the island took it now (shown, or grouped into the row on
+    /// screen). A queued, rejected or full-screen-suppressed one returns false, so its macOS banner is left alone.
+    @discardableResult
+    func showNotification(_ event: TransientEvent) -> Bool {
+        let before = machine.currentTransient
+        showTransient(event)
+        guard case let .appNotification(note) = event, machine.currentTransient != before else { return false }
+        return isShowingNotification(note)
+    }
+
+    /// Whether this notification (or the row it was grouped into) is on screen now: not replaced by another
+    /// pop-up, and not covered by the drop grid or rename sheet (Codex review r2 #2).
+    func isShowingNotification(_ note: MirroredNotification) -> Bool {
+        guard dropInterface == nil, case let .appNotification(current)? = machine.currentTransient else { return false }
+        return current.id == note.id || current.matchesSource(name: note.app, bundleIdentifier: note.bundleID)
+    }
+
     /// VoiceOver hears a pop-up when it appears on screen, whether it arrived now or waited in the queue; a rejected
     /// one is never announced (review #12, Codex review r1 #7). VoiceOver speaks Caps Lock itself.
     @ObservationIgnored private var lastAnnounced: TransientEvent?

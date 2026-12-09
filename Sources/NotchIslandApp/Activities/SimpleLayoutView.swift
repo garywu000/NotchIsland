@@ -60,7 +60,8 @@ struct SimpleLayoutView: View {
                                   pauseResume: { interacted(); hub.pauseResumeTimer() },
                                   cancel: { interacted(); hub.cancelTimer() })
             case .battery:
-                SimpleBatteryWidget(service: hub.systemStats)
+                SimpleBatteryWidget(service: hub.systemStats,
+                                    devices: hub.settings.deviceBatteries ? hub.deviceBatteries : nil)
             case .system:
                 SimpleSystemWidget(service: hub.systemStats)
             }
@@ -307,6 +308,7 @@ private struct SimpleTimerWidget: View {
 
 private struct SimpleBatteryWidget: View {
     let service: SystemStatsService
+    var devices: DeviceBatteryService? = nil
 
     var body: some View {
         let snap = service.snapshot
@@ -324,6 +326,7 @@ private struct SimpleBatteryWidget: View {
             } else {
                 Text("No battery").font(.system(size: 12, weight: .medium)).foregroundStyle(.white.opacity(0.55))
             }
+            if let devices { SimpleDeviceLine(service: devices) }
         }
         .onAppear { service.addViewer() }
         .onDisappear { service.removeViewer() }
@@ -338,6 +341,32 @@ private struct SimpleBatteryWidget: View {
 
     static func symbol(_ level: Int) -> String {
         switch level { case ..<13: "battery.0percent"; case ..<38: "battery.25percent"; case ..<63: "battery.50percent"; case ..<88: "battery.75percent"; default: "battery.100percent" }
+    }
+}
+
+/// Up to three accessories as icon + charge, under the Mac's own battery.
+private struct SimpleDeviceLine: View {
+    let service: DeviceBatteryService
+
+    var body: some View {
+        HStack(spacing: 10) {
+            ForEach(service.devices.prefix(3)) { device in
+                if let level = device.headline {
+                    HStack(spacing: 3) {
+                        Image(systemName: device.symbol).font(.system(size: 11)).foregroundStyle(.white.opacity(0.7))
+                        Text("\(level)%").font(.system(size: 11, weight: .semibold).monospacedDigit())
+                            .foregroundStyle(level <= 20 ? Color.red : .white.opacity(0.85))
+                    }
+                    .fixedSize()
+                    .help(DeviceBatteryRules.shortName(device.name))
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(device.accessibilityText)
+                }
+            }
+        }
+        .frame(minHeight: service.devices.isEmpty ? 0 : 14)
+        .onAppear { service.addViewer() }
+        .onDisappear { service.removeViewer() }
     }
 }
 

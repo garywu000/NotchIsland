@@ -12,6 +12,29 @@ public struct MirroredNotification: Sendable, Equatable, Hashable {
     /// Buttons the banner offers that the island repeats (calls: Accept / Decline). Names as macOS gives them.
     public var actions: [String]
     public private(set) var additionalCount = 0
+    /// The distinct titles (for chat apps, the people) grouped into this row, oldest first; empty until a second
+    /// notification is grouped in.
+    public private(set) var senders: [String] = []
+
+    /// How many different people wrote, for apps whose notification title is a person.
+    public var peopleCount: Int {
+        guard isChat else { return 0 }
+        return senders.isEmpty ? (title.isEmpty ? 0 : 1) : senders.count
+    }
+
+    /// The grey label beside the title: the app, plus "N people" once a chat group holds more than one.
+    public var groupLabel: String { peopleCount > 1 ? "\(app) · \(peopleCount) people" : app }
+
+    /// Apps whose banner title is the sender, so grouped titles are people rather than subjects or reminders.
+    static let chatApps: Set<String> = ["messages", "wechat", "weixin", "微信", "whatsapp", "telegram", "signal", "slack",
+                                        "discord", "microsoft teams", "teams", "mail", "messenger", "qq", "line"]
+    static let chatBundles: Set<String> = ["com.apple.MobileSMS", "com.tencent.xinWeChat", "net.whatsapp.WhatsApp",
+                                           "ru.keepcoder.Telegram", "com.tinyspeck.slackmacgap", "com.hnc.Discord",
+                                           "com.microsoft.teams2", "com.apple.mail"]
+    public var isChat: Bool {
+        if let bundleID, Self.chatBundles.contains(bundleID) { return true }
+        return Self.chatApps.contains(app.lowercased())
+    }
 
     public init(id: String, app: String, bundleID: String? = nil, title: String, body: String, actions: [String] = []) {
         self.id = id
@@ -36,6 +59,9 @@ public struct MirroredNotification: Sendable, Equatable, Hashable {
               matchesSource(name: incoming.app, bundleIdentifier: incoming.bundleID) else { return nil }
         var displayed = keepCurrent ? self : incoming
         displayed.additionalCount = min(additionalCount + 1, 100)
+        var names = senders.isEmpty && !title.isEmpty ? [title] : senders
+        if !incoming.title.isEmpty, !names.contains(incoming.title), names.count < 100 { names.append(incoming.title) }
+        displayed.senders = names
         return displayed
     }
 }
@@ -62,13 +88,25 @@ public enum MirroredNotificationParser {
     static let acceptWords = ["accept", "answer", "接听", "接受"]
     static let declineWords = ["decline", "reject", "拒绝", "挂断"]
 
-    public static func isAccept(_ action: String) -> Bool {
+    static let closeWords = ["close", "clear", "dismiss", "关闭", "清除"]
+
+    /// The banner's own close action (custom actions are named in the Mac's language).
+    public static func isClose(_ action: String) -> Bool {
         let a = actionName(action).lowercased()
-        return acceptWords.contains { a.contains($0) }
+        return closeWords.contains(a)
     }
-    public static func isDecline(_ action: String) -> Bool {
+
+    public static func isAccept(_ action: String) -> Bool { matches(action, acceptWords) }
+    public static func isDecline(_ action: String) -> Bool { matches(action, declineWords) }
+
+    /// English words must match whole ("Answer Call" yes, "View unanswered messages" no — Codex review r1 #7);
+    /// Chinese labels have no spaces, so they match as part of the label.
+    static func matches(_ action: String, _ words: [String]) -> Bool {
         let a = actionName(action).lowercased()
-        return declineWords.contains { a.contains($0) }
+        let tokens = Set(a.split(whereSeparator: { !$0.isLetter }).map(String.init))
+        return words.contains { word in
+            word.unicodeScalars.allSatisfy(\.isASCII) ? tokens.contains(word) : a.contains(word)
+        }
     }
 
     /// Builds a notification from what the banner exposes: its description ("App, Title, [Subtitle,] Body") and the

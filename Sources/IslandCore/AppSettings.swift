@@ -81,6 +81,11 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public var mirrorNotifications = false
     /// Apps whose notifications are repeated (names or bundle IDs); empty means all. Calls always come through.
     public var mirrorNotificationApps: [String] = []
+    /// Close the macOS banner once the island shows it, so a notification doesn't appear twice. It stays in
+    /// Notification Center. Calls are never touched.
+    public var hideSystemBanners = false
+    /// Battery levels of connected AirPods, keyboards, mice and trackpads in the open island.
+    public var deviceBatteries = true
 
     public init() {}
 
@@ -91,6 +96,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
         case dropActions, dropGridEnabled, trashOnDropGrid, didAddTrashTile, folderWatches, downloadsFolder
         case cameraNotesConfig, cameraNotesAutoPromoteInMeetings, cameraNotesStayOpen, perAppVolumeEnabled, rememberAppLevels
         case simpleLayout, simpleTopWidget, simpleBottomWidget, hiddenStandardTabs, liveWaveform, mirrorNotifications, mirrorNotificationApps
+        case hideSystemBanners, deviceBatteries
         case privacyIndicatorEnabled, quickControls, focusShortcutName, keepAwakeDefaultMinutes
         case version, hoverDelay, disabledPopups, nowPlayingEnabled, onboardingCompleted, externalPillEnabled
         case clipboardEnabled, clipboardLimit, clipboardPersistHistory, clipboardPasteDirectly, clipboardExcludedBundleIDs, activityAPIEnabled, screenshotsEnabled, screenshotTidyDays, screenshotsManaged, screenshotPreviousDefaults, meetingAlertMinutes, watchedCalendarIDs
@@ -162,6 +168,8 @@ public struct AppSettings: Codable, Sendable, Equatable {
         liveWaveform = try c.decodeIfPresent(Bool.self, forKey: .liveWaveform) ?? liveWaveform
         mirrorNotifications = try c.decodeIfPresent(Bool.self, forKey: .mirrorNotifications) ?? mirrorNotifications
         mirrorNotificationApps = try c.decodeIfPresent([String].self, forKey: .mirrorNotificationApps) ?? mirrorNotificationApps
+        hideSystemBanners = try c.decodeIfPresent(Bool.self, forKey: .hideSystemBanners) ?? hideSystemBanners
+        deviceBatteries = try c.decodeIfPresent(Bool.self, forKey: .deviceBatteries) ?? deviceBatteries
         // try?: a widget added by a newer version must not make an older one throw away every setting.
         simpleTopWidget = (try? c.decodeIfPresent(SimpleWidget.self, forKey: .simpleTopWidget)) ?? simpleTopWidget
         simpleBottomWidget = (try? c.decodeIfPresent(SimpleWidget.self, forKey: .simpleBottomWidget)) ?? simpleBottomWidget

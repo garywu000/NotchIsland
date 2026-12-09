@@ -18,11 +18,11 @@ Agreed plan (December 2026). 0.6.0 is the next feature release; 1.0.0 follows on
 
 ## 0.7.0: Notifications and devices
 1. **Notification polish.**
-   - Option to hide the macOS banner when the island shows it, so it doesn't appear twice.
-   - Grouping: several messages from the same app or person collapse into one row with a count.
-   - Confirm the call Accept/Decline buttons with a real FaceTime call.
-2. **Battery levels on hover:** AirPods (left, right, case), iPhone and Apple Watch where macOS exposes them. Nothing new asked at launch.
-3. **AirDrop drop target:** drop a file on the island to open the AirDrop share sheet for it.
+   - Done: "Hide the macOS banner" (Settings → Notifications) closes the banner once the island shows it, so it doesn't appear twice. It stays in Notification Center; calls keep their banner.
+   - Done: several notifications from the same app share one row with a count; for chat apps (Messages, WeChat, Mail, Slack…) the row says how many people wrote.
+   - Still to do by hand: confirm the call Accept/Decline buttons with a real FaceTime call.
+2. **Done: battery levels on hover.** The open island shows connected AirPods (left, right, case), headphones, Magic Keyboard, Mouse and Trackpad under the system stats, and the Simple layout's Battery widget lists them too. Read only while the island is open; nothing new asked. macOS doesn't expose iPhone or Apple Watch charge to apps, so those aren't shown.
+3. **AirDrop drop target:** already there: drag a file onto the island and drop it on the AirDrop tile.
 
 ## 0.8.0: Customization, same design language
 - Drag to rearrange tabs and the Simple layout's widgets.
@@ -40,3 +40,10 @@ Once 0.6.0, 0.7.0 and 0.8.0 are in and 0.9.x has been quiet:
 - A "Copy diagnostics" button in Settings → About for friend bug reports.
 - Decide on Apple notarization (removes the "Open Anyway" step; Developer Program, $99/yr).
 - A quiet week of daily use with no regressions, then tag 1.0.0.
+
+## After 1.0.0: Ask the island
+A search box where you type what you want in your own words ("turn off system status", "stop showing my calendar", "make it smaller") and the island takes you to the right setting, highlights it, and offers to change it for you.
+- Runs entirely on the Mac: a small model trained on the app's own settings (names, descriptions, and many ways of asking for each), so nothing you type leaves your computer.
+- Starts as a smarter Settings search, then learns phrasing like "less", "hide", "only when" so one sentence can lead straight to the toggle.
+- Shows what it will change and asks before flipping anything; Undo is always one click away.
+- Must stay light: small enough to load on demand and fast on an 8 GB MacBook Air.

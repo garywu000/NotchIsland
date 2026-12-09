@@ -123,7 +123,7 @@ public final class BluetoothWatcher {
         return name.caseInsensitiveCompare(otherName) == .orderedSame
     }
 
-    private static func connectedDevice(name: String, address: String?, uid: String? = nil) -> IOBluetoothDevice? {
+    static func connectedDevice(name: String, address: String?, uid: String? = nil) -> IOBluetoothDevice? {
         let devices = (IOBluetoothDevice.pairedDevices() as? [IOBluetoothDevice] ?? []).filter { $0.isConnected() }
         let target = normalizedAddress(address)
         if let target { return devices.first { normalizedAddress($0.addressString) == target } }
@@ -141,7 +141,7 @@ public final class BluetoothWatcher {
     // IOBluetooth's Apple-audio battery getters are private, and zero is commonly returned
     // when a component is absent or the charge is not yet available. Check the runtime ABI
     // and treat those ambiguous readings as unavailable.
-    private static func batteryProperty(_ device: IOBluetoothDevice, _ key: String) -> Int? {
+    static func batteryProperty(_ device: IOBluetoothDevice, _ key: String) -> Int? {
         let selector = NSSelectorFromString(key)
         guard device.responds(to: selector),
               let method = class_getInstanceMethod(type(of: device), selector) else { return nil }

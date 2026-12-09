@@ -109,9 +109,9 @@ enum SettingsPage: String, CaseIterable, Identifiable, Hashable, Sendable {
     private var keywords: String {
         switch self {
         case .general: "mode simple standard hover delay shortcut keyboard login startup external display pill"
-        case .layout: "tabs simple standard widgets menu bar tuck divider icons"
+        case .layout: "tabs simple standard widgets menu bar tuck divider icons battery airpods devices keyboard mouse trackpad"
         case .popups: "volume brightness battery charging airpods bluetooth caps lock copy input source timer desktop space hud alerts hot memory cpu"
-        case .notifications: "messages wechat banner calls facetime accept decline"
+        case .notifications: "messages wechat banner hide duplicate group calls facetime accept decline"
         case .media: "music waveform focus siri app volume audio"
         case .quickControls: "focus dark mode mute keep awake shortcuts"
         case .clipboard: "history paste pin exclude shelf drop actions folders watch files"
@@ -421,6 +421,8 @@ struct SettingsView: View {
                         }))
                 }
             }
+            Toggle("Show device batteries", isOn: $store.value.deviceBatteries)
+                .help("AirPods, keyboard, mouse and trackpad charge in the open island")
             Button("Reset Layout to Default") { store.value.resetLayout() }
         } header: {
             Text("Layout")
@@ -651,12 +653,16 @@ struct SettingsView: View {
                         .multilineTextAlignment(.trailing)
                         .frame(maxWidth: 240)
                 }
+                Toggle("Hide the macOS banner", isOn: $store.value.hideSystemBanners)
             }
         } header: {
             Text("Notifications and Calls")
         } footer: {
             Text(store.value.shows(.notification)
-                 ? "Leave Apps empty for every app, or list a few separated by commas, like WeChat, Messages. Incoming calls always show, with Accept and Decline. The macOS banner still appears too."
+                 ? "Leave Apps empty for every app, or list a few separated by commas, like WeChat, Messages. Several from the same app share one row with a count. Incoming calls always show, with Accept and Decline. "
+                    + (store.value.hideSystemBanners
+                       ? "The macOS banner closes once the island shows it; you'll still find it in Notification Center. Calls keep their banner."
+                       : "The macOS banner still appears too.")
                  : "New notification banners and incoming calls also show in the island, with Accept and Decline for calls. The macOS banner still appears too.")
                 .font(.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)

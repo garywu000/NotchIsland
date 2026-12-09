@@ -16,8 +16,9 @@ struct NotificationRow: View {
     private var badge: CGFloat { compact ? 18 : 28 }
 
     private var heading: String {
-        if note.title.isEmpty || note.title == note.app { return note.app }
-        return compact ? "\(note.app) · \(note.title)" : note.title
+        if note.title.isEmpty || note.title == note.app { return note.groupLabel }
+        // Compact rows have no second label, so a group from several people says so here (Codex review r1 #8).
+        return compact ? "\(note.groupLabel) · \(note.title)" : note.title
     }
 
     var body: some View {
@@ -35,7 +36,7 @@ struct NotificationRow: View {
                                 Text(heading).font(.system(size: 13, weight: .semibold)).foregroundStyle(.white)
                                     .layoutPriority(1)
                                 if !note.title.isEmpty, note.title != note.app {
-                                    Text(note.app).font(.system(size: 11, weight: .medium)).foregroundStyle(.white.opacity(0.45))
+                                    Text(note.groupLabel).font(.system(size: 11, weight: .medium)).foregroundStyle(.white.opacity(0.45))
                                 }
                             }
                             if !note.body.isEmpty {
@@ -60,13 +61,19 @@ struct NotificationRow: View {
                     .frame(height: compact ? 15 : 18)
                     .background(.white.opacity(0.11), in: Capsule())
                     .fixedSize(horizontal: true, vertical: false)
-                    .accessibilityLabel(note.additionalCount >= 100 ? "At least 100 more from \(note.app)" : "\(note.additionalCount) more from \(note.app)")
+                    .accessibilityLabel(badgeLabel)
             }
 
             ForEach(note.actions, id: \.self) { action in pill(action) }
             closeButton
         }
         .accessibilityElement(children: .contain)
+    }
+
+    private var badgeLabel: String {
+        let count = note.additionalCount >= 100 ? "At least 100" : "\(note.additionalCount)"
+        if note.peopleCount > 1 { return "\(count) more from \(note.peopleCount) people in \(note.app)" }
+        return "\(count) more from \(note.app)"
     }
 
     @ViewBuilder private var icon: some View {

@@ -56,6 +56,7 @@ struct NowTabView: View {
     let quickControlStates: [QuickControlState]?
     let agentSessions: [AgentSession]?
     let systemStats: SystemStatsService?
+    let deviceBatteries: DeviceBatteryService?
 
     init(
         activities: [LiveActivity],
@@ -67,7 +68,8 @@ struct NowTabView: View {
         canMutePrivacy: Bool? = nil,
         quickControlStates: [QuickControlState]? = nil,
         agentSessions: [AgentSession]? = nil,
-        systemStats: SystemStatsService? = nil
+        systemStats: SystemStatsService? = nil,
+        deviceBatteries: DeviceBatteryService? = nil
     ) {
         self.activities = activities
         self.showCalendarConnect = showCalendarConnect
@@ -79,6 +81,7 @@ struct NowTabView: View {
         self.quickControlStates = quickControlStates
         self.agentSessions = agentSessions
         self.systemStats = systemStats
+        self.deviceBatteries = deviceBatteries
     }
 
     private var resolvedPrivacyUsage: PrivacyUsage {
@@ -278,6 +281,10 @@ struct NowTabView: View {
             if let stats = systemStats ?? controller.flatMap({ $0.hub.settings.systemStatsEnabled ? $0.hub.systemStats : nil }) {
                 SystemStatsStrip(service: stats)
                     .padding(.top, 2)
+            }
+
+            if let batteries = deviceBatteries ?? controller.flatMap({ $0.hub.settings.deviceBatteries ? $0.hub.deviceBatteries : nil }) {
+                DeviceBatteryStrip(service: batteries)
             }
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
