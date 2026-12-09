@@ -16,6 +16,7 @@ final class ActivityHub {
     let clipboard = ClipboardHistoryService()
     let agents = AgentService()
     let systemStats = SystemStatsService()
+    let deviceBatteries = DeviceBatteryService()
     let activityAPI = ActivityAPIService()
     let camera = CameraMirrorService()
     let cameraNotes = CameraNotesStore()
@@ -281,7 +282,14 @@ final class ActivityHub {
         for watcher in [power.events, bluetooth.events, inputSource.events, systemAlerts.events, capsLock.events] {
             listen(watcher) { hub, e in hub.island?.showTransient(e) }
         }
-        listen(notificationMirror.events) { hub, e in hub.island?.showTransient(e) }
+        listen(notificationMirror.events) { hub, e in
+            // The macOS banner is closed only once the island has really shown this notification (Codex review r1 #2).
+            guard let island = hub.island else { return }
+            let shown = island.showNotification(e)
+            hub.notificationMirror.noteIslandAnswer(shown)
+            guard shown, case let .appNotification(note) = e else { return }
+            hub.notificationMirror.closeBannerWhenSafe(note) { [weak island] in island?.isShowingNotification(note) == true }
+        }
         listen(copies.events) { hub, e in
             hub.clipboard.captureNow()   // record this copy now, before another one can replace it
             hub.island?.showTransient(e)

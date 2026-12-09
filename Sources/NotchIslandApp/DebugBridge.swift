@@ -130,6 +130,12 @@ final class DebugBridge {
             island.openTab(.notes)
         case "agents-sample": island.hub.agents.injectSample(parts.last == "on")
         case "stats-sample": island.hub.systemStats.injectSample(parts.last == "on")
+        case "batteries-sample": island.hub.deviceBatteries.injectSample(parts.last == "on")
+        case "batteries":   // names hidden: kinds and levels only
+            island.hub.deviceBatteries.refresh(force: true)
+            UserDefaults.standard.set("us=\(island.hub.deviceBatteries.lastReadMicroseconds) " + island.hub.deviceBatteries.devices
+                .map { "\($0.symbol):\($0.parts.map { "\($0.label)\($0.level)" }.joined(separator: ","))" }.joined(separator: " "),
+                forKey: "LastDeviceBatteries")
         case "update-check":     // asks the feed now; the result lands in LastUpdateState
             island.hub.updates.check(userInitiated: true)
         case "update-install":
@@ -329,6 +335,8 @@ final class DebugBridge {
         case "call-sample":
             island.showTransient(.appNotification(MirroredNotification(id: UUID().uuidString, app: "FaceTime",
                 bundleID: "com.apple.FaceTime", title: "Sample Contact", body: "FaceTime Audio", actions: ["Decline", "Accept"])))
+        case "hide-banners":   // hide-banners:on | :off — Settings → Notifications → Hide the macOS banner
+            island.hub.settingsStore?.value.hideSystemBanners = parts.dropFirst().first == "on"
         case "mirror":   // mirror:on | mirror:off — the Settings switch
             island.hub.settingsStore?.value.setPopup(.notification, enabled: parts.dropFirst().first == "on")
         case "notification-trace":   // notification-trace:on | :dump (structure only, no text)
@@ -341,7 +349,7 @@ final class DebugBridge {
             }
         case "notification-state":
             let m = island.hub.notificationMirror
-            UserDefaults.standard.set("running=\(m.isRunning) enabled=\(island.hub.settings.shows(.notification)) lastScanUs=\(m.lastScanMicroseconds) onScreen=\(m.lastFound) reported=\(m.reportedCount)",
+            UserDefaults.standard.set("running=\(m.isRunning) enabled=\(island.hub.settings.shows(.notification)) lastScanUs=\(m.lastScanMicroseconds) onScreen=\(m.lastFound) reported=\(m.reportedCount) hides=\(m.hidesBanners) closed=\(m.closedCount) closeUs=\(m.lastCloseMicroseconds) skip=\(m.lastCloseSkip.replacingOccurrences(of: " ", with: "_")) axErr=\(m.lastChildError) actions=\(m.lastBannerActions.joined(separator: "|"))",
                                       forKey: "LastNotificationState")
         case "meeting-sample":
             island.showTransient(.meetingStarting(CalendarEventInfo(id: "sample", title: "Sample meeting",
@@ -505,7 +513,9 @@ final class DebugBridge {
             CalendarEventInfo(id: "s2", title: "Engineering Sync", start: now.addingTimeInterval(9000), end: now.addingTimeInterval(12600),
                               calendarColor: RGB(r: 0.35, g: 0.6, b: 1)),
         ]
-        defer { hub.todayEvents = saved }
+        hub.deviceBatteries.injectSample(true)
+        hub.systemStats.injectSample(true)
+        defer { hub.todayEvents = saved; hub.deviceBatteries.injectSample(false); hub.systemStats.injectSample(false) }
         let notch = island.geometry.notchRect.width
         let pairs: [(SimpleWidget, SimpleWidget)] = [(.calendar, .agents), (.timer, .battery), (.system, .calendar)]
         func save(_ view: some View, _ name: String) {
@@ -829,13 +839,16 @@ final class DebugBridge {
             .map { QuickControlState(control: $0, isOn: false) }
         let stats = SystemStatsService()
         stats.injectSample(true)
+        let batteries = DeviceBatteryService()
+        batteries.injectSample(true)
         for (index, scenario) in scenarios.enumerated() {
             let tab = NowTabView(activities: [.nowPlaying(track)], showCalendarConnect: false, showTimerPresets: false,
                                  actions: NowTabActions(send: { _ in }, openApp: { _ in }, startTimer: { _ in }, cancelTimer: {}, join: { _ in },
                                                         openCalendar: {}, connectCalendar: {}, dismissCalendarConnect: {},
                                                         interacted: {}),
                                  controller: island, privacyUsage: scenario.0, canMutePrivacy: true,
-                                 quickControlStates: controls, agentSessions: scenario.1, systemStats: stats)
+                                 quickControlStates: controls, agentSessions: scenario.1, systemStats: stats,
+                                 deviceBatteries: batteries)
                 .frame(width: 436)
                 .fixedSize(horizontal: false, vertical: true)
             let measure = ImageRenderer(content: tab)

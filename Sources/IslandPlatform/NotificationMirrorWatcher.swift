@@ -15,6 +15,15 @@ public final class NotificationMirrorWatcher {
 
     /// Settings → apps to repeat (empty = all).
     public var apps: [String] = []
+    /// Settings → close the macOS banner once the island has it (it stays in Notification Center). Never for calls.
+    public var hidesBanners = false
+    /// Debug: banners closed since launch, and the action names the last one offered (names only, no content).
+    public private(set) var closedCount = 0
+    public private(set) var lastBannerActions: [String] = []
+    public private(set) var lastCloseMicroseconds = 0
+    /// Debug: why the last close was skipped (no content).
+    public private(set) var lastCloseSkip = ""
+    public private(set) var lastChildError = 0
 
     private let isTrusted: () -> Bool
     private let notificationCenterPID: () -> pid_t?
@@ -28,6 +37,11 @@ public final class NotificationMirrorWatcher {
     private var retryUntil: [String: TimeInterval] = [:]
     /// The live banner elements, so the island's buttons can press the real ones.
     private var elements: [String: AXUIElement] = [:]
+    /// Each live item's subrole: only temporary banners are ever closed, never alerts (calls, alarms) that wait for
+    /// an answer (Codex review r2 #1).
+    private var subroles: [String: String] = [:]
+    /// One close at a time, so a burst of banners can't stack Accessibility calls on the UI thread (r2 #5).
+    private var closeQueue: Task<Void, Never>?
     private var seeded = false
     public private(set) var lastScanMicroseconds = 0
     public private(set) var lastFound = 0
@@ -99,6 +113,71 @@ public final class NotificationMirrorWatcher {
         return false
     }
 
+    /// Closes the macOS banner of a notification the island is showing (Settings → Hide the macOS banner).
+    /// Only with positive evidence that it's safe (Codex review r1 #1, r2 #1): the item is a temporary banner (calls
+    /// and alarms are persistent alerts), every Accessibility read succeeds, and two reads 0.6 s apart show no
+    /// Accept, Answer or Decline. `isShown` must still be true when it closes, so a notification hidden behind the
+    /// drop grid or gone from the island keeps its banner (r2 #2). macOS keeps it in Notification Center.
+    public func closeBannerWhenSafe(_ note: MirroredNotification, isShown: @escaping @MainActor () -> Bool) {
+        guard hidesBanners, !note.isCall else { lastCloseSkip = "call or off"; return }
+        guard elements[note.id] != nil else { lastCloseSkip = "no element"; return }
+        lastCloseSkip = "waiting"
+        let previous = closeQueue
+        closeQueue = Task { @MainActor [weak self] in
+            await previous?.value
+            for _ in 0..<2 {
+                try? await Task.sleep(for: .milliseconds(600))
+                guard let self else { return }
+                guard self.hidesBanners, self.isRunning else { self.lastCloseSkip = "off"; return }
+                guard isShown() else { self.lastCloseSkip = "not shown"; return }
+                guard let element = self.elements[note.id] else { self.lastCloseSkip = "gone"; return }
+                guard self.bannerLooksSafe(element, id: note.id) else { return }
+            }
+            guard let self, let element = self.elements[note.id], isShown() else { return }
+            let started = DispatchTime.now().uptimeNanoseconds
+            if let close = self.actionNames(element).first(where: { MirroredNotificationParser.isClose($0) }),
+               AXUIElementPerformAction(element, close as CFString) == .success {
+                self.closedCount += 1
+            }
+            self.lastCloseMicroseconds = Int((DispatchTime.now().uptimeNanoseconds - started) / 1000)
+        }
+    }
+
+    /// Debug: whether the island said it showed the last notification.
+    public func noteIslandAnswer(_ shown: Bool) { if !shown { lastCloseSkip = "island didn't show it" } }
+
+    private func bannerLooksSafe(_ element: AXUIElement, id: String) -> Bool {
+        guard subroles[id]?.hasPrefix("AXNotificationCenterBanner") == true else { lastCloseSkip = "not a banner"; return false }
+        AXUIElementSetMessagingTimeout(element, 0.25)
+        var raw: CFArray?
+        guard AXUIElementCopyActionNames(element, &raw) == .success, let names = raw as? [String] else {
+            lastCloseSkip = "actions unreadable"; return false
+        }
+        lastBannerActions = names.map(MirroredNotificationParser.actionName)
+        guard let buttons = strictDescendants(of: element, role: kAXButtonRole as String, depth: 6) else {
+            lastCloseSkip = "children unreadable"; return false
+        }
+        lastCloseSkip = ""
+        let labels = names + buttons.compactMap { label(of: $0) }
+        return !labels.contains { MirroredNotificationParser.isAccept($0) || MirroredNotificationParser.isDecline($0) }
+    }
+
+    /// Like `descendants`, but nil if any read fails, so a timed-out read never counts as "no buttons".
+    private func strictDescendants(of element: AXUIElement, role: String, depth: Int) -> [AXUIElement]? {
+        guard depth > 0 else { return [] }
+        var value: AnyObject?
+        let result = AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &value)
+        if result == .noValue || result == .attributeUnsupported { return [] }
+        guard result == .success else { lastChildError = Int(result.rawValue); return nil }
+        var out: [AXUIElement] = []
+        for child in (value as? [AXUIElement]) ?? [] {
+            if (attribute(child, kAXRoleAttribute) as? String) == role { out.append(child) }
+            guard let more = strictDescendants(of: child, role: role, depth: depth - 1) else { return nil }
+            out += more
+        }
+        return out
+    }
+
     private func activateApp(_ note: MirroredNotification) {
         let app = NSWorkspace.shared.runningApplications.first {
             note.matchesSource(name: $0.localizedName, bundleIdentifier: $0.bundleIdentifier)
@@ -147,6 +226,7 @@ public final class NotificationMirrorWatcher {
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.25)
         var found: [(String, AXUIElement)] = []
+        subroles.removeAll(keepingCapacity: true)
         for window in (attribute(app, kAXWindowsAttribute) as? [AXUIElement]) ?? [] {
             // Banners live in an AXSystemDialog window too (macOS 26), so windows aren't skipped by subrole; only the
             // open panel's history list is (see collect).
@@ -207,8 +287,10 @@ public final class NotificationMirrorWatcher {
         let subrole = attribute(element, kAXSubroleAttribute) as? String
         // The open Notification Center panel lists old notifications: those aren't new arrivals.
         if MirroredNotificationParser.isHistoryList(subrole: subrole, identifier: id) { return }
-        if MirroredNotificationParser.isNotificationSubrole(subrole) {
-            found.append((id ?? fallbackID(element), element))
+        if MirroredNotificationParser.isNotificationSubrole(subrole), let subrole {
+            let key = id ?? fallbackID(element)
+            found.append((key, element))
+            subroles[key] = subrole
             return
         }
         for child in (attribute(element, kAXChildrenAttribute) as? [AXUIElement]) ?? [] {
