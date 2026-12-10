@@ -732,7 +732,30 @@ final class IslandController: TrayHost {
         send(.transient(event))
     }
 
+    /// External pill only: menu bar icons reach under it (set by the app delegate from ExternalMenuBar). While idle it
+    /// then fades out and lets the pointer through, so those icons stay visible and clickable (0.8.1, user request:
+    /// it stays in the bar and must not hide icons). Activities, pop-ups and ⌥⌘N still bring it back.
+    var pillCrowded = false { didSet { if pillCrowded != oldValue { applyYield() } } }
+    var yieldsToIcons: Bool { geometry.isFloating && pillCrowded && presentation == .idle }
+
+    private func applyYield() {
+        let alpha: CGFloat = yieldsToIcons ? 0 : 1
+        guard panel.alphaValue != alpha else { return }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = reduceMotion ? 0 : 0.2
+            panel.animator().alphaValue = alpha
+        }
+        updateMouseHandling()
+    }
+
     func send(_ input: IslandInput) {
+        defer { if geometry.isFloating { applyYield() } }
+        if yieldsToIcons {
+            switch input {
+            case .pointerMoved, .click, .scroll, .fileDragApproached: return   // the icons underneath get these
+            default: break
+            }
+        }
         if tourHold {
             switch input {
             case .escape: onTourEscape?(); return
@@ -884,7 +907,7 @@ final class IslandController: TrayHost {
 
     /// Clicks pass through everywhere except the island itself.
     func updateMouseHandling(at point: CGPoint? = nil) {
-        let ignore = isMeasuringAnimation || shelfDropArmed || !isOnIsland(point ?? NSEvent.mouseLocation)
+        let ignore = isMeasuringAnimation || shelfDropArmed || yieldsToIcons || !isOnIsland(point ?? NSEvent.mouseLocation)
         if panel.ignoresMouseEvents != ignore { panel.ignoresMouseEvents = ignore }
     }
 

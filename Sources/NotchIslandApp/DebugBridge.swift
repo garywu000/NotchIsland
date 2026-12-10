@@ -319,7 +319,7 @@ final class DebugBridge {
             view.cacheDisplay(in: view.bounds, to: rep)
             let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("NotchIsland")
             try? rep.representation(using: .png, properties: [:])?.write(to: dir.appendingPathComponent("render-pill.png"))
-            UserDefaults.standard.set("panel=\(pill.panel.frame) pill=\(pill.geometry.notchRect) style=\(pill.machine.compactStyle) presentation=\(pill.presentation)", forKey: "LastPillRender")
+            UserDefaults.standard.set("panel=\(pill.panel.frame) pill=\(pill.geometry.notchRect) style=\(pill.machine.compactStyle) presentation=\(pill.presentation) crowded=\(pill.pillCrowded) alpha=\(pill.panel.alphaValue) ignoresMouse=\(pill.panel.ignoresMouseEvents)", forKey: "LastPillRender")
         case "render-external":   // the external display pill in a mock menu bar: render-external.png
             renderExternalPill()
         case "render-accent":   // volume and brightness with the current accent: render-accent-<n>.png

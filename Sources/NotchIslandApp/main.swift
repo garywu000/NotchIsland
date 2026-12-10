@@ -170,9 +170,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: Room for the external display pill
 
-    /// Displays whose crowded bar was already handled since they connected: tucked once, or told once how to set up
-    /// the divider. If the user then shows the tucked icons again, that choice stands until the display reconnects.
-    private var pillCrowdHandled: Set<CGDirectDisplayID> = []
     private let pillScanner = MenuBarScanner()
     private var pillRoomTask: Task<Void, Never>?
     private var pillRoomTimer: Timer?
@@ -181,7 +178,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// while a pill is shown, because icons can appear without any notification.
     private func refreshPillRoomSoon() {
         let pills = hub.islands.filter(\.geometry.isFloating)
-        pillCrowdHandled.formIntersection(pills.map(\.displayID))   // a reconnected display starts fresh
         if pills.isEmpty {
             pillRoomTimer?.invalidate(); pillRoomTimer = nil
             pillRoomTask?.cancel(); pillRoomTask = nil
@@ -212,18 +208,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    /// Icons reaching the pill are tucked away with the Menu Bar divider (user's choice), once per connection.
+    /// Icons under the pill: it steps aside while idle (the divider can't push icons off an external bar).
     private func applyPillRoom(_ fits: [CGDirectDisplayID: Bool]) {
-        for (id, fit) in fits where !fit && !pillCrowdHandled.contains(id) {
-            guard let pill = hub.islands.first(where: { $0.displayID == id && $0.geometry.isFloating }),
-                  let tray = hub.notchedIsland?.tray, !tray.tucking else { continue }
-            pillCrowdHandled.insert(id)
-            if tray.dividerPlaced {
-                tray.setTucking(true)
-                pill.showTransient(.notice(title: "Tucked extra menu bar icons into the island", symbol: "menubar.arrow.up.rectangle"))
-            } else {
-                pill.showTransient(.notice(title: "Menu bar is full: place the divider in the Menu Bar tab", symbol: "menubar.rectangle"))
-            }
+        for (id, fit) in fits {
+            hub.islands.first { $0.displayID == id && $0.geometry.isFloating }?.pillCrowded = !fit
         }
     }
 
