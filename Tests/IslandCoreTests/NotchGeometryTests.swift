@@ -63,5 +63,5 @@ private let right14 = CGRect(x: 848.5, y: 950, width: 663.5, height: 32)
         #expect(shape.bottomRadius > 0)
         #expect(screen.contains(shape.frame))
     }
-    #expect(geometry.tabs == [.now, .clipboard, .shelf])
+    #expect(geometry.tabs == [.now, .clipboard, .shelf, .menuBar])   // 0.8.1: the pill has the Menu Bar tab
 }

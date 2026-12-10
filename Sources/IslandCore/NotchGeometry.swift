@@ -14,26 +14,24 @@ public struct NotchGeometry: Equatable, Sendable {
     public let menuBarHeight: CGFloat
 
     public let isFloating: Bool
-    /// A floating pill inside the menu bar (true) or just below it, when the bar's icons or menus would reach it.
-    public let isInMenuBar: Bool
 
-    /// A rounded pill centred on a display without a camera housing. In the menu bar (0.8.1) it sits 1 pt in from
-    /// the bar's top and bottom edges, sized to the bar's real height (`menuBarInset`); when the bar is too crowded
-    /// it floats 6 pt below the bar instead (the 0.8.0 place), so it never covers an icon. It opens downward.
-    public init(floatingOn screen: CGRect, menuBarInset: CGFloat, inMenuBar: Bool = true) {
+    /// A rounded pill centred in the menu bar of a display without a camera housing (0.8.1; it used to float below
+    /// the bar), 1 pt in from the bar's edges and sized to its real height (`menuBarInset`). It opens downward, as the
+    /// island does from the notch. It always stays in the bar (user: below it, it gets in the way of windows);
+    /// icons that would reach it are tucked into the Menu Bar tab instead (see ExternalMenuBar).
+    public init(floatingOn screen: CGRect, menuBarInset: CGFloat) {
         screenFrame = screen
         isFloating = true
-        isInMenuBar = inMenuBar
-        menuBarHeight = inMenuBar ? max(18, menuBarInset - 2) : 28
+        menuBarHeight = max(18, menuBarInset - 2)
         let width = min(96, screen.width)
-        let top = inMenuBar ? screen.maxY - 1 : screen.maxY - menuBarInset - 6
-        notchRect = CGRect(x: screen.midX - width / 2, y: top - menuBarHeight,
+        notchRect = CGRect(x: screen.midX - width / 2, y: screen.maxY - 1 - menuBarHeight,
                            width: width, height: menuBarHeight)
         leftAuxRect = .zero
         rightAuxRect = .zero
     }
 
-    public var tabs: [ExpandedTab] { isFloating ? [.now, .clipboard, .shelf] : ExpandedTab.visibleTabs }
+    /// The pill has the Menu Bar tab too (0.8.1), so icons tucked to make room for it stay one click away.
+    public var tabs: [ExpandedTab] { ExpandedTab.visibleTabs }
 
     /// Returns nil when the screen has no notch (no auxiliary areas, or no gap between them).
     public init?(screenFrame: CGRect, leftAuxRect: CGRect?, rightAuxRect: CGRect?, safeAreaTop: CGFloat) {
@@ -41,7 +39,6 @@ public struct NotchGeometry: Equatable, Sendable {
         let gap = right.minX - left.maxX
         guard gap > 0 else { return nil }
         isFloating = false
-        isInMenuBar = false
         self.screenFrame = screenFrame
         self.leftAuxRect = left
         self.rightAuxRect = right

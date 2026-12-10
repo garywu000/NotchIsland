@@ -144,8 +144,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             } else if settings.value.externalPillEnabled, CGDisplayIsBuiltin(id) == 0 {
                 // The bar's real height on this display; the status bar thickness when it's hidden (auto-hide).
                 let bar = screen.frame.maxY - screen.visibleFrame.maxY
-                geometry = NotchGeometry(floatingOn: screen.frame, menuBarInset: bar > 0 ? bar : NSStatusBar.system.thickness,
-                                         inMenuBar: pillInBar[id] ?? true)
+                geometry = NotchGeometry(floatingOn: screen.frame, menuBarInset: bar > 0 ? bar : NSStatusBar.system.thickness)
             } else { continue }
 
             if let old = previous.first(where: { $0.displayID == id && $0.geometry == geometry }) {
@@ -171,8 +170,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: Room for the external display pill
 
-    /// Per external display: whether the pill fits inside its menu bar (else it floats just below).
-    private var pillInBar: [CGDirectDisplayID: Bool] = [:]
+    /// Displays whose crowded bar was already handled since they connected: tucked once, or told once how to set up
+    /// the divider. If the user then shows the tucked icons again, that choice stands until the display reconnects.
+    private var pillCrowdHandled: Set<CGDirectDisplayID> = []
     private let pillScanner = MenuBarScanner()
     private var pillRoomTask: Task<Void, Never>?
     private var pillRoomTimer: Timer?
@@ -181,6 +181,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// while a pill is shown, because icons can appear without any notification.
     private func refreshPillRoomSoon() {
         let pills = hub.islands.filter(\.geometry.isFloating)
+        pillCrowdHandled.formIntersection(pills.map(\.displayID))   // a reconnected display starts fresh
         if pills.isEmpty {
             pillRoomTimer?.invalidate(); pillRoomTimer = nil
             pillRoomTask?.cancel(); pillRoomTask = nil
@@ -211,15 +212,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    /// Icons reaching the pill are tucked away with the Menu Bar divider (user's choice), once per connection.
     private func applyPillRoom(_ fits: [CGDirectDisplayID: Bool]) {
-        var changed = false
-        for (id, inBar) in fits where (pillInBar[id] ?? true) != inBar {
-            // Never rebuild an island the user has open; the next measurement applies it.
-            if hub.islands.first(where: { $0.displayID == id })?.presentation.isExpanded == true { continue }
-            pillInBar[id] = inBar
-            changed = true
+        for (id, fit) in fits where !fit && !pillCrowdHandled.contains(id) {
+            guard let pill = hub.islands.first(where: { $0.displayID == id && $0.geometry.isFloating }),
+                  let tray = hub.notchedIsland?.tray, !tray.tucking else { continue }
+            pillCrowdHandled.insert(id)
+            if tray.dividerPlaced {
+                tray.setTucking(true)
+                pill.showTransient(.notice(title: "Tucked extra menu bar icons into the island", symbol: "menubar.arrow.up.rectangle"))
+            } else {
+                pill.showTransient(.notice(title: "Menu bar is full: place the divider in the Menu Bar tab", symbol: "menubar.rectangle"))
+            }
         }
-        if changed { syncWithDisplays() }
     }
 
     private weak var debugIsland: IslandController?

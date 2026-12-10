@@ -299,6 +299,7 @@ final class DebugBridge {
         case "menubar-frames":   // positions only, no app names: LastMenuBarFrames
             let pill = island.hub.islands.first { $0.geometry.isFloating }?.geometry
             let g = pill ?? NotchGeometry(floatingOn: NSScreen.screens[0].frame, menuBarInset: 24)
+            let tucking = island.hub.notchedIsland?.tray.tucking
             Task.detached {
                 let scanner = MenuBarScanner()
                 let snap = await scanner.scan(geometry: g)
@@ -306,7 +307,7 @@ final class DebugBridge {
                 let frames = await MainActor.run { NSScreen.screens.map(\.frame) }
                 let status = snap.flatMap { ExternalMenuBar.statusItemsMinX($0.items, target: g.screenFrame, screens: frames) }
                 let menus = ExternalMenuBar.menusMaxX(snap?.appMenusMaxX, target: g.screenFrame, screens: frames)
-                let room = "estimate: statusMinX=\(status.map { Int($0) } ?? -1) menusMaxX=\(menus.map { Int($0) } ?? -1) mid=\(Int(g.screenFrame.midX)) fits=\(ExternalMenuBar.fitsInBar(statusMinX: status, menusMaxX: menus, screen: g.screenFrame)) inBar=\(g.isInMenuBar); "
+                let room = "estimate: statusMinX=\(status.map { Int($0) } ?? -1) menusMaxX=\(menus.map { Int($0) } ?? -1) mid=\(Int(g.screenFrame.midX)) fits=\(ExternalMenuBar.fitsInBar(statusMinX: status, menusMaxX: menus, screen: g.screenFrame)) tucking=\(String(describing: tucking)); "
                 let items = (snap?.items ?? []).map { "\(Int($0.frame.minX))..\(Int($0.frame.maxX))@y\(Int($0.frame.minY))" }.sorted()
                 let text = "screens=\(screens) pill=\(pill.map { "\(Int($0.notchRect.minX))..\(Int($0.notchRect.maxX)) y\(Int($0.notchRect.minY))..\(Int($0.notchRect.maxY))" } ?? "none") menusMaxX=\(String(describing: snap?.appMenusMaxX)) complete=\(String(describing: snap?.isComplete)) items=\(items)"
                 UserDefaults.standard.set(room + text, forKey: "LastMenuBarFrames")

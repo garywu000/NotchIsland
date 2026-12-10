@@ -52,7 +52,7 @@ struct SimpleLayoutSettingsTests {
     #expect(island.standardTabs == [.now, .menuBar])
 
     let floating = NotchGeometry(floatingOn: CGRect(x: 0, y: 0, width: 1200, height: 800), menuBarInset: 24)
-    #expect(IslandStateMachine(geometry: floating, config: settings.interaction).standardTabs == [.now])
+    #expect(IslandStateMachine(geometry: floating, config: settings.interaction).standardTabs == [.now, .menuBar])   // 0.8.1
     settings.resetLayout()
     #expect(!settings.simpleLayout && settings.simpleTopWidget == .calendar && settings.simpleBottomWidget == .agents)
     #expect(settings.hiddenStandardTabs.isEmpty)

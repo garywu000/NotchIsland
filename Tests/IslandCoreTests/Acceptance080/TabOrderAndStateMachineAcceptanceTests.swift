@@ -158,10 +158,10 @@ struct TabOrderAndStateMachineAcceptanceTests {
         let machine = IslandStateMachine(geometry: try milestoneGeometry(), config: settings.interaction)
         #expect(machine.standardTabs == [.now, .menuBar, .shelf])
 
-        // Floating geometry omits .menuBar even when listed in tabOrder
+        // 0.8.1 contract change: the floating pill has the Menu Bar tab too, in the same custom order
         let floating = NotchGeometry(floatingOn: CGRect(x: 0, y: 0, width: 1440, height: 900), menuBarInset: 24)
         let floatingMachine = IslandStateMachine(geometry: floating, config: settings.interaction)
-        #expect(floatingMachine.standardTabs == [.now, .shelf])
+        #expect(floatingMachine.standardTabs == [.now, .menuBar, .shelf])
     }
 
     @Test func horizontalTabSwipesFollowCustomTabOrderAndClampAtEnds() throws {

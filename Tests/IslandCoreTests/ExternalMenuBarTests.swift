@@ -41,15 +41,11 @@ private let crowded: [MenuBarItemFrame] = {
     #expect(ExternalMenuBar.fitsInBar(statusMinX: nil, menusMaxX: nil, screen: external))   // no Accessibility: stays in the bar
 }
 
-@Test func pillBelowTheBarIsTheOldPlaceAndStaysCentred() {
-    let inBar = NotchGeometry(floatingOn: external, menuBarInset: 30)
-    let below = NotchGeometry(floatingOn: external, menuBarInset: 30, inMenuBar: false)
-    #expect(inBar.notchRect == CGRect(x: external.midX - 48, y: external.maxY - 29, width: 96, height: 28))
-    #expect(below.notchRect == CGRect(x: external.midX - 48, y: external.maxY - 30 - 6 - 28, width: 96, height: 28))
-    #expect(inBar != below)   // a change rebuilds the island
-    for g in [inBar, below] {
-        let compact = IslandLayout.spec(for: .compact, geometry: g, compactStyle: .wings(leading: 50, trailing: 50))
-        #expect(compact.frame.midX == external.midX)   // symmetric about the display's centre
-        #expect(compact.frame.width == 2 * ExternalMenuBar.compactHalfWidth)
-    }
+@Test func pillStaysCentredInTheBarAndHasTheMenuBarTab() {
+    let g = NotchGeometry(floatingOn: external, menuBarInset: 30)
+    #expect(g.notchRect == CGRect(x: external.midX - 48, y: external.maxY - 29, width: 96, height: 28))
+    let compact = IslandLayout.spec(for: .compact, geometry: g, compactStyle: .wings(leading: 50, trailing: 50))
+    #expect(compact.frame.midX == external.midX)   // symmetric about the display's centre
+    #expect(compact.frame.width == 2 * ExternalMenuBar.compactHalfWidth)
+    #expect(g.tabs.contains(.menuBar))   // tucked icons stay reachable from the external display
 }
