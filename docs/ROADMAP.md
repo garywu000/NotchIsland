@@ -29,6 +29,7 @@ Agreed plan (December 2026). 0.6.0 is the next feature release; 1.0.0 follows on
 - Done: accent colors for highlights and progress, never the black island itself. White (the original look), Blue, Purple, Pink, Orange, Yellow, Green and Teal, plus four that follow something: Match Wallpaper, Match Music (album art), macOS Accent and Custom. Used for the selected tab, volume and brightness bars, CPU/memory/battery rings, selection outlines and the music progress bar. Camera and microphone dots, low battery and the timer keep their own colors. Match Wallpaper reads a 48 px thumbnail off the main thread, only while chosen, and again only when the file or Space changes.
 - Done: performance pass. A Settings click no longer touches the disk (about 100× less work), quick controls are read once after the island finishes opening, and background polls are slower and coalesced.
 - System fonts, existing spacing and motion; nothing that breaks the iPhone-like feel.
+- 0.8.1 (user request): the external display pill sits inside the menu bar, centred, instead of floating below it. Same black pill, sized to the bar (22 pt on a 24 pt bar), opening downward like the notch.
 
 ## 0.9.x: Release candidates
 Feature freeze. Only fixes, performance and polish, shipped to friends as 0.9.x until a full week passes with nothing new found.

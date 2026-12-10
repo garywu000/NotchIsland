@@ -15,13 +15,15 @@ public struct NotchGeometry: Equatable, Sendable {
 
     public let isFloating: Bool
 
-    /// A separate, rounded island below the menu bar of a display without a camera housing.
+    /// A rounded pill in the middle of the menu bar of a display without a camera housing, 1 pt in from the
+    /// bar's top and bottom edges (0.8.1; it used to float 6 pt below the bar). It opens downward from there,
+    /// as the island does from the notch. `menuBarInset` is the bar's real height on that display.
     public init(floatingOn screen: CGRect, menuBarInset: CGFloat) {
         screenFrame = screen
         isFloating = true
-        menuBarHeight = 28
+        menuBarHeight = max(18, menuBarInset - 2)
         let width = min(96, screen.width)
-        notchRect = CGRect(x: screen.midX - width / 2, y: screen.maxY - menuBarInset - 6 - menuBarHeight,
+        notchRect = CGRect(x: screen.midX - width / 2, y: screen.maxY - 1 - menuBarHeight,
                            width: width, height: menuBarHeight)
         leftAuxRect = .zero
         rightAuxRect = .zero

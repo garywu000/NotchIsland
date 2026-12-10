@@ -135,7 +135,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if let notch = NotchGeometry(screen: screen) {
                 geometry = notch
             } else if settings.value.externalPillEnabled, CGDisplayIsBuiltin(id) == 0 {
-                geometry = NotchGeometry(floatingOn: screen.frame, menuBarInset: NSStatusBar.system.thickness)
+                // The bar's real height on this display; the status bar thickness when it's hidden (auto-hide).
+                let bar = screen.frame.maxY - screen.visibleFrame.maxY
+                geometry = NotchGeometry(floatingOn: screen.frame, menuBarInset: bar > 0 ? bar : NSStatusBar.system.thickness)
             } else { continue }
 
             if let old = previous.first(where: { $0.displayID == id && $0.geometry == geometry }) {
