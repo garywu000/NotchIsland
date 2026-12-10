@@ -296,6 +296,29 @@ final class DebugBridge {
             renderTour()
         case "render-settings":   // off-screen: ~/Library/Caches/NotchIsland/render-settings-<section>.png (render-settings:popups)
             renderSettings(section: SettingsSection(rawValue: parts.dropFirst().first ?? "") ?? .layout)
+        case "menubar-frames":   // positions only, no app names: LastMenuBarFrames
+            let pill = island.hub.islands.first { $0.geometry.isFloating }?.geometry
+            let g = pill ?? NotchGeometry(floatingOn: NSScreen.screens[0].frame, menuBarInset: 24)
+            Task.detached {
+                let scanner = MenuBarScanner()
+                let snap = await scanner.scan(geometry: g)
+                let screens = await MainActor.run { NSScreen.screens.map { "\(Int($0.frame.minX))..\(Int($0.frame.maxX)) y\(Int($0.frame.minY))..\(Int($0.frame.maxY)) vis\(Int($0.visibleFrame.maxY))" } }
+                let frames = await MainActor.run { NSScreen.screens.map(\.frame) }
+                let status = snap.flatMap { ExternalMenuBar.statusItemsMinX($0.items, target: g.screenFrame, screens: frames) }
+                let menus = ExternalMenuBar.menusMaxX(snap?.appMenusMaxX, target: g.screenFrame, screens: frames)
+                let room = "estimate: statusMinX=\(status.map { Int($0) } ?? -1) menusMaxX=\(menus.map { Int($0) } ?? -1) mid=\(Int(g.screenFrame.midX)) fits=\(ExternalMenuBar.fitsInBar(statusMinX: status, menusMaxX: menus, screen: g.screenFrame)) inBar=\(g.isInMenuBar); "
+                let items = (snap?.items ?? []).map { "\(Int($0.frame.minX))..\(Int($0.frame.maxX))@y\(Int($0.frame.minY))" }.sorted()
+                let text = "screens=\(screens) pill=\(pill.map { "\(Int($0.notchRect.minX))..\(Int($0.notchRect.maxX)) y\(Int($0.notchRect.minY))..\(Int($0.notchRect.maxY))" } ?? "none") menusMaxX=\(String(describing: snap?.appMenusMaxX)) complete=\(String(describing: snap?.isComplete)) items=\(items)"
+                UserDefaults.standard.set(room + text, forKey: "LastMenuBarFrames")
+            }
+        case "render-pill":   // the live external pill's own view, drawn off-screen (no screen capture): render-pill.png
+            guard let pill = island.hub.islands.first(where: { $0.geometry.isFloating }),
+                  let view = pill.panel.contentView,
+                  let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+            view.cacheDisplay(in: view.bounds, to: rep)
+            let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("NotchIsland")
+            try? rep.representation(using: .png, properties: [:])?.write(to: dir.appendingPathComponent("render-pill.png"))
+            UserDefaults.standard.set("panel=\(pill.panel.frame) pill=\(pill.geometry.notchRect) style=\(pill.machine.compactStyle) presentation=\(pill.presentation)", forKey: "LastPillRender")
         case "render-external":   // the external display pill in a mock menu bar: render-external.png
             renderExternalPill()
         case "render-accent":   // volume and brightness with the current accent: render-accent-<n>.png

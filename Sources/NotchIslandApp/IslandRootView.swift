@@ -93,6 +93,7 @@ struct IslandRootView: View {
                 .animation(controller.motion.horizontal, value: offsetX)
                 .environment(\.colorScheme, .dark)
                 .environment(\.islandAccent, IslandAccentStyle(rgb: hub.accentRGB))
+                .environment(\.symmetricWings, geometry.isFloating)
                 .accessibilityElement(children: .contain)
                 .accessibilityLabel("Notch Island")
         }

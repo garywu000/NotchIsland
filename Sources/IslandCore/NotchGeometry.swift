@@ -14,16 +14,20 @@ public struct NotchGeometry: Equatable, Sendable {
     public let menuBarHeight: CGFloat
 
     public let isFloating: Bool
+    /// A floating pill inside the menu bar (true) or just below it, when the bar's icons or menus would reach it.
+    public let isInMenuBar: Bool
 
-    /// A rounded pill in the middle of the menu bar of a display without a camera housing, 1 pt in from the
-    /// bar's top and bottom edges (0.8.1; it used to float 6 pt below the bar). It opens downward from there,
-    /// as the island does from the notch. `menuBarInset` is the bar's real height on that display.
-    public init(floatingOn screen: CGRect, menuBarInset: CGFloat) {
+    /// A rounded pill centred on a display without a camera housing. In the menu bar (0.8.1) it sits 1 pt in from
+    /// the bar's top and bottom edges, sized to the bar's real height (`menuBarInset`); when the bar is too crowded
+    /// it floats 6 pt below the bar instead (the 0.8.0 place), so it never covers an icon. It opens downward.
+    public init(floatingOn screen: CGRect, menuBarInset: CGFloat, inMenuBar: Bool = true) {
         screenFrame = screen
         isFloating = true
-        menuBarHeight = max(18, menuBarInset - 2)
+        isInMenuBar = inMenuBar
+        menuBarHeight = inMenuBar ? max(18, menuBarInset - 2) : 28
         let width = min(96, screen.width)
-        notchRect = CGRect(x: screen.midX - width / 2, y: screen.maxY - 1 - menuBarHeight,
+        let top = inMenuBar ? screen.maxY - 1 : screen.maxY - menuBarInset - 6
+        notchRect = CGRect(x: screen.midX - width / 2, y: top - menuBarHeight,
                            width: width, height: menuBarHeight)
         leftAuxRect = .zero
         rightAuxRect = .zero
@@ -37,6 +41,7 @@ public struct NotchGeometry: Equatable, Sendable {
         let gap = right.minX - left.maxX
         guard gap > 0 else { return nil }
         isFloating = false
+        isInMenuBar = false
         self.screenFrame = screenFrame
         self.leftAuxRect = left
         self.rightAuxRect = right
