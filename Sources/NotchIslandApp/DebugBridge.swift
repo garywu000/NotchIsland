@@ -296,6 +296,32 @@ final class DebugBridge {
             renderTour()
         case "render-settings":   // off-screen: ~/Library/Caches/NotchIsland/render-settings-<section>.png (render-settings:popups)
             renderSettings(section: SettingsSection(rawValue: parts.dropFirst().first ?? "") ?? .layout)
+        case "menubar-frames":   // positions only, no app names: LastMenuBarFrames
+            let pill = island.hub.islands.first { $0.geometry.isFloating }?.geometry
+            let g = pill ?? NotchGeometry(floatingOn: NSScreen.screens[0].frame, menuBarInset: 24)
+            let tucking = island.hub.notchedIsland?.tray.tucking
+            Task.detached {
+                let scanner = MenuBarScanner()
+                let snap = await scanner.scan(geometry: g)
+                let screens = await MainActor.run { NSScreen.screens.map { "\(Int($0.frame.minX))..\(Int($0.frame.maxX)) y\(Int($0.frame.minY))..\(Int($0.frame.maxY)) vis\(Int($0.visibleFrame.maxY))" } }
+                let frames = await MainActor.run { NSScreen.screens.map(\.frame) }
+                let status = snap.flatMap { ExternalMenuBar.statusItemsMinX($0.items, target: g.screenFrame, screens: frames) }
+                let menus = ExternalMenuBar.menusMaxX(snap?.appMenusMaxX, target: g.screenFrame, screens: frames)
+                let room = "estimate: statusMinX=\(status.map { Int($0) } ?? -1) menusMaxX=\(menus.map { Int($0) } ?? -1) mid=\(Int(g.screenFrame.midX)) fits=\(ExternalMenuBar.fitsInBar(statusMinX: status, menusMaxX: menus, screen: g.screenFrame)) tucking=\(String(describing: tucking)); "
+                let items = (snap?.items ?? []).map { "\(Int($0.frame.minX))..\(Int($0.frame.maxX))@y\(Int($0.frame.minY))" }.sorted()
+                let text = "screens=\(screens) pill=\(pill.map { "\(Int($0.notchRect.minX))..\(Int($0.notchRect.maxX)) y\(Int($0.notchRect.minY))..\(Int($0.notchRect.maxY))" } ?? "none") menusMaxX=\(String(describing: snap?.appMenusMaxX)) complete=\(String(describing: snap?.isComplete)) items=\(items)"
+                UserDefaults.standard.set(room + text, forKey: "LastMenuBarFrames")
+            }
+        case "render-pill":   // the live external pill's own view, drawn off-screen (no screen capture): render-pill.png
+            guard let pill = island.hub.islands.first(where: { $0.geometry.isFloating }),
+                  let view = pill.panel.contentView,
+                  let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+            view.cacheDisplay(in: view.bounds, to: rep)
+            let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("NotchIsland")
+            try? rep.representation(using: .png, properties: [:])?.write(to: dir.appendingPathComponent("render-pill.png"))
+            UserDefaults.standard.set("panel=\(pill.panel.frame) pill=\(pill.geometry.notchRect) style=\(pill.machine.compactStyle) presentation=\(pill.presentation) crowded=\(pill.pillCrowded) alpha=\(pill.panel.alphaValue) ignoresMouse=\(pill.panel.ignoresMouseEvents)", forKey: "LastPillRender")
+        case "render-external":   // the external display pill in a mock menu bar: render-external.png
+            renderExternalPill()
         case "render-accent":   // volume and brightness with the current accent: render-accent-<n>.png
             renderAlerts(prefix: "render-accent", only: [("volume", .volume(level: 0.62, muted: false)), ("brightness", .brightness(level: 0.4))])
         case "render-alerts":   // off-screen: ~/Library/Caches/NotchIsland/render-alerts-<n>.png
@@ -446,6 +472,41 @@ final class DebugBridge {
             os_signpost(.end, log: log, name: "Island animation check", signpostID: id, "cycles=%d", count)
             UserDefaults.standard.set(count, forKey: "LastAnimationCheckCycles")
         }
+    }
+
+    /// The floating pill's real layout on a mock 900 pt wide display, light and dark menu bars, idle and compact.
+    private func renderExternalPill() {
+        let screen = CGRect(x: 0, y: 0, width: 900, height: 140)
+        let g = NotchGeometry(floatingOn: screen, menuBarInset: 24)
+        func strip(_ state: IslandPresentation, dark: Bool) -> some View {
+            let spec = IslandLayout.spec(for: state, geometry: g, compactStyle: .wings(leading: 50, trailing: 50))
+            let f = spec.frame
+            return ZStack(alignment: .topLeading) {
+                LinearGradient(colors: dark ? [Color(white: 0.18), Color(white: 0.3)] : [Color(red: 0.55, green: 0.7, blue: 0.85), Color(red: 0.8, green: 0.85, blue: 0.9)],
+                               startPoint: .top, endPoint: .bottom)
+                Rectangle().fill(dark ? Color(white: 0.12).opacity(0.85) : Color.white.opacity(0.7)).frame(height: 24)
+                HStack(spacing: 14) {   // placeholder menus and status items, no real text
+                    ForEach([18, 50, 34, 40, 46], id: \.self) { w in Capsule().fill((dark ? Color.white : Color.black).opacity(0.35)).frame(width: CGFloat(w), height: 7) }
+                    Spacer()
+                    ForEach([16, 16, 30, 70], id: \.self) { w in Capsule().fill((dark ? Color.white : Color.black).opacity(0.35)).frame(width: CGFloat(w), height: 7) }
+                }.padding(.horizontal, 14).frame(height: 24)
+                IslandSilhouette(bottomRadius: spec.bottomRadius, earRadius: spec.earRadius, isFloating: true)
+                    .fill(.black)
+                    .frame(width: f.width, height: f.height)
+                    .offset(x: f.minX - screen.minX, y: screen.maxY - f.maxY)
+            }
+            .frame(width: screen.width, height: 60, alignment: .top).clipped()
+        }
+        let view = VStack(spacing: 10) {
+            strip(.idle, dark: false); strip(.compact, dark: false); strip(.idle, dark: true); strip(.compact, dark: true)
+        }.padding(10).background(Color.gray.opacity(0.2))
+        let renderer = ImageRenderer(content: view)
+        renderer.scale = 2
+        guard let image = renderer.nsImage, let tiff = image.tiffRepresentation,
+              let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) else { return }
+        let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("NotchIsland")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? png.write(to: dir.appendingPathComponent("render-external.png"))
     }
 
     /// A plain window just under the menu bar, so screenshots show the island but none of the user's windows.

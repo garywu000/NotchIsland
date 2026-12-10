@@ -93,6 +93,7 @@ struct IslandRootView: View {
                 .animation(controller.motion.horizontal, value: offsetX)
                 .environment(\.colorScheme, .dark)
                 .environment(\.islandAccent, IslandAccentStyle(rgb: hub.accentRGB))
+                .environment(\.symmetricWings, geometry.isFloating)
                 .accessibilityElement(children: .contain)
                 .accessibilityLabel("Notch Island")
         }
@@ -480,10 +481,19 @@ extension ExpandedView {
             .padding(.horizontal, 22)   // one grid with the header (QA #2)
             .modifier(BoundedScroll(budget: IslandController.expandedContentBudget, regions: controller.scrollRegions))
         } else {
-            if tab == .menuBar {
-                let tray = controller.tray
+            if tab == .menuBar, controller.geometry.isFloating, controller.hub.notchedIsland == nil {
+                // The tray lives with the MacBook's island; with its display off there's nothing to list here.
+                Text("Menu bar icons are listed here while the MacBook's display is on.")
+                    .font(.system(size: 13, weight: .medium)).foregroundStyle(.white.opacity(0.6))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if tab == .menuBar {
+                // One tray for every island: the pill shows the MacBook island's, divider and tucked icons included.
+                let tray = controller.hub.notchedIsland?.tray ?? controller.tray
                 MenuBarTabView(state: tray.state, actions: MenuBarTabActions(
-                    open: { tray.open($0) },
+                    open: { id in
+                        if controller !== controller.hub.notchedIsland { controller.close() }
+                        tray.open(id)
+                    },
                     setTucking: { tray.setTucking($0) },
                     placeDivider: { tray.placeDivider() },
                     openAccessibilitySettings: { tray.openAccessibilitySettings() },

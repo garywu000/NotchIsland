@@ -383,8 +383,8 @@ private func hoverOpen(_ m: inout IslandStateMachine) {
     _ = m.send(.togglePinned)
     _ = m.send(.scroll(dx: -60, dy: 0, phase: .began))
     #expect(m.presentation == .expanded(.pinned, .clipboard))
-    _ = m.send(.selectTab(.menuBar))
-    #expect(m.presentation == .expanded(.pinned, .clipboard))
+    _ = m.send(.selectTab(.menuBar))   // 0.8.1: the pill has the Menu Bar tab, for tucked icons
+    #expect(m.presentation == .expanded(.pinned, .menuBar))
 }
 
 @Test func cancelledDropRestoresHoverExitGrace() throws {

@@ -62,6 +62,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 self?.syncWithDisplays()
             }
         })
+        for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
+            observers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.refreshPillRoomSoon() }   // icons come and go with apps
+            })
+        }
         for name in [NSWorkspace.activeSpaceDidChangeNotification, NSWorkspace.didActivateApplicationNotification,
                      NSWorkspace.didWakeNotification] {
             observers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
@@ -112,6 +117,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         settledRefresh?.cancel()
         visibilityTask?.cancel()
+        pillRoomTask?.cancel()
+        pillRoomTimer?.invalidate()
         shortcut.stop()
         for observer in observers {
             NSWorkspace.shared.notificationCenter.removeObserver(observer)
@@ -135,7 +142,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if let notch = NotchGeometry(screen: screen) {
                 geometry = notch
             } else if settings.value.externalPillEnabled, CGDisplayIsBuiltin(id) == 0 {
-                geometry = NotchGeometry(floatingOn: screen.frame, menuBarInset: NSStatusBar.system.thickness)
+                // The bar's real height on this display; the status bar thickness when it's hidden (auto-hide).
+                let bar = screen.frame.maxY - screen.visibleFrame.maxY
+                geometry = NotchGeometry(floatingOn: screen.frame, menuBarInset: bar > 0 ? bar : NSStatusBar.system.thickness)
             } else { continue }
 
             if let old = previous.first(where: { $0.displayID == id && $0.geometry == geometry }) {
@@ -156,11 +165,60 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         hub.islands = next
         updateShortcut()
+        refreshPillRoomSoon()
+    }
+
+    // MARK: Room for the external display pill
+
+    private let pillScanner = MenuBarScanner()
+    private var pillRoomTask: Task<Void, Never>?
+    private var pillRoomTimer: Timer?
+
+    /// Re-measures shortly (coalesced): after display changes, app switches, launches and quits, and once a minute
+    /// while a pill is shown, because icons can appear without any notification.
+    private func refreshPillRoomSoon() {
+        let pills = hub.islands.filter(\.geometry.isFloating)
+        if pills.isEmpty {
+            pillRoomTimer?.invalidate(); pillRoomTimer = nil
+            pillRoomTask?.cancel(); pillRoomTask = nil
+            return
+        }
+        if pillRoomTimer == nil {
+            let timer = Timer(timeInterval: 60, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.refreshPillRoomSoon() } }
+            timer.tolerance = 15
+            RunLoop.main.add(timer, forMode: .common)
+            pillRoomTimer = timer
+        }
+        pillRoomTask?.cancel()
+        let screens = NSScreen.screens.map(\.frame)
+        let targets = pills.map { ($0.displayID, $0.geometry.screenFrame) }
+        pillRoomTask = Task { [weak self, pillScanner] in
+            try? await Task.sleep(for: .milliseconds(500))
+            guard !Task.isCancelled, AXIsProcessTrusted() else { return }
+            var fits: [CGDirectDisplayID: Bool] = [:]
+            for (id, frame) in targets {
+                let g = NotchGeometry(floatingOn: frame, menuBarInset: 24)
+                let snapshot = await pillScanner.scan(geometry: g)
+                guard !Task.isCancelled else { return }
+                let status = snapshot.flatMap { ExternalMenuBar.statusItemsMinX($0.items, target: frame, screens: screens) }
+                let menus = ExternalMenuBar.menusMaxX(snapshot?.appMenusMaxX, target: frame, screens: screens)
+                fits[id] = ExternalMenuBar.fitsInBar(statusMinX: status, menusMaxX: menus, screen: frame)
+            }
+            await MainActor.run { self?.applyPillRoom(fits) }
+        }
+    }
+
+    /// Icons under the pill: it steps aside while idle (the divider can't push icons off an external bar).
+    private func applyPillRoom(_ fits: [CGDirectDisplayID: Bool]) {
+        for (id, fit) in fits {
+            hub.islands.first { $0.displayID == id && $0.geometry.isFloating }?.pillCrowded = !fit
+        }
     }
 
     private weak var debugIsland: IslandController?
 
     private func spaceChanged() {
+        refreshPillRoomSoon()   // the frontmost app's menus may now reach the middle
         refreshVisibility()
         settledRefresh?.cancel()
         let item = DispatchWorkItem { [weak self] in self?.refreshVisibility() }

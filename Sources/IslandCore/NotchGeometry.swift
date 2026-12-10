@@ -15,19 +15,23 @@ public struct NotchGeometry: Equatable, Sendable {
 
     public let isFloating: Bool
 
-    /// A separate, rounded island below the menu bar of a display without a camera housing.
+    /// A rounded pill centred in the menu bar of a display without a camera housing (0.8.1; it used to float below
+    /// the bar), 1 pt in from the bar's edges and sized to its real height (`menuBarInset`). It opens downward, as the
+    /// island does from the notch. It always stays in the bar (user: below it, it gets in the way of windows);
+    /// icons that would reach it are tucked into the Menu Bar tab instead (see ExternalMenuBar).
     public init(floatingOn screen: CGRect, menuBarInset: CGFloat) {
         screenFrame = screen
         isFloating = true
-        menuBarHeight = 28
+        menuBarHeight = max(18, menuBarInset - 2)
         let width = min(96, screen.width)
-        notchRect = CGRect(x: screen.midX - width / 2, y: screen.maxY - menuBarInset - 6 - menuBarHeight,
+        notchRect = CGRect(x: screen.midX - width / 2, y: screen.maxY - 1 - menuBarHeight,
                            width: width, height: menuBarHeight)
         leftAuxRect = .zero
         rightAuxRect = .zero
     }
 
-    public var tabs: [ExpandedTab] { isFloating ? [.now, .clipboard, .shelf] : ExpandedTab.visibleTabs }
+    /// The pill has the Menu Bar tab too (0.8.1), so icons tucked to make room for it stay one click away.
+    public var tabs: [ExpandedTab] { ExpandedTab.visibleTabs }
 
     /// Returns nil when the screen has no notch (no auxiliary areas, or no gap between them).
     public init?(screenFrame: CGRect, leftAuxRect: CGRect?, rightAuxRect: CGRect?, safeAreaTop: CGFloat) {

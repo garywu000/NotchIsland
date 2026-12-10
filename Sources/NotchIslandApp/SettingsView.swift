@@ -108,7 +108,7 @@ enum SettingsPage: String, CaseIterable, Identifiable, Hashable, Sendable {
 
     private var keywords: String {
         switch self {
-        case .general: "mode simple standard hover delay shortcut keyboard login startup external display pill"
+        case .general: "mode simple standard hover delay shortcut keyboard login startup external display pill menu bar"
         case .layout: "tabs simple standard widgets menu bar tuck divider icons battery airpods devices keyboard mouse trackpad order rearrange reorder drag accent color colour tint wallpaper highlight theme"
         case .popups: "volume brightness battery charging airpods bluetooth caps lock copy input source timer desktop space hud alerts hot memory cpu"
         case .notifications: "messages wechat banner hide duplicate group calls facetime accept decline"
@@ -491,7 +491,7 @@ struct SettingsView: View {
             LabeledContent("Toggle island", value: hub.shortcutAvailable ? "⌥⌘N" : "Shortcut unavailable")
             LabeledContent("Camera mirror", value: "⌥⌘M")
             described("A small island at the top of displays without a notch.") {
-                Toggle("Show floating pill on external displays", isOn: $store.value.externalPillEnabled)
+                Toggle("Show the island pill in external displays’ menu bars", isOn: $store.value.externalPillEnabled)
             }
             described("Starts quietly in the background when you log in.") {
                 Toggle("Launch at login", isOn: Binding(

@@ -401,6 +401,7 @@ struct CompactAccessorySlotLayout<
     @ViewBuilder let singleWing: () -> SingleWing
     @ViewBuilder let chin: () -> Chin
     @ViewBuilder let trailingAccessory: () -> Accessory
+    @Environment(\.symmetricWings) private var symmetricWings
 
     var body: some View {
         Group(subviews: trailingAccessory()) { subviews in
@@ -428,7 +429,8 @@ struct CompactAccessorySlotLayout<
         case let .wings(l, t) where l > 0 && t > 0:
             HStack(spacing: 0) {
                 leading()
-                    .frame(width: l).frame(maxHeight: .infinity)
+                    .padding(.leading, symmetricWings ? (t < 44 ? 5 : 7) : 0)   // the same inset as the trailing side
+                    .frame(width: l, alignment: symmetricWings ? .leading : .center).frame(maxHeight: .infinity)
                     .accessibilityHidden(true)
                 Color.clear
                     .frame(width: notchWidth)

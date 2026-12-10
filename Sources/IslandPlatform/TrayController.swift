@@ -200,19 +200,32 @@ public final class TrayController {
             // "Show Tucked Icons" always undoes tucking, so a located divider + a non-empty scan is enough.
             // Fresh rows only (no last-known ones) and the divider verified compact at a real position (r2 #3).
             let fresh = scan.map { s in s.items.filter { !s.retainedIDs.contains($0.id) } } ?? []
+            // macOS reports the divider and icons on whichever menu bar is active: the MacBook's (right of the notch)
+            // or an external display's (0.8.1, so the pill there can tuck too).
             guard let scan, scan.canTuck || !fresh.isEmpty, let frame = self.divider?.frame,
-                  frame.width < 40, frame.minX > g.notchRect.maxX, g.rightAuxRect.intersects(frame) else {
+                  let tucked = Self.tuckedIDs(fresh, divider: frame, geometry: g) else {
                 self.island?.showTransient(.notice(title: "Couldn't read the menu bar — try again", symbol: "exclamationmark.circle"))
                 return
             }
-            let items = fresh
-            // Everything right of the notch and left of the divider, including items macOS already hid there
-            // (C1's precedence: tucking wins).
-            self.tuckedIDs = Set(items.filter { $0.frame.maxX <= frame.minX + 1 && $0.frame.minX >= g.notchRect.maxX }.map(\.id))
+            self.tuckedIDs = tucked
             self.defaults.set(Array(self.tuckedIDs), forKey: "TuckedIDs")
             self.writeTucking(true)
             self.refreshSoon()
         }
+    }
+
+    /// Icons left of a compact divider on the same menu bar, including items macOS already hid beside the notch
+    /// (C1's precedence: tucking wins). On the notched bar only icons right of the notch count. nil when the
+    /// divider isn't at a believable place.
+    nonisolated static func tuckedIDs(_ items: [TrayItem], divider frame: CGRect, geometry g: NotchGeometry) -> Set<String>? {
+        guard frame.width < 40 else { return nil }
+        let onNotchBar = frame.midX >= g.screenFrame.minX && frame.midX <= g.screenFrame.maxX
+            && frame.midY >= g.screenFrame.maxY - 44 && frame.midY <= g.screenFrame.maxY
+        if onNotchBar, frame.minX <= g.notchRect.maxX { return nil }
+        let sameBar = { (item: TrayItem) in abs(item.frame.midY - frame.midY) < 12 }
+        return Set(items.filter { item in
+            sameBar(item) && item.frame.maxX <= frame.minX + 1 && (!onNotchBar || item.frame.minX >= g.notchRect.maxX)
+        }.map(\.id))
     }
 
     /// Always available (status menu too): turns tucking off so every icon returns.

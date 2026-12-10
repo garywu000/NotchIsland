@@ -102,6 +102,9 @@ struct IslandAccentStyle: Equatable {
 
 extension EnvironmentValues {
     @Entry var islandAccent = IslandAccentStyle(rgb: nil)
+    /// On the external display pill nothing sits between the wings, so their content hugs the pill's two ends at the
+    /// same inset instead of centring in each wing (0.8.1 symmetry pass). The notch keeps centred wings.
+    @Entry var symmetricWings = false
 }
 
 enum ActivityMetrics {
@@ -187,6 +190,8 @@ struct IslandPressButtonStyle: ButtonStyle {
 /// Shared layout skeleton for all three compact styles (two wings, single wing, chin).
 /// Never places content inside the camera region.
 struct CompactSlotLayout<Leading: View, Trailing: View, SingleWing: View, Chin: View>: View {
+    @Environment(\.symmetricWings) private var symmetricWings
+    static var pillEdgeInset: CGFloat { 10 }
     let style: CompactStyle
     let notchWidth: CGFloat
     @ViewBuilder let leading: () -> Leading
@@ -200,13 +205,13 @@ struct CompactSlotLayout<Leading: View, Trailing: View, SingleWing: View, Chin: 
             HStack(spacing: 0) {
                 // Narrow wings keep content off the island's rounded outer ends.
                 leading()
-                    .padding(.leading, l < 40 ? 4 : 0)
-                    .frame(width: l).frame(maxHeight: .infinity)
+                    .padding(.leading, symmetricWings ? Self.pillEdgeInset : l < 40 ? 4 : 0)
+                    .frame(width: l, alignment: symmetricWings ? .leading : .center).frame(maxHeight: .infinity)
                 Color.clear
                     .frame(width: notchWidth)
                 trailing()
-                    .padding(.trailing, t < 40 ? 4 : 0)
-                    .frame(width: t).frame(maxHeight: .infinity)
+                    .padding(.trailing, symmetricWings ? Self.pillEdgeInset : t < 40 ? 4 : 0)
+                    .frame(width: t, alignment: symmetricWings ? .trailing : .center).frame(maxHeight: .infinity)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
