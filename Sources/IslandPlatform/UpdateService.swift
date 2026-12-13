@@ -151,7 +151,11 @@ public final class UpdateService {
 
     // MARK: Install
 
-    public func install() {
+    /// For quiet installs: asked again right before the swap, after the download, since the moment may have passed
+    /// (the user came back, a timer started). false → the download is discarded and the release stays available.
+    @ObservationIgnored public var mayRelaunch: (@MainActor () -> Bool)?
+
+    public func install(quiet: Bool = false) {
         guard let release = availableRelease else { return }
         switch state {
         case .downloading, .installing: return
@@ -183,6 +187,11 @@ public final class UpdateService {
                                                              bundleID: self.bundle.bundleIdentifier, next: current)
                 try? FileManager.default.removeItem(at: file)
                 try? FileManager.default.removeItem(at: signature)
+                if quiet, let mayRelaunch = self.mayRelaunch, !mayRelaunch() {
+                    try? FileManager.default.removeItem(at: staged)
+                    self.state = .available(release)   // the quiet-install check tries again later
+                    return
+                }
                 try self.swapAndRelaunch(current: current, staged: staged, release: release)
             } catch {
                 if let dmg { try? FileManager.default.removeItem(at: dmg) }

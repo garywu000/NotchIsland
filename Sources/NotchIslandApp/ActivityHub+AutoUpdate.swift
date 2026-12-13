@@ -30,11 +30,13 @@ extension ActivityHub {
         }
         switch updates.state {
         case .downloading, .installing, .checking: return
+        case .failed: cancelQuietInstall(); return   // no retry loop of downloads; Settings still offers it
         default: break
         }
         guard QuietInstallRule().allows(currentMoment()) else { return }
-        cancelQuietInstall()
-        updates.install()
+        // The timer keeps running: if the moment passes during the download, the swap waits for the next one.
+        updates.mayRelaunch = { [weak self] in self.map { QuietInstallRule().allows($0.currentMoment()) } ?? false }
+        updates.install(quiet: true)
     }
 
     private func currentMoment() -> QuietInstallRule.Moment {
@@ -43,6 +45,7 @@ extension ActivityHub {
         let idle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: anyInput)
         let open = islands.contains { $0.presentation.isExpanded || $0.presentation == .dropTarget || $0.dropInterface != nil }
         return .init(idleSeconds: idle, islandOpen: open, mediaPlaying: liveNowPlaying?.isPlaying == true,
-                     captureActive: !privacy.usage.isEmpty, dragging: islands.contains { $0.presentation == .dropTarget })
+                     captureActive: !privacy.usage.isEmpty, dragging: islands.contains { $0.presentation == .dropTarget },
+                     busy: currentTimer != nil || dropActions.isRunning)
     }
 }

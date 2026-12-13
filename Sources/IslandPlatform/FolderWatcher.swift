@@ -85,6 +85,15 @@ public actor FolderWatcher {
     private var timer: (any DispatchSourceTimer)?
     private var timerID: UUID?
     private var directorySource: (any DispatchSourceFileSystemObject)?
+    /// Regular watches are woken by file-system events and poll only while files are still settling; they used to
+    /// walk the whole tree every 2 s all day (Codex 0.9.0 sweep #17). Without a stream they fall back to polling.
+    private var eventStream: FSEventStreamRef?
+    private var eventsBox: EventsBox?
+    private final class EventsBox: @unchecked Sendable {
+        weak var watcher: FolderWatcher?
+        init(_ watcher: FolderWatcher) { self.watcher = watcher }
+    }
+    private var eventDriven: Bool { directorySource != nil || eventStream != nil }
     private let ignoredFiles: Set<String>
     private let onDownloadsStatus: (@Sendable (FolderWatch, DownloadsStatus) -> Void)?
     private let onReady: @Sendable (Candidate) -> Void
@@ -117,8 +126,38 @@ public actor FolderWatcher {
                 states[watch.id] = state
             }
         }
+        restartEvents()
         if states.isEmpty { cancelPoll() }
         else { schedulePoll(after: .seconds(2)) }
+    }
+
+    private func restartEvents() {
+        if let stream = eventStream {
+            FSEventStreamStop(stream); FSEventStreamInvalidate(stream); FSEventStreamRelease(stream)
+            eventStream = nil
+        }
+        let paths = Array(Set(states.values.map(\.root.path))).sorted()
+        guard !paths.isEmpty else { eventsBox = nil; return }
+        let box = EventsBox(self)
+        eventsBox = box
+        var context = FSEventStreamContext(version: 0, info: Unmanaged.passUnretained(box).toOpaque(),
+                                           retain: nil, release: nil, copyDescription: nil)
+        let callback: FSEventStreamCallback = { _, info, _, _, _, _ in
+            guard let info else { return }
+            let box = Unmanaged<EventsBox>.fromOpaque(info).takeUnretainedValue()
+            Task { await box.watcher?.filesChanged() }
+        }
+        let flags = FSEventStreamCreateFlags(kFSEventStreamCreateFlagNoDefer | kFSEventStreamCreateFlagWatchRoot)
+        guard let stream = FSEventStreamCreate(nil, callback, &context, paths as CFArray,
+                                               FSEventStreamEventId(kFSEventStreamEventIdSinceNow), 0.3, flags) else { return }
+        FSEventStreamSetDispatchQueue(stream, DispatchQueue.global(qos: .utility))
+        guard FSEventStreamStart(stream) else { FSEventStreamInvalidate(stream); FSEventStreamRelease(stream); return }
+        eventStream = stream
+    }
+
+    private func filesChanged() {
+        guard !states.isEmpty else { return }
+        schedulePoll(after: .milliseconds(250))
     }
 
     /// Downloads uses one non-recursive directory watch. Once files settle, only a folder change wakes it.
@@ -185,7 +224,7 @@ public actor FolderWatcher {
     private func tick(_ id: UUID) {
         guard timerID == id, let timer else { return }
         poll()
-        if directorySource != nil && states.values.allSatisfy({ $0.previous.isEmpty }) {
+        if eventDriven && states.values.allSatisfy({ $0.previous.isEmpty }) {
             cancelPoll()
         } else {
             // Allow a full settling interval after each walk, even on a slow filesystem.
@@ -244,7 +283,7 @@ public actor FolderWatcher {
             state.seen[candidate.url.path] = nil
             state.previous[candidate.url] = sample
             states[candidate.watch.id] = state
-            if directorySource != nil { schedulePoll(after: .seconds(2)) }
+            if eventDriven { schedulePoll(after: .seconds(2)) }
         }
         return false
     }
@@ -322,8 +361,9 @@ public actor FolderWatcher {
         return canonicalDirectory(parent).appendingPathComponent(directory.lastPathComponent, isDirectory: true)
     }
 
-    deinit {
+    isolated deinit {
         directorySource?.cancel()
         timer?.cancel()
+        if let stream = eventStream { FSEventStreamStop(stream); FSEventStreamInvalidate(stream); FSEventStreamRelease(stream) }
     }
 }

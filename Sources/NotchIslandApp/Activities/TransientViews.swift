@@ -177,6 +177,9 @@ enum TransientAnnouncement {
 
 private struct ScreenshotTransientContent: View {
     let url: URL
+    /// Where the file is now: Keep moves it into Kept/, and every later action must follow it (Codex 0.9.0 sweep #16).
+    @State private var movedURL: URL?
+    private var current: URL { movedURL ?? url }
     let controller: IslandController?
     let onDismiss: () -> Void
 
@@ -186,14 +189,14 @@ private struct ScreenshotTransientContent: View {
 
     private var isKept: Bool {
         if let localKept { return localKept }
-        return controller?.hub.screenshots.items.first(where: { $0.url == url })?.isKept ?? false
+        return controller?.hub.screenshots.items.first(where: { $0.url == current })?.isKept ?? false
     }
 
     private var thumbnailImage: NSImage {
         if let service = controller?.hub.screenshots {
-            return service.thumbnail(for: url)
+            return service.thumbnail(for: current)
         }
-        return NSImage(contentsOf: url) ?? NSWorkspace.shared.icon(for: .image)
+        return NSImage(contentsOf: current) ?? NSWorkspace.shared.icon(for: .image)
     }
 
     var body: some View {
@@ -215,11 +218,11 @@ private struct ScreenshotTransientContent: View {
             .overlay {
                 if let service = controller?.hub.screenshots {
                     ScreenshotDragSource(
-                        urls: [url],
+                        urls: [current],
                         service: service,
                         onDragBegan: onDismiss,
                         onClick: { _ in
-                            service.markup(url)
+                            service.markup(current)
                             onDismiss()
                         }
                     )
@@ -227,7 +230,7 @@ private struct ScreenshotTransientContent: View {
                     Color.clear
                         .contentShape(Rectangle())
                         .onTapGesture {
-                            NSWorkspace.shared.open(url)
+                            NSWorkspace.shared.open(current)
                             onDismiss()
                         }
                 }
@@ -249,9 +252,9 @@ private struct ScreenshotTransientContent: View {
                         let next = !isKept
                         localKept = next
                         if next {
-                            controller?.hub.screenshots.keep(url)
+                            if let moved = controller?.hub.screenshots.keep(current) { movedURL = moved }
                         } else {
-                            controller?.hub.screenshots.unkeep(url)
+                            if let moved = controller?.hub.screenshots.unkeep(current) { movedURL = moved }
                         }
                     } label: {
                         HStack(spacing: 3) {

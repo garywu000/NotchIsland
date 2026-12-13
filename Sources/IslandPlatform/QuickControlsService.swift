@@ -87,7 +87,7 @@ public final class QuickControlsService {
     @ObservationIgnored private var permissionCheck: Task<Void, Never>?
     @ObservationIgnored private let readFocus: () -> Bool
     @ObservationIgnored private let automationAllowed: @Sendable () -> Bool
-    @ObservationIgnored private let toggleAppearance: () -> Int?
+    @ObservationIgnored private let toggleAppearance: () async -> Int?
     @ObservationIgnored private let openPermissionSettings: (QuickControl) -> Void
     @ObservationIgnored private var failures: [QuickControl: QuickControlState.Availability] = [:]
     @ObservationIgnored private var inFlight: Set<QuickControl> = []
@@ -107,7 +107,7 @@ public final class QuickControlsService {
 
     init(privacy: PrivacyMonitor, activityAPI: ActivityAPIService, now: @escaping () -> Date,
          acquire: @escaping () -> IOPMAssertionID?, release: @escaping (IOPMAssertionID) -> IOReturn, defaults: UserDefaults = .standard,
-         automationAllowed: (@Sendable () -> Bool)? = nil, toggleAppearance: (() -> Int?)? = nil,
+         automationAllowed: (@Sendable () -> Bool)? = nil, toggleAppearance: (() async -> Int?)? = nil,
          openPermissionSettings: ((QuickControl) -> Void)? = nil,
          themeCenter: NotificationCenter = DistributedNotificationCenter.default(),
          readFocus: @escaping () -> Bool = {
@@ -300,7 +300,7 @@ public final class QuickControlsService {
             }
         case .darkMode:
             let wasDark = states.first { $0.control == .darkMode }?.isOn
-            if let error = toggleAppearance() {
+            if let error = await toggleAppearance() {
                 if error == -1743 {
                     failures[control] = .needsPermission("Allow NotchIsland to control System Events")
                 } else { recordError(control, "Could not change appearance") }
@@ -452,11 +452,30 @@ public final class QuickControlsService {
         return style == "Dark"
     }
 
-    private static func changeAppearance() -> Int? {
-        var error: NSDictionary?
-        guard let script = NSAppleScript(source: "tell application \"System Events\" to tell appearance preferences to set dark mode to not dark mode") else { return -1 }
-        _ = script.executeAndReturnError(&error)
-        return error.map { $0[NSAppleScript.errorNumber] as? Int ?? -1 }
+    /// Asks System Events in a child process, off the main thread and given up after 5 s, so a slow or hung
+    /// System Events can't freeze the island (Codex 0.9.0 sweep #11). nil on success, else the AppleScript error.
+    nonisolated private static func changeAppearance() async -> Int? {
+        await Task.detached {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+            process.arguments = ["-e", "tell application \"System Events\" to tell appearance preferences to set dark mode to not dark mode"]
+            let errors = Pipe()
+            process.standardOutput = FileHandle.nullDevice
+            process.standardError = errors
+            do { try process.run() } catch { return -1 }
+            let deadline = DispatchTime.now() + 5
+            let watchdog = DispatchWorkItem { if process.isRunning { process.terminate() } }
+            DispatchQueue.global().asyncAfter(deadline: deadline, execute: watchdog)
+            let data = errors.fileHandleForReading.readDataToEndOfFile()
+            process.waitUntilExit()
+            watchdog.cancel()
+            guard process.terminationStatus != 0 else { return nil }
+            // osascript reports e.g. "execution error: Not authorized to send Apple events to System Events. (-1743)"
+            let text = String(decoding: data, as: UTF8.self)
+            if let open = text.lastIndex(of: "("), let close = text.lastIndex(of: ")"), open < close,
+               let code = Int(text[text.index(after: open)..<close]) { return code }
+            return -1
+        }.value
     }
 
     private static func showPermissionSettings(_ control: QuickControl) {

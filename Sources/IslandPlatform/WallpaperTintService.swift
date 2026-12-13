@@ -68,8 +68,10 @@ public final class WallpaperTintService {
             return
         }
         guard task == nil else {
-            // A different wallpaper is now wanted: the read in flight is superseded and won't publish.
-            if url != lastURL { generation += 1; pendingURL = url }
+            // The read in flight is superseded and won't publish; the latest request is read next. Always, even when
+            // it's the one in flight again (A → B → A must end on A, not on the queued B; Codex 0.9.0 sweep #20).
+            generation += 1
+            pendingURL = url
             return
         }
         read(url)

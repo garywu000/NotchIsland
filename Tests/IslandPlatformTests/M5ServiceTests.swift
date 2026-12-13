@@ -84,6 +84,8 @@ import Testing
     let items = [ScreenshotItem(url: expired, date: old), ScreenshotItem(url: folder.appendingPathComponent("kept.png"), date: old, isKept: true), ScreenshotItem(url: folder.appendingPathComponent("new.png"), date: now), ScreenshotItem(url: URL(fileURLWithPath: "/tmp/outside.png"), date: old), ScreenshotItem(url: folder.appendingPathComponent("other.png"), date: old)]
     #expect(ScreenshotService.tidyCandidates(items, folder: folder, days: 7, now: now, isCapture: { $0.lastPathComponent != "other.png" }) == [expired])
     #expect(ScreenshotService.tidyCandidates(items, folder: folder, days: 0, now: now, isCapture: { _ in true }).isEmpty)
+    // Codex 0.9.0 sweep #1: screenshots older than the first tidy are never trashed.
+    #expect(ScreenshotService.tidyCandidates(items, folder: folder, days: 7, now: now, since: now, isCapture: { $0.lastPathComponent != "other.png" }).isEmpty)
     #expect(ScreenshotService.location(nil).path == NSHomeDirectory() + "/Desktop")
     #expect(ScreenshotService.location("~/Screenshots").path == NSHomeDirectory() + "/Screenshots")
 }
@@ -713,4 +715,13 @@ private final class FakeCameraSession: @unchecked Sendable {
     let unfinished = try AppSettings.decode(Data(#"{"onboardingCompleted":false}"#.utf8))
     #expect(existing.screenshotDesktopAccessRequested)
     #expect(!unfinished.screenshotDesktopAccessRequested)
+}
+
+@Test func screenshotInboxAsksBeforeAnyProtectedFolder() {
+    let home = "/Users/u"
+    for path in ["/Users/u/Desktop", "/Users/u/Documents/Screenshots", "/Users/u/Downloads", "/Users/u/Library/Mobile Documents/com~apple~CloudDocs/Shots", "/Volumes/Disk/Shots"] {
+        #expect(ScreenshotService.isProtected(path, home: home))
+    }
+    #expect(!ScreenshotService.isProtected("/Users/u/Screenshots", home: home))
+    #expect(!ScreenshotService.isProtected("/Users/u/DesktopStuff", home: home))
 }

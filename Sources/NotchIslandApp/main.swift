@@ -25,6 +25,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var debug: DebugBridge?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        _ = DiagnosticsReport.launchUptime   // starts the "running for" clock
         hub.settingsStore = settings
         hub.screenshots.settingsStore = settings
         observeSettingsRequests()
@@ -194,7 +195,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let targets = pills.map { ($0.displayID, $0.geometry.screenFrame) }
         pillRoomTask = Task { [weak self, pillScanner] in
             try? await Task.sleep(for: .milliseconds(500))
-            guard !Task.isCancelled, AXIsProcessTrusted() else { return }
+            guard !Task.isCancelled else { return }
+            // Without Accessibility nothing can be measured: the pill shows as usual (Codex 0.9.0 sweep #15).
+            guard AXIsProcessTrusted() else {
+                await MainActor.run { self?.applyPillRoom(Dictionary(uniqueKeysWithValues: targets.map { ($0.0, true) })) }
+                return
+            }
             var fits: [CGDirectDisplayID: Bool] = [:]
             for (id, frame) in targets {
                 let g = NotchGeometry(floatingOn: frame, menuBarInset: 24)

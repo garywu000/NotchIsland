@@ -154,12 +154,17 @@ public final class ClipboardHistoryService {
         let before = frontmostSource()
         recordActivation(before)
         let generation = pasteboardChangeCount()
-        guard generation != lastChange else { return }
+        // Nothing copied since the last look: apps that were in front meanwhile didn't copy, so only the one in
+        // front now can still be the source (an excluded app visited long ago no longer vetoes; Codex sweep #19).
+        guard generation != lastChange else { resetSources(before); return }
         lastChange = generation
+        // History off: never read what was copied (a read can raise macOS's paste-access alert; Codex 0.9.0 sweep #4).
+        guard settings.clipboardEnabled else { resetSources(before); return }
         // Decode into a local snapshot; neither memory history nor disk is touched until validation.
         let permit = permittedSource()
+        var pending: PendingImage?
         let captured = permit.flatMap { permit in
-            readPasteboardItems().flatMap { self.snapshot(items: $0, source: permit.source) }
+            readPasteboardItems().flatMap { self.snapshot(items: $0, source: permit.source, pending: &pending) }
         }
         let after = frontmostSource()
         recordActivation(after)
@@ -170,7 +175,21 @@ public final class ClipboardHistoryService {
         }
         defer { resetSources(after) }
         // Re-checked after the read: an excluded app that came forward meanwhile still blocks it.
-        guard let permit, permittedSource() == permit, let snapshot = captured else { return }
+        guard let permit, permittedSource() == permit else { return }
+        if let pending {
+            let source = permit.source
+            Task { [weak self] in
+                let converted = await Task.detached(priority: .userInitiated) { Self.convert(pending) }.value
+                // Still recording (history wasn't turned off meanwhile, nor the source excluded)?
+                guard let self, self.timer != nil, let converted,
+                      self.settings.clipboardEnabled,
+                      !(source.map { s in self.settings.clipboardExcludedBundleIDs.contains { $0.caseInsensitiveCompare(s) == .orderedSame } } ?? false)
+                else { return }
+                self.add(kind: converted.kind, preview: converted.preview, payload: converted.payload, source: source)
+            }
+            return
+        }
+        guard let snapshot = captured else { return }
         add(kind: snapshot.kind, preview: snapshot.preview, payload: snapshot.payload, source: permit.source)
     }
     func capture(items: [NSPasteboardItem], source: String?) {
@@ -182,7 +201,38 @@ public final class ClipboardHistoryService {
         let preview: String
         let payload: Representations
     }
+    /// A copied image whose PNG conversion runs off the main thread (a large one could stall the island; Codex
+    /// 0.9.0 sweep #8). The raw bytes are read now, while the copy is current; `fallback` is the text, if any.
+    private struct PendingImage: Sendable {
+        let candidates: [Data]
+        let fallback: CaptureSnapshot?
+    }
+    nonisolated private static func pngThumbnail(_ bytes: Data) -> (png: Data, width: Int, height: Int)? {
+        guard let imageSource = CGImageSourceCreateWithData(bytes as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
+              let image = CGImageSourceCreateThumbnailAtIndex(imageSource, 0, [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceThumbnailMaxPixelSize: 8192,
+                kCGImageSourceCreateThumbnailWithTransform: true
+              ] as CFDictionary),
+              let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]),
+              png.count <= 20_000_000 else { return nil }
+        return (png, image.width, image.height)
+    }
+    nonisolated private static func convert(_ pending: PendingImage) -> CaptureSnapshot? {
+        for bytes in pending.candidates {
+            if let thumb = pngThumbnail(bytes) {
+                return CaptureSnapshot(kind: .image, preview: "Image \(thumb.width)×\(thumb.height)",
+                                       payload: [[NSPasteboard.PasteboardType.png.rawValue: thumb.png]])
+            }
+        }
+        return pending.fallback
+    }
     private func snapshot(items: [NSPasteboardItem], source: String?) -> CaptureSnapshot? {
+        var pending: PendingImage?
+        let ready = snapshot(items: items, source: source, pending: &pending)
+        return ready ?? pending.flatMap(Self.convert)
+    }
+    private func snapshot(items: [NSPasteboardItem], source: String?, pending: inout PendingImage?) -> CaptureSnapshot? {
         guard settings.clipboardEnabled,
               source.map({ source in !settings.clipboardExcludedBundleIDs.contains { $0.caseInsensitiveCompare(source) == .orderedSame } }) ?? true,
               Self.ignoredTypes.isDisjoint(with: items.flatMap { $0.types.map(\.rawValue) }) else { return nil }
@@ -210,20 +260,20 @@ public final class ClipboardHistoryService {
         var imageTypes: [NSPasteboard.PasteboardType] = [.png, .tiff]
         for type in items.flatMap(\.types) where !imageTypes.contains(type)
             && UTType(type.rawValue)?.conforms(to: .image) == true { imageTypes.append(type) }
+        var candidates: [Data] = []
         for type in imageTypes {
             for item in items where item.types.contains(type) {
-                guard let bytes = read(item, type) else { continue }
-                guard let imageSource = CGImageSourceCreateWithData(bytes as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
-                      let image = CGImageSourceCreateThumbnailAtIndex(imageSource, 0, [
-                        kCGImageSourceCreateThumbnailFromImageAlways: true,
-                        kCGImageSourceThumbnailMaxPixelSize: 8192,
-                        kCGImageSourceCreateThumbnailWithTransform: true
-                      ] as CFDictionary),
-                      let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]),
-                      png.count <= 20_000_000 else { continue }
-                return CaptureSnapshot(kind: .image, preview: "Image \(image.width)×\(image.height)", payload: [[NSPasteboard.PasteboardType.png.rawValue: png]])
+                if let bytes = read(item, type) { candidates.append(bytes) }
             }
         }
+        let text = textSnapshot(items: items, read: read)
+        if !candidates.isEmpty {
+            pending = PendingImage(candidates: candidates, fallback: text)
+            return nil
+        }
+        return text
+    }
+    private func textSnapshot(items: [NSPasteboardItem], read: (NSPasteboardItem, NSPasteboard.PasteboardType) -> Data?) -> CaptureSnapshot? {
         for type in [NSPasteboard.PasteboardType.string, .URL] {
             for item in items where item.types.contains(type) {
                 guard let data = read(item, type), data.count <= 1_000_000,
