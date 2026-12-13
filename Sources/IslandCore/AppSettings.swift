@@ -46,6 +46,9 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public var activityAPIEnabled: Bool = true
     public var screenshotsEnabled: Bool = true
     public var screenshotTidyDays: Int = 7
+    /// Tidying only ever trashes screenshots taken after this (set the first time it runs), never ones that
+    /// were already in the folder (0.9.0, Codex sweep #1).
+    public var screenshotTidySince: Date?
     public var screenshotsManaged: Bool = false
     public struct ScreenshotDefaults: Codable, Sendable, Equatable {
         public var location: String?
@@ -107,7 +110,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
         case hideSystemBanners, deviceBatteries, tabOrder, accent, customAccent, simpleWidgetRest
         case privacyIndicatorEnabled, quickControls, focusShortcutName, keepAwakeDefaultMinutes
         case version, hoverDelay, disabledPopups, nowPlayingEnabled, onboardingCompleted, externalPillEnabled
-        case clipboardEnabled, clipboardLimit, clipboardPersistHistory, clipboardPasteDirectly, clipboardExcludedBundleIDs, activityAPIEnabled, screenshotsEnabled, screenshotTidyDays, screenshotsManaged, screenshotPreviousDefaults, meetingAlertMinutes, watchedCalendarIDs
+        case clipboardEnabled, clipboardLimit, clipboardPersistHistory, clipboardPasteDirectly, clipboardExcludedBundleIDs, activityAPIEnabled, screenshotsEnabled, screenshotTidyDays, screenshotTidySince, screenshotsManaged, screenshotPreviousDefaults, meetingAlertMinutes, watchedCalendarIDs
     }
 
     public init(from decoder: Decoder) throws {
@@ -160,6 +163,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
         screenshotTidyDays = try c.decodeIfPresent(Int.self, forKey: .screenshotTidyDays) ?? screenshotTidyDays
         screenshotsManaged = try c.decodeIfPresent(Bool.self, forKey: .screenshotsManaged) ?? screenshotsManaged
         screenshotPreviousDefaults = try c.decodeIfPresent(ScreenshotDefaults.self, forKey: .screenshotPreviousDefaults)
+        screenshotTidySince = try? c.decodeIfPresent(Date.self, forKey: .screenshotTidySince)
         meetingAlertMinutes = try c.decodeIfPresent(Int.self, forKey: .meetingAlertMinutes) ?? meetingAlertMinutes
         watchedCalendarIDs = try c.decodeIfPresent(Set<String>.self, forKey: .watchedCalendarIDs) ?? watchedCalendarIDs
         privacyIndicatorEnabled = try c.decodeIfPresent(Bool.self, forKey: .privacyIndicatorEnabled) ?? privacyIndicatorEnabled

@@ -222,12 +222,14 @@ public actor MenuBarScanner {
         AXUIElementSetMessagingTimeout(ax, 0.2)
         var error = AXError.success
         guard let menus = Self.childrenChecked(of: ax, attribute: kAXMenuBarAttribute, error: &error) else { return nil }
-        var maxX: CGFloat = geometry.screenFrame.minX
+        var maxX: CGFloat? = nil
         for m in menus {
             guard let f = Self.frame(of: m, primaryHeight: primaryHeight) else { return nil }
-            if f.maxX <= geometry.notchRect.minX + 1 { maxX = max(maxX, f.maxX) }   // ignore menus past the notch
+            // On a notched bar, menus macOS pushed past the notch don't count; for the external pill every menu
+            // does, a wide one crossing the middle included (Codex 0.9.0 sweep #14).
+            if geometry.isFloating || f.maxX <= geometry.notchRect.minX + 1 { maxX = max(maxX ?? f.maxX, f.maxX) }
         }
-        return maxX
+        return maxX ?? (geometry.isFloating ? nil : geometry.screenFrame.minX)   // no menus: nothing to avoid
     }
 
     private static func value(_ el: AXUIElement, _ attr: String) -> CFTypeRef? {

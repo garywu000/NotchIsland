@@ -89,6 +89,22 @@ public final class CameraMirrorService {
         layer.videoGravity = .resizeAspectFill
         return layer
     }()
+    /// One layer per preview on screen, all fed by the same session: a layer can only have one parent, so a shared
+    /// one went blank on the other display when Mirror was open on two (Codex 0.9.0 sweep #13).
+    @ObservationIgnored private let hostLayers = NSHashTable<AVCaptureVideoPreviewLayer>.weakObjects()
+    public func makePreviewLayer() -> AVCaptureVideoPreviewLayer {
+        let layer = AVCaptureVideoPreviewLayer(session: worker.session)
+        layer.videoGravity = .resizeAspectFill
+        hostLayers.add(layer)
+        mirror(layer)
+        return layer
+    }
+    /// Shown as in a mirror. A layer's connection exists only once the session runs, so this is applied again then.
+    public func mirror(_ layer: AVCaptureVideoPreviewLayer) {
+        guard isRunning, let connection = layer.connection, connection.isVideoMirroringSupported else { return }
+        if connection.automaticallyAdjustsVideoMirroring { connection.automaticallyAdjustsVideoMirroring = false }
+        if !connection.isVideoMirrored { connection.isVideoMirrored = true }
+    }
     @ObservationIgnored public private(set) var mirrorVisible = false
     @ObservationIgnored public var onCaptureStateChanged: ((Bool, String?) -> Void)?
     @ObservationIgnored private var requestedRunning = false
@@ -146,10 +162,7 @@ public final class CameraMirrorService {
                 self.isRunning = actual
                 self.requestedRunning = actual
                 self.onCaptureStateChanged?(actual, actual ? self.worker.preferredDeviceUID() : nil)
-                if actual, let connection = self.previewLayer.connection, connection.isVideoMirroringSupported {
-                    connection.automaticallyAdjustsVideoMirroring = false
-                    connection.isVideoMirrored = true
-                }
+                for layer in [self.previewLayer] + self.hostLayers.allObjects { self.mirror(layer) }
             }
         }
     }

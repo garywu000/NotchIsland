@@ -320,6 +320,11 @@ final class DebugBridge {
             let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("NotchIsland")
             try? rep.representation(using: .png, properties: [:])?.write(to: dir.appendingPathComponent("render-pill.png"))
             UserDefaults.standard.set("panel=\(pill.panel.frame) pill=\(pill.geometry.notchRect) style=\(pill.machine.compactStyle) presentation=\(pill.presentation) crowded=\(pill.pillCrowded) alpha=\(pill.panel.alphaValue) ignoresMouse=\(pill.panel.ignoresMouseEvents)", forKey: "LastPillRender")
+        case "tuck":   // tuck:on|off, for checking the divider on this macOS
+            guard let tray = island.hub.notchedIsland?.tray else { return }
+            if parts.last == "on" { tray.setTucking(true) } else { tray.showTuckedIcons() }
+        case "diagnostics-report":   // the Copy Diagnostics text, without touching the clipboard: LastDiagnosticsReport
+            UserDefaults.standard.set(DiagnosticsReport.make(hub: island.hub, settings: settings.value), forKey: "LastDiagnosticsReport")
         case "render-external":   // the external display pill in a mock menu bar: render-external.png
             renderExternalPill()
         case "render-accent":   // volume and brightness with the current accent: render-accent-<n>.png

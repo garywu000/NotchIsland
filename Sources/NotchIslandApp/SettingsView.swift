@@ -120,7 +120,7 @@ enum SettingsPage: String, CaseIterable, Identifiable, Hashable, Sendable {
         case .privacy: "camera microphone indicator mirror notes teleprompter screen sharing"
         case .agents: "claude codex hooks api command line cli scripts"
         case .permissions: "accessibility calendar bluetooth desktop camera focus audio allow"
-        case .about: "version update uninstall quit welcome tour"
+        case .about: "version update uninstall quit welcome tour diagnostics bug report"
         }
     }
 
@@ -174,6 +174,7 @@ struct SettingsView: View {
     let hub: ActivityHub
     let router: SettingsRouter?
 
+    @State private var diagnosticsCopied = false
     @State private var loginStatus = SMAppService.mainApp.status
     @State private var loginError: String?
     @State private var axTrusted = AXIsProcessTrusted()
@@ -517,12 +518,18 @@ struct SettingsView: View {
                 Text("The bars follow the music, like on iPhone. Measured on your Mac with System Audio Recording, the permission App Volume uses; nothing is recorded or sent anywhere.")
                     .font(.caption).foregroundStyle(.secondary)
                 if store.value.liveWaveform && !LiveWaveform.shared.permitted {
-                    Button("Allow Audio Access…") {
-                        // Same consent as per-app volume; macOS asks once when the waveform first listens.
-                        UserDefaults.standard.set(true, forKey: LiveWaveform.consentKey)
-                        LiveWaveform.shared.enabled = store.value.liveWaveform
+                    // macOS asks the moment the waveform first listens, so the button waits for music to be playing:
+                    // the system prompt then follows the click, never a later launch (Codex 0.9.0 sweep #6).
+                    let playing = hub.liveNowPlaying?.isPlaying == true
+                    HStack {
+                        Button("Allow Audio Access…") {
+                            UserDefaults.standard.set(true, forKey: LiveWaveform.consentKey)
+                            LiveWaveform.shared.enabled = store.value.liveWaveform
+                        }
+                        .controlSize(.small)
+                        .disabled(!playing)
+                        if !playing { Text("Play some music first.").font(.caption).foregroundStyle(.secondary) }
                     }
-                    .controlSize(.small)
                 }
             }
             VStack(alignment: .leading, spacing: 4) {
@@ -942,14 +949,14 @@ struct SettingsView: View {
                 }
                 if store.value.screenshotsEnabled && (hub.screenshots.desktopNotAsked || hub.screenshots.needsDesktopAccess) {
                     HStack {
-                        Text("Show screenshots saved to your Desktop.")
+                        Text("Show screenshots saved to your \(hub.screenshots.folderName) folder.")
                             .font(.caption).foregroundStyle(.secondary)
                         Spacer()
                         if hub.screenshots.needsDesktopAccess {
                             Button("Open Settings") { hub.openScreenshotFolderSettings() }
                                 .controlSize(.small)
                         } else {
-                            Button("Allow Desktop Access") { hub.askForScreenshotFolder() }
+                            Button("Allow \(hub.screenshots.folderName) Access") { hub.askForScreenshotFolder() }
                                 .controlSize(.small)
                         }
                     }
@@ -1128,6 +1135,13 @@ struct SettingsView: View {
                 .font(.caption).foregroundStyle(.secondary)
             Button("Take the Tour") { NotificationCenter.default.post(name: .notchIslandStartTour, object: nil) }
             Button("Setup Guide") { NotificationCenter.default.post(name: .notchIslandOpenGuide, object: nil) }
+            Button(diagnosticsCopied ? "Copied" : "Copy Diagnostics") {
+                DiagnosticsReport.copy(hub: hub, settings: store.value)
+                diagnosticsCopied = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2) { diagnosticsCopied = false }
+            }
+            Text("Copies versions, displays, permissions and settings to paste into a bug report. Never your notifications, music, clipboard, calendar or files.")
+                .font(.caption).foregroundStyle(.secondary)
             Button("Quit Notch Island") { NSApp.terminate(nil) }
             Button("Uninstall…", role: .destructive, action: confirmUninstall)
         }

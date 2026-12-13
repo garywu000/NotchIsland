@@ -66,7 +66,7 @@ struct CameraMirrorView: View {
                     .accessibilityHidden(true)
             }
 
-            CameraPreviewLayerView(previewLayer: service.previewLayer, cornerRadius: Self.cornerRadius)
+            CameraPreviewLayerView(service: service, cornerRadius: Self.cornerRadius)
                 .opacity(service.isRunning ? 1 : 0)
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: service.isRunning)
         }
@@ -187,21 +187,26 @@ struct CameraMirrorView: View {
 }
 
 private struct CameraPreviewLayerView: NSViewRepresentable {
-    let previewLayer: AVCaptureVideoPreviewLayer
+    let service: CameraMirrorService
     let cornerRadius: CGFloat
 
     func makeNSView(context: Context) -> CameraPreviewHostView {
         let view = CameraPreviewHostView()
-        view.attach(layer: previewLayer, cornerRadius: cornerRadius)
+        view.ownLayer = service.makePreviewLayer()
+        view.attach(layer: view.ownLayer!, cornerRadius: cornerRadius)
         return view
     }
 
     func updateNSView(_ nsView: CameraPreviewHostView, context: Context) {
-        nsView.attach(layer: previewLayer, cornerRadius: cornerRadius)
+        guard let layer = nsView.ownLayer else { return }
+        nsView.attach(layer: layer, cornerRadius: cornerRadius)
+        service.mirror(layer)
     }
 
     final class CameraPreviewHostView: NSView {
         private weak var hostedLayer: AVCaptureVideoPreviewLayer?
+        /// This preview's own layer (kept alive here; the service only holds it weakly).
+        var ownLayer: AVCaptureVideoPreviewLayer?
 
         override init(frame frameRect: NSRect) {
             super.init(frame: frameRect)

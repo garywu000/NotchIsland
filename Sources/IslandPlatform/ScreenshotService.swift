@@ -16,7 +16,15 @@ public final class ScreenshotService {
     public private(set) var needsDesktopAccess = false
     /// The Screenshot Inbox waits for the user to ask before touching the Desktop.
     public var desktopNotAsked: Bool { isDesktopAccessDeferred(for: folder) }
-    private func isDesktop(_ url: URL) -> Bool { url.path == home.appendingPathComponent("Desktop").path }
+    /// Folders macOS asks about (Files & Folders, iCloud Drive, other volumes): the inbox waits for the user's click
+    /// before reading any of them, not only the Desktop (Codex 0.9.0 sweep #5).
+    private func isDesktop(_ url: URL) -> Bool { Self.isProtected(url.standardizedFileURL.path, home: home.standardizedFileURL.path) }
+    public nonisolated static func isProtected(_ path: String, home: String) -> Bool {
+        let protected = ["Desktop", "Documents", "Downloads", "Library/Mobile Documents"].map { home + "/" + $0 }
+        return path.hasPrefix("/Volumes/") || protected.contains { path == $0 || path.hasPrefix($0 + "/") }
+    }
+    /// What the access button names: "Desktop", or the folder's own name.
+    public var folderName: String { folder.lastPathComponent }
     private func isDesktopAccessDeferred(for folder: URL) -> Bool {
         !settings.screenshotDesktopAccessRequested && isDesktop(folder)
     }
@@ -88,7 +96,7 @@ public final class ScreenshotService {
         query.searchScopes = [folder.path]
         for name in [Notification.Name.NSMetadataQueryDidFinishGathering, .NSMetadataQueryDidUpdate] {
             observers.append(NotificationCenter.default.addObserver(forName: name, object: query, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.refresh() }
+                MainActor.assumeIsolated { self?.refreshSoon() }
             })
         }
         self.query = query
@@ -96,7 +104,7 @@ public final class ScreenshotService {
         let fd = open(folder.path, O_EVTONLY)
         if fd >= 0 {
             let watcher = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: [.write, .rename, .delete], queue: .main)
-            watcher.setEventHandler { [weak self] in MainActor.assumeIsolated { self?.refresh() } }
+            watcher.setEventHandler { [weak self] in MainActor.assumeIsolated { self?.refreshSoon() } }
             watcher.setCancelHandler { close(fd) }
             watch = watcher
             watcher.resume()
@@ -117,6 +125,8 @@ public final class ScreenshotService {
         watch = nil
         tidyTimer?.invalidate()
         tidyTimer = nil
+        pendingRefresh?.cancel(); pendingRefresh = nil
+        verdicts = [:]
     }
     /// Rebind when the system screenshot location changes, and retry access when Settings is revisited.
     public func reconcileFolder(retryAccess: Bool = false) {
@@ -167,11 +177,35 @@ public final class ScreenshotService {
         if kept.contains(where: { matches($0, url: url, inode: id) }) { return true }
         return url.deletingLastPathComponent().path == folder.appendingPathComponent("Kept", isDirectory: true).path
     }
+    /// Folder and Spotlight events come in bursts (one screenshot fires several): they're folded into one pass
+    /// a moment later (Codex 0.9.0 sweep #9).
+    @ObservationIgnored private var pendingRefresh: DispatchWorkItem?
+    private func refreshSoon() {
+        guard pendingRefresh == nil else { return }
+        let work = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.pendingRefresh = nil; self?.refresh() } }
+        pendingRefresh = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: work)
+    }
+    /// Whether each file in the folder is a screenshot, so a busy Desktop's other files are asked about once, not
+    /// on every pass. A "no" is kept only for files older than a minute (a new screenshot's flag can come late).
+    @ObservationIgnored private var verdicts: [URL: (inode: UInt64?, capture: Bool)] = [:]
+    private func isCaptureRemembered(_ url: URL, created: Date?) -> Bool {
+        let key = url.standardizedFileURL, id = inode(url)
+        if let known = verdicts[key], known.inode == id { return known.capture }
+        let capture = isRegular(url) && Self.isCapture(url)
+        if capture || Date.now.timeIntervalSince(created ?? .now) > 60 { verdicts[key] = (id, capture) }
+        return capture
+    }
     private func refresh() {
+        pendingRefresh?.cancel(); pendingRefresh = nil
         let folder = folder
         guard settings.screenshotsEnabled, !isDesktopAccessDeferred(for: folder) else { return }
         let listed = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.creationDateKey])) ?? []
-        var captures = Set(listed.filter { isRegular($0) && Self.isCapture($0) }.map(\.standardizedFileURL))
+        let present = Set(listed.map(\.standardizedFileURL))
+        verdicts = verdicts.filter { present.contains($0.key) }
+        var captures = Set(listed.filter {
+            isCaptureRemembered($0, created: try? $0.resourceValues(forKeys: [.creationDateKey]).creationDate)
+        }.map(\.standardizedFileURL))
         if let query {
             query.disableUpdates()
             for result in query.results {
@@ -206,47 +240,48 @@ public final class ScreenshotService {
             return true
         } catch { return false }
     }
-    public func keep(_ url: URL) { setKept(url, true) }
-    public func unkeep(_ url: URL) { setKept(url, false) }
-    private func setKept(_ url: URL, _ value: Bool) {
+    /// Returns where the file is afterwards (it moves into or out of Kept/), or nil if nothing changed.
+    @discardableResult public func keep(_ url: URL) -> URL? { setKept(url, true) }
+    @discardableResult public func unkeep(_ url: URL) -> URL? { setKept(url, false) }
+    @discardableResult private func setKept(_ url: URL, _ value: Bool) -> URL? {
         if let i = samples.firstIndex(where: { $0.url == url }) {
             samples[i].isKept = value
             if let j = items.firstIndex(where: { $0.url == url }) { items[j].isKept = value }
-            return
+            return url
         }
-        guard items.contains(where: { $0.url == url }), isRegular(url), let id = inode(url) else { return }
+        guard items.contains(where: { $0.url == url }), isRegular(url), let id = inode(url) else { return nil }
         let existing = kept.first { matches($0, url: url, inode: id) }
-        guard isKept(url) != value else { return }
+        guard isKept(url) != value else { return nil }
         let fm = FileManager.default
         let before = kept
         var destination = url
         if value {
-            guard Self.isCapture(url), url.deletingLastPathComponent().standardizedFileURL.path == folder.path else { return }
+            guard Self.isCapture(url), url.deletingLastPathComponent().standardizedFileURL.path == folder.path else { return nil }
             let keptFolder = folder.appendingPathComponent("Kept", isDirectory: true)
             do {
                 try fm.createDirectory(at: keptFolder, withIntermediateDirectories: false)
             } catch {
-                guard (try? fm.attributesOfItem(atPath: keptFolder.path)[.type] as? FileAttributeType) == .typeDirectory else { return }
+                guard (try? fm.attributesOfItem(atPath: keptFolder.path)[.type] as? FileAttributeType) == .typeDirectory else { return nil }
             }
             destination = uniqueDestination(in: keptFolder, name: url.lastPathComponent)
             // Persist the identity before moving, so an interrupted move still leaves a recoverable record.
             kept.append(Kept(url: destination, inode: id, volumeUUID: volumeUUID(url), originalURL: url))
         } else {
             let parent = existing?.originalURL?.deletingLastPathComponent() ?? folder
-            guard (try? fm.attributesOfItem(atPath: parent.path)[.type] as? FileAttributeType) == .typeDirectory else { return }
+            guard (try? fm.attributesOfItem(atPath: parent.path)[.type] as? FileAttributeType) == .typeDirectory else { return nil }
             destination = uniqueDestination(in: parent, name: existing?.originalURL?.lastPathComponent ?? url.lastPathComponent)
             if url.deletingLastPathComponent().path == parent.path { destination = url }
             kept.removeAll { matches($0, url: url, inode: id) }
         }
-        if value, !saveKept() { kept = before; return }
+        if value, !saveKept() { kept = before; return nil }
         if destination != url {
             do { try fm.moveItem(at: url, to: destination) }
-            catch { kept = before; if value { saveKept() }; return }
+            catch { kept = before; if value { saveKept() }; return nil }
         }
         if !value, !saveKept() {
             kept = before
             if destination != url { try? fm.moveItem(at: destination, to: url) }
-            return
+            return nil
         }
         seen[destination] = id
         var mutable = destination
@@ -258,6 +293,7 @@ public final class ScreenshotService {
             try? mutable.setResourceValues(tags)
         }
         refresh()
+        return destination
     }
     private func uniqueDestination(in folder: URL, name: String) -> URL {
         let candidate = folder.appendingPathComponent(name)
@@ -306,21 +342,28 @@ public final class ScreenshotService {
             return item
         }
     }
-    public nonisolated static func tidyCandidates(_ items: [ScreenshotItem], folder: URL, days: Int, now: Date, isCapture: (URL) -> Bool) -> [URL] {
+    public nonisolated static func tidyCandidates(_ items: [ScreenshotItem], folder: URL, days: Int, now: Date, since: Date? = nil,
+                                                  isCapture: (URL) -> Bool) -> [URL] {
         guard days > 0 else { return [] }
-        return items.filter { !$0.isKept && $0.url.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL.path == folder.resolvingSymlinksInPath().standardizedFileURL.path
-            && now.timeIntervalSince($0.date) > Double(days) * 86400 && isCapture($0.url) }.map(\.url)
+        return items.filter { item in !item.isKept && item.url.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL.path == folder.resolvingSymlinksInPath().standardizedFileURL.path
+            && since.map { item.date >= $0 } ?? true
+            && now.timeIntervalSince(item.date) > Double(days) * 86400 && isCapture(item.url) }.map(\.url)
     }
     public func tidy() {
         let folder = folder
         guard settings.screenshotsEnabled, settings.screenshotTidyDays > 0, !isDesktopAccessDeferred(for: folder) else { return }
+        // First run: start the clock now, so screenshots that were already there are never trashed.
+        guard let since = settingsStore?.value.screenshotTidySince ?? settings.screenshotTidySince else {
+            settingsStore?.value.screenshotTidySince = .now
+            return
+        }
         let listed = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.creationDateKey])) ?? []
         let candidates = listed.compactMap { url -> ScreenshotItem? in
             guard let date = try? url.resourceValues(forKeys: [.creationDateKey]).creationDate else { return nil }
             return ScreenshotItem(url: url, date: date, isKept: isKept(url))
         }
         let identities = Dictionary(uniqueKeysWithValues: candidates.compactMap { item in inode(item.url).map { (item.url, $0) } })
-        for url in Self.tidyCandidates(candidates, folder: folder, days: settings.screenshotTidyDays, now: .now, isCapture: { isRegular($0) && Self.isCapture($0) }) {
+        for url in Self.tidyCandidates(candidates, folder: folder, days: settings.screenshotTidyDays, now: .now, since: since, isCapture: { isRegular($0) && Self.isCapture($0) }) {
             guard let id = identities[url], inode(url) == id, !isKept(url), isRegular(url), Self.isCapture(url) else { continue }
             _ = try? FileManager.default.trashItem(at: url, resultingItemURL: nil)
         }

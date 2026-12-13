@@ -409,6 +409,17 @@ public final class ShelfService {
     public func deselectAll() { shelf.deselectAll() }
 
     public var cacheDirectory: URL { store.cacheDirectory }
+    /// Inputs a drop action made from a raw drag (an image, link or text) live in their own cache folder; once the
+    /// action is done, one that didn't end up on the Shelf is removed (Codex 0.9.0 sweep #12). Never touches the
+    /// user's own files: only a file directly inside the cache folder named for that item.
+    public func discardTemporaryInputs(_ inputs: [ShelfItem]) {
+        let onShelf = Set(shelf.items.map(\.id))
+        for item in inputs where !onShelf.contains(item.id) {
+            let folder = cacheDirectory.appendingPathComponent(item.id.uuidString, isDirectory: true).standardizedFileURL.path
+            guard item.url.deletingLastPathComponent().standardizedFileURL.path == folder else { continue }
+            store.discardCacheFolder(for: item.id)
+        }
+    }
     public var dropActionCacheDirectory: URL { cacheDirectory.appendingPathComponent("Drop Actions", isDirectory: true) }
     package var inventoryURL: URL { store.fileURL }
 

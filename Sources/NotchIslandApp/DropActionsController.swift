@@ -110,7 +110,10 @@ final class DropActionsController {
                 showsProgress = true
                 activities.postInternal(.init(id: Self.activityID, title: action.title, symbol: action.symbol))
             }
+            // Raw-drag inputs are removed afterwards unless something still needs them (see below).
+            var temporary: [ShelfItem] = []
             defer {
+                shelf.discardTemporaryInputs(temporary)
                 progress.cancel()
                 if showsProgress { activities.removeInternal(id: Self.activityID) }
                 showsProgress = false
@@ -121,6 +124,7 @@ final class DropActionsController {
 
             do {
                 guard var items = try await materialize() else { return }
+                temporary = items
                 await Task.yield()
                 try Task.checkCancellation()
                 guard !items.isEmpty, items.allSatisfy({ !$0.isMissing }) else {
@@ -137,6 +141,7 @@ final class DropActionsController {
                         return
                     }
                     // A file promise can arrive incomplete or differ from its declared type.
+                    temporary = []
                     let count = shelf.addItems(items)
                     island?.openTab(.shelf)
                     let title = incomplete ? "Some items couldn't be read" : (count > 0 ? "Added to Shelf" : "Already on the Shelf")
@@ -146,6 +151,7 @@ final class DropActionsController {
                 if interactive, case let .rename(pattern, folder) = action.kind {
                     items.removeAll { $0.kind == .text || $0.kind == .link }
                     if pattern.isEmpty {
+                        temporary = []   // the rename sheet still needs them
                         island?.showRenameSheet(items: items, folder: folder)
                         return
                     }
@@ -157,6 +163,12 @@ final class DropActionsController {
                     let title = count == 0 ? "Already on the Shelf" : count == 1 ? "Added to Shelf" : "Added \(count) items to Shelf"
                     island?.showTransient(.notice(title: title, symbol: action.symbol))
                     return
+                }
+                // Only actions that are finished with their inputs when they return; Share, Open With, Reveal,
+                // Copy Path and the like hand the file to someone who may read it later, and moves keep Undo.
+                switch action.kind {
+                case .copyTo, .zip, .imageConvert, .extractText, .combinePDF: break
+                default: temporary = []
                 }
                 let references = shelf.relocationSnapshot(for: items)
                 let result = try await runner.run(action, on: items.map(\.url), shareFrom: island?.panel.contentView,
@@ -263,12 +275,22 @@ final class DropActionsController {
                 notice(issue)
                 continue
             }
-            start(action, on: island, interactive: false, watched: candidate) { [watcher] in
+            start(action, on: island, interactive: false, watched: candidate) { [watcher, weak self] in
                 if let candidate, !(await watcher.claim(candidate)) { return nil }
-                return try await Self.fileItems(urls)
+                let items = try await Self.fileItems(urls)
+                // The watch may have been turned off during those waits: then nothing happens to the file
+                // (Codex 0.9.0 sweep #3; a Trash watch must never act after it's disabled).
+                if let candidate, self?.watchStillWants(candidate) != true { return nil }
+                return items
             }
             return
         }
+    }
+
+    private func watchStillWants(_ candidate: FolderWatcher.Candidate) -> Bool {
+        guard let hub, hub.settings.folderWatches.contains(candidate.watch) else { return false }
+        return candidate.watch.actionID == "shelf"
+            || hub.settings.dropActions.contains { $0.enabled && $0.id == candidate.watch.actionID }
     }
 
     @concurrent private static func fileItems(_ urls: [URL]) async throws -> [ShelfItem] {

@@ -205,7 +205,10 @@ private struct WaveformBars: NSViewRepresentable {
         /// viewer, which is what keeps the audio tap running, and a 30 fps display link drives the heights.
         private func reconcileLive() {
             let visible = window?.occlusionState.contains(.visible) == true
-            let wanted = visible && spec?.playing == true && spec?.reduced == false
+            // Live levels off or not allowed: the built-in loop animates by itself, so no display link at all
+            // (it used to tick 20–30 times a second finding nothing; Codex 0.9.0 sweep #18).
+            let live = LiveWaveform.shared.enabled && LiveWaveform.shared.permitted
+            let wanted = live && visible && spec?.playing == true && spec?.reduced == false
             if wanted {
                 LiveWaveform.shared.addViewer(ObjectIdentifier(self))
                 if link == nil {

@@ -131,14 +131,17 @@ public struct QuietInstallRule: Sendable, Equatable {
         public var mediaPlaying: Bool
         public var captureActive: Bool
         public var dragging: Bool
-        public init(idleSeconds: TimeInterval, islandOpen: Bool, mediaPlaying: Bool, captureActive: Bool, dragging: Bool) {
+        /// A timer (running or paused) or a file action is in progress: a relaunch would lose it (Codex 0.9.0 sweep #2).
+        public var busy: Bool
+        public init(idleSeconds: TimeInterval, islandOpen: Bool, mediaPlaying: Bool, captureActive: Bool, dragging: Bool,
+                    busy: Bool = false) {
             self.idleSeconds = idleSeconds; self.islandOpen = islandOpen; self.mediaPlaying = mediaPlaying
-            self.captureActive = captureActive; self.dragging = dragging
+            self.captureActive = captureActive; self.dragging = dragging; self.busy = busy
         }
     }
 
     public func allows(_ m: Moment) -> Bool {
-        guard m.idleSeconds.isFinite, !m.captureActive, !m.dragging else { return false }
+        guard m.idleSeconds.isFinite, !m.captureActive, !m.dragging, !m.busy else { return false }
         return m.idleSeconds >= (m.mediaPlaying ? minimumIdleWhilePlaying : minimumIdle)
     }
 }

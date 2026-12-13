@@ -172,3 +172,11 @@ struct CustomizationReviewTests {
         #expect(TabOrder.ordered([.now, .shelf, .now], by: ["shelf"]) == [.now, .now, .shelf])
     }
 }
+
+@Test func quietInstallWaitsForTimersAndFileActions() {
+    let rule = QuietInstallRule()
+    let away = QuietInstallRule.Moment(idleSeconds: 600, islandOpen: false, mediaPlaying: false, captureActive: false, dragging: false)
+    #expect(rule.allows(away))
+    var busy = away; busy.busy = true
+    #expect(!rule.allows(busy))   // Codex 0.9.0 sweep #2: a relaunch would lose the timer
+}
