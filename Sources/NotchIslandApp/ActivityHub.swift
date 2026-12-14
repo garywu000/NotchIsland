@@ -11,7 +11,7 @@ import IslandPlatform
 final class ActivityHub {
     enum CalendarAccess { case notAsked, granted, denied }
 
-    let shelf = ShelfService()
+    let shelf = ShelfService(resolveInBackground: true)
     let updates = UpdateService()
     let clipboard = ClipboardHistoryService()
     let agents = AgentService()

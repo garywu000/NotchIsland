@@ -28,7 +28,7 @@ enum DiagnosticsReport {
         }
         lines += ["", "Islands:"]
         for island in hub.islands {
-            lines.append("  \(island.geometry.isFloating ? "pill" : "notch"): \(island.presentation), \(island.machine.compactStyle)"
+            lines.append("  \(island.geometry.isFloating ? "pill" : "notch"): \(plain(island.presentation)), \(plain(island.machine.compactStyle))"
                          + (island.geometry.isFloating ? ", crowdedBar=\(island.pillCrowded)" : ""))
         }
         lines += [
@@ -72,5 +72,11 @@ enum DiagnosticsReport {
             $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(MACH_TASK_BASIC_INFO), $0, &count) }
         }
         return result == KERN_SUCCESS ? Int(info.resident_size / 1_048_576) : -1
+    }
+
+    /// "transient(IslandCore.TransientKind.inputSource)" → "transient(inputSource)": readable in a bug report.
+    private static func plain(_ value: Any) -> String {
+        String(describing: value).replacing(/[A-Za-z]+\.(?:[A-Za-z]+\.)*([a-z][A-Za-z]*)/) { $0.output.1 }
+            .replacing("Optional(", with: "(")
     }
 }
