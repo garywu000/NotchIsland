@@ -336,7 +336,7 @@ final class IslandController: TrayHost {
         guard !machine.isFullScreen, !isMeasuringAnimation, dropInterface == nil, !hub.dropActions.isRunning else { return }
         if shelfDropArmed || presentation == .dropTarget { cancelDrop(abandonIntake: true) }
         let shelf = hub.shelf
-        shelf.refreshMissing()
+        shelf.refreshMissingInBackground()
         let selection = shelf.shelf.selection
         let ids = selection.isEmpty ? Set(shelf.shelf.items.map(\.id)) : selection
         let items = shelf.available(ids)
@@ -837,7 +837,7 @@ final class IslandController: TrayHost {
         }
         if case .expanded(_, .shelf) = presentation,
            before != .expanded(.hover, .shelf), before != .expanded(.pinned, .shelf) {
-            hub.shelf.refreshMissing()
+            hub.shelf.refreshMissingInBackground()
         }
         // A tab button or a two-finger swipe: the card takes the new tab's height either way. Swipes used to keep
         // the old tab's height, cutting off Now after Clipboard until something else resized it (friend's report).

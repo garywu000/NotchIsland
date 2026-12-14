@@ -386,3 +386,28 @@ private struct FakeShelfPromiseReceiver: ShelfPromiseReceiver {
         #expect(try String(contentsOf: saved.url, encoding: .utf8) == "separate item")
     }
 }
+
+/// Codex 0.9.0 sweep #10: launch lists saved files at once and resolves them in the background.
+@Test @MainActor func shelfResolvesSavedFilesInTheBackground() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let suite = "ShelfServiceTests.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let original = root.appendingPathComponent("a.txt"), renamed = root.appendingPathComponent("b.txt")
+    try Data("a".utf8).write(to: original)
+    let first = ShelfService(store: ShelfStore(directory: root), defaults: defaults)
+    first.add(fileURLs: [original])
+    first.flush()
+    try FileManager.default.moveItem(at: original, to: renamed)
+
+    let second = ShelfService(store: ShelfStore(directory: root), defaults: defaults, resolveInBackground: true)
+    #expect(second.shelf.items.first?.url.standardizedFileURL == original.standardizedFileURL)   // shown as saved
+    for _ in 0..<200 where second.shelf.items.first?.url.standardizedFileURL != renamed.standardizedFileURL {
+        try await Task.sleep(for: .milliseconds(10))
+    }
+    #expect(second.shelf.items.first?.url.standardizedFileURL == renamed.standardizedFileURL)
+    #expect(second.shelf.items.first?.isMissing == false)
+    second.flush()
+}

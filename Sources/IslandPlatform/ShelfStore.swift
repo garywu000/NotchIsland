@@ -58,7 +58,10 @@ public final class ShelfStore {
 
     var fileURL: URL { directory.appendingPathComponent("Shelf.json") }
 
-    public func load() -> [ShelfItem] {
+    /// `resolveFiles: false` lists saved files at their last known paths at once; the caller resolves them off the main
+    /// thread afterwards (`ShelfService.refreshMissingInBackground`), so a stalled network share can't hold up launch
+    /// (Codex 0.9.0 sweep #10).
+    public func load(resolveFiles: Bool = true) -> [ShelfItem] {
         guard !readOnly else { return [] }
         let fm = FileManager.default
         bookmarks.removeAll()
@@ -104,7 +107,9 @@ public final class ShelfStore {
                 }
                 var item = ShelfItem(id: record.id, kind: record.kind, displayName: record.displayName,
                                      url: url, dateAdded: record.dateAdded)
-                if item.kind == .file {
+                if item.kind == .file, !resolveFiles {
+                    // Shown as saved; checked in the background.
+                } else if item.kind == .file {
                     let previousBookmark = bookmarks[item.id]
                     item = resolve(item)
                     changed = changed || previousBookmark != bookmarks[item.id] || item.url != url
@@ -159,26 +164,34 @@ public final class ShelfStore {
 
     /// Retain the original bookmark even while its target is unavailable.
     public func resolve(_ item: ShelfItem) -> ShelfItem {
+        let (result, bookmark) = Self.resolved(item, bookmark: bookmarks[item.id])
+        if item.kind == .file { bookmarks[item.id] = bookmark }
+        return result
+    }
+
+    /// The same check without touching the store, so it can run on any thread: the item as found now, and the
+    /// bookmark to keep for it.
+    nonisolated public static func resolved(_ item: ShelfItem, bookmark: Data?) -> (item: ShelfItem, bookmark: Data?) {
         var result = item
-        if item.kind == .file, let data = bookmarks[item.id] {
+        if item.kind == .file, let data = bookmark {
             var stale = false
             if let url = try? URL(resolvingBookmarkData: data, options: [.withoutUI, .withoutMounting],
                                   relativeTo: nil, bookmarkDataIsStale: &stale),
                FileManager.default.fileExists(atPath: url.path) {
                 result.url = url
                 result.isMissing = false
-                if stale { bookmarks[item.id] = (try? url.bookmarkData(options: [])) ?? data }
-                return result
+                return (result, stale ? ((try? url.bookmarkData(options: [])) ?? data) : data)
             }
             result.isMissing = true
-            return result
+            return (result, data)
         }
         result.isMissing = !FileManager.default.fileExists(atPath: item.url.path)
-        if item.kind == .file, !result.isMissing {
-            bookmarks[item.id] = try? item.url.bookmarkData(options: [])
-        }
-        return result
+        if item.kind == .file, !result.isMissing { return (result, try? item.url.bookmarkData(options: [])) }
+        return (result, bookmark)
     }
+
+    func bookmark(for id: UUID) -> Data? { bookmarks[id] }
+    func setBookmark(_ data: Data?, for id: UUID) { bookmarks[id] = data }
 
     func resolveForRefresh(_ item: ShelfItem) -> (item: ShelfItem, bookmarkChanged: Bool) {
         let previous = bookmarks[item.id]

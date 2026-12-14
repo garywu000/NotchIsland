@@ -101,7 +101,7 @@ public final class NotificationMirrorWatcher {
     /// Opens the notification the way clicking the macOS banner does.
     public func open(_ note: MirroredNotification) {
         guard let element = elements[note.id] else { activateApp(note); return }
-        if let show = actionNames(element).first(where: { MirroredNotificationParser.actionName($0) == "Show" }) {
+        if let show = Self.actionNames(element).first(where: { MirroredNotificationParser.actionName($0) == "Show" }) {
             if AXUIElementPerformAction(element, show as CFString) == .success { return }
         }
         if AXUIElementPerformAction(element, kAXPressAction as CFString) != .success { activateApp(note) }
@@ -111,12 +111,12 @@ public final class NotificationMirrorWatcher {
     @discardableResult
     public func perform(_ action: String, on note: MirroredNotification) -> Bool {
         guard let element = elements[note.id] else { return false }
-        if actionNames(element).contains(action) {
+        if Self.actionNames(element).contains(action) {
             return AXUIElementPerformAction(element, action as CFString) == .success
         }
         // Calls may draw Accept / Decline as buttons inside the banner instead of actions on it.
-        for button in descendants(of: element, role: kAXButtonRole as String, depth: 6)
-        where label(of: button) == MirroredNotificationParser.actionName(action) {
+        for button in Self.descendants(of: element, role: kAXButtonRole as String, depth: 6)
+        where Self.label(of: button) == MirroredNotificationParser.actionName(action) {
             return AXUIElementPerformAction(button, kAXPressAction as CFString) == .success
         }
         return false
@@ -140,11 +140,11 @@ public final class NotificationMirrorWatcher {
                 guard self.hidesBanners, self.isRunning else { self.lastCloseSkip = "off"; return }
                 guard isShown() else { self.lastCloseSkip = "not shown"; return }
                 guard let element = self.elements[note.id] else { self.lastCloseSkip = "gone"; return }
-                guard self.bannerLooksSafe(element, id: note.id) else { return }
+                guard await self.bannerLooksSafe(element, id: note.id) else { return }
             }
             guard let self, let element = self.elements[note.id], isShown() else { return }
             let started = DispatchTime.now().uptimeNanoseconds
-            if let close = self.actionNames(element).first(where: { MirroredNotificationParser.isClose($0) }),
+            if let close = Self.actionNames(element).first(where: { MirroredNotificationParser.isClose($0) }),
                AXUIElementPerformAction(element, close as CFString) == .success {
                 self.closedCount += 1
             }
@@ -155,33 +155,72 @@ public final class NotificationMirrorWatcher {
     /// Debug: whether the island said it showed the last notification.
     public func noteIslandAnswer(_ shown: Bool) { if !shown { lastCloseSkip = "island didn't show it" } }
 
-    private func bannerLooksSafe(_ element: AXUIElement, id: String) -> Bool {
+    private func bannerLooksSafe(_ element: AXUIElement, id: String) async -> Bool {
         guard subroles[id]?.hasPrefix("AXNotificationCenterBanner") == true else { lastCloseSkip = "not a banner"; return false }
-        AXUIElementSetMessagingTimeout(element, 0.25)
-        var raw: CFArray?
-        guard AXUIElementCopyActionNames(element, &raw) == .success, let names = raw as? [String] else {
-            lastCloseSkip = "actions unreadable"; return false
+        let box = AXBox(element)
+        let check = await Self.onWorker { () -> SafetyCheck in
+            let element = box.element
+            AXUIElementSetMessagingTimeout(element, 0.25)
+            var raw: CFArray?
+            guard AXUIElementCopyActionNames(element, &raw) == .success, let names = raw as? [String] else {
+                return SafetyCheck(skip: "actions unreadable")
+            }
+            var error = 0
+            guard let buttons = Self.strictDescendants(of: element, role: kAXButtonRole as String, depth: 6, error: &error) else {
+                return SafetyCheck(skip: "children unreadable", actions: names, childError: error)
+            }
+            let labels = names + buttons.compactMap { Self.label(of: $0) }
+            return SafetyCheck(skip: "", actions: names,
+                               safe: !labels.contains { MirroredNotificationParser.isAccept($0) || MirroredNotificationParser.isDecline($0) })
         }
-        lastBannerActions = names.map(MirroredNotificationParser.actionName)
-        guard let buttons = strictDescendants(of: element, role: kAXButtonRole as String, depth: 6) else {
-            lastCloseSkip = "children unreadable"; return false
+        if !check.actions.isEmpty { lastBannerActions = check.actions.map(MirroredNotificationParser.actionName) }
+        if check.childError != 0 { lastChildError = check.childError }
+        lastCloseSkip = check.skip
+        return check.safe
+    }
+
+    // MARK: Worker
+
+    /// Accessibility calls into Notification Center are synchronous IPC; a slow or stuck Notification Center used to
+    /// stall the island's own UI. They run one at a time on this queue, with an overall budget per scan (Codex 0.9.0
+    /// sweep #7). AXUIElement is a thread-safe CF type, carried across in a box.
+    nonisolated private static let worker = DispatchQueue(label: "NotificationMirrorWatcher.ax", qos: .userInitiated)
+    nonisolated private static let scanBudget: UInt64 = 400_000_000   // 0.4 s per scan, then the rest waits for the next
+    private struct AXBox: @unchecked Sendable {
+        let element: AXUIElement
+        init(_ element: AXUIElement) { self.element = element }
+    }
+    private struct SafetyCheck: Sendable {
+        var skip: String
+        var actions: [String] = []
+        var childError = 0
+        var safe = false
+    }
+    private struct ScanResult: @unchecked Sendable {
+        var found: [(String, AXUIElement)] = []
+        var subroles: [String: String] = [:]
+        var notes: [String: MirroredNotification] = [:]
+        var read: Set<String> = []
+        var shape: [String]? = nil
+    }
+    nonisolated private static func onWorker<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
+        await withCheckedContinuation { continuation in
+            worker.async { continuation.resume(returning: work()) }
         }
-        lastCloseSkip = ""
-        let labels = names + buttons.compactMap { label(of: $0) }
-        return !labels.contains { MirroredNotificationParser.isAccept($0) || MirroredNotificationParser.isDecline($0) }
     }
 
     /// Like `descendants`, but nil if any read fails, so a timed-out read never counts as "no buttons".
-    private func strictDescendants(of element: AXUIElement, role: String, depth: Int) -> [AXUIElement]? {
+    nonisolated private static func strictDescendants(of element: AXUIElement, role: String, depth: Int,
+                                                      error: inout Int) -> [AXUIElement]? {
         guard depth > 0 else { return [] }
         var value: AnyObject?
         let result = AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &value)
         if result == .noValue || result == .attributeUnsupported { return [] }
-        guard result == .success else { lastChildError = Int(result.rawValue); return nil }
+        guard result == .success else { error = Int(result.rawValue); return nil }
         var out: [AXUIElement] = []
         for child in (value as? [AXUIElement]) ?? [] {
             if (attribute(child, kAXRoleAttribute) as? String) == role { out.append(child) }
-            guard let more = strictDescendants(of: child, role: role, depth: depth - 1) else { return nil }
+            guard let more = strictDescendants(of: child, role: role, depth: depth - 1, error: &error) else { return nil }
             out += more
         }
         return out
@@ -218,13 +257,19 @@ public final class NotificationMirrorWatcher {
     }
 
     /// Several events arrive for one banner: scan once, a moment later, when its texts are filled in.
+    private var scanning = false
+    private var rescan = false
     private func queueScan() {
-        guard pendingScan == nil, isRunning else { return }
+        guard isRunning else { return }
+        guard pendingScan == nil else { if scanning { rescan = true }; return }
         pendingScan = Task { @MainActor [weak self] in
             do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
             guard !Task.isCancelled, let self else { return }
+            self.scanning = true
+            await self.scan()
+            self.scanning = false
             self.pendingScan = nil
-            self.scan()
+            if self.rescan { self.rescan = false; self.queueScan() }
         }
     }
 
@@ -237,29 +282,46 @@ public final class NotificationMirrorWatcher {
         }
     }
 
-    private func scan() {
+    private func scan() async {
         guard isRunning, isTrusted(), let pid = notificationCenterPID() else { return }
         attach(to: pid)   // Notification Center restarts now and then
         let started = DispatchTime.now().uptimeNanoseconds
-        let app = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(app, 0.25)
-        var found: [(String, AXUIElement)] = []
-        subroles.removeAll(keepingCapacity: true)
-        for window in (attribute(app, kAXWindowsAttribute) as? [AXUIElement]) ?? [] {
-            // Banners live in an AXSystemDialog window too (macOS 26), so windows aren't skipped by subrole; only the
-            // open panel's history list is (see collect).
-            collect(window, depth: 0, into: &found)
+        let seenNow = Set(seen), tracing = tracing
+        let result = await Self.onWorker { () -> ScanResult in
+            let deadline = DispatchTime.now().uptimeNanoseconds + Self.scanBudget
+            let app = AXUIElementCreateApplication(pid)
+            AXUIElementSetMessagingTimeout(app, 0.25)
+            var result = ScanResult()
+            for window in (Self.attribute(app, kAXWindowsAttribute) as? [AXUIElement]) ?? [] {
+                // Banners live in an AXSystemDialog window too (macOS 26), so windows aren't skipped by subrole; only
+                // the open panel's history list is (see collect).
+                Self.collect(window, depth: 0, deadline: deadline, into: &result.found, subroles: &result.subroles)
+            }
+            // Only items not reported yet are read (normally none or one).
+            for (id, element) in result.found where !seenNow.contains(id) && !result.read.contains(id) {
+                guard DispatchTime.now().uptimeNanoseconds < deadline else { break }
+                result.read.insert(id)
+                if let note = Self.read(element, id: id, deadline: deadline) { result.notes[id] = note }
+            }
+            if tracing { result.shape = Self.shapeLines(app) }
+            return result
         }
-        lastFound = found.count
-        elements = Dictionary(found, uniquingKeysWith: { a, _ in a })
-        let notes = newNotifications(ids: found.map(\.0), now: ProcessInfo.processInfo.systemUptime) { id in
-            elements[id].flatMap { read($0, id: id) }
+        guard isRunning else { return }
+        subroles = result.subroles
+        lastFound = result.found.count
+        elements = Dictionary(result.found, uniquingKeysWith: { a, _ in a })
+        let running = NSWorkspace.shared.runningApplications
+        // An item the budget left unread counts as not filled in yet: it gets the quick second look below.
+        let notes = newNotifications(ids: result.found.map(\.0), now: ProcessInfo.processInfo.systemUptime) { id in
+            guard var note = result.notes[id] else { return nil }
+            note.bundleID = running.first { $0.localizedName == note.app }?.bundleIdentifier
+            return note
         }
         lastScanMicroseconds = Int((DispatchTime.now().uptimeNanoseconds - started) / 1000)
         // A banner seen with its text not filled in yet gets a quick second look, instead of waiting for the next
         // 3 s poll, by which time it may be gone (Codex 0.8.0 r2 #4).
         if !retryUntil.isEmpty { scheduleFollowUp() }
-        if tracing { recordShape(app) }
+        if let shape = result.shape { recordShape(shape) }
         for note in notes {
             reportedCount += 1
             stream.continuation.yield(.appNotification(note))
@@ -301,8 +363,9 @@ public final class NotificationMirrorWatcher {
     }
 
     /// Finds notification items, skipping the widget area (calendar, weather…) without walking into it.
-    private func collect(_ element: AXUIElement, depth: Int, into found: inout [(String, AXUIElement)]) {
-        guard depth < 12, found.count < 12 else { return }
+    nonisolated private static func collect(_ element: AXUIElement, depth: Int, deadline: UInt64,
+                                            into found: inout [(String, AXUIElement)], subroles: inout [String: String]) {
+        guard depth < 12, found.count < 12, DispatchTime.now().uptimeNanoseconds < deadline else { return }
         let id = attribute(element, kAXIdentifierAttribute) as? String
         if id?.hasPrefix("widget") == true { return }
         let subrole = attribute(element, kAXSubroleAttribute) as? String
@@ -315,36 +378,34 @@ public final class NotificationMirrorWatcher {
             return
         }
         for child in (attribute(element, kAXChildrenAttribute) as? [AXUIElement]) ?? [] {
-            collect(child, depth: depth + 1, into: &found)
+            collect(child, depth: depth + 1, deadline: deadline, into: &found, subroles: &subroles)
         }
     }
 
-    private func fallbackID(_ element: AXUIElement) -> String {
+    nonisolated private static func fallbackID(_ element: AXUIElement) -> String {
         "desc:" + ((attribute(element, kAXDescriptionAttribute) as? String) ?? "\(CFHash(element))")
     }
 
-    private func read(_ element: AXUIElement, id: String) -> MirroredNotification? {
+    nonisolated private static func read(_ element: AXUIElement, id: String, deadline: UInt64) -> MirroredNotification? {
         var texts: [String: String] = [:]
-        for text in descendants(of: element, role: kAXStaticTextRole as String, depth: 6) {
+        for text in descendants(of: element, role: kAXStaticTextRole as String, depth: 6, deadline: deadline) {
             guard let key = attribute(text, kAXIdentifierAttribute) as? String, texts[key] == nil,
                   let value = attribute(text, kAXValueAttribute) as? String else { continue }
             texts[key] = value
         }
         var actions = actionNames(element)
         // Buttons inside the banner (a call's Accept / Decline) count as its actions too.
-        for button in descendants(of: element, role: kAXButtonRole as String, depth: 6) {
+        for button in descendants(of: element, role: kAXButtonRole as String, depth: 6, deadline: deadline) {
             if let name = label(of: button), MirroredNotificationParser.isAccept(name) || MirroredNotificationParser.isDecline(name) {
                 actions.append(name)
             }
         }
-        guard var note = MirroredNotificationParser.parse(id: id, description: attribute(element, kAXDescriptionAttribute) as? String,
-                                                          texts: texts, actions: actions) else { return nil }
-        note.bundleID = NSWorkspace.shared.runningApplications.first { $0.localizedName == note.app }?.bundleIdentifier
-        return note
+        return MirroredNotificationParser.parse(id: id, description: attribute(element, kAXDescriptionAttribute) as? String,
+                                                texts: texts, actions: actions)
     }
 
-    private func recordShape(_ app: AXUIElement) {
-        var lines: [String] = ["\(Date().formatted(date: .omitted, time: .standard)) events=\(eventCount)"]
+    nonisolated private static func shapeLines(_ app: AXUIElement) -> [String] {
+        var lines: [String] = []
         func walk(_ e: AXUIElement, _ depth: Int) {
             guard depth < 16, lines.count < 300 else { return }
             let role = attribute(e, kAXRoleAttribute) as? String ?? "?"
@@ -355,6 +416,11 @@ public final class NotificationMirrorWatcher {
             for child in (attribute(e, kAXChildrenAttribute) as? [AXUIElement]) ?? [] { walk(child, depth + 1) }
         }
         for window in (attribute(app, kAXWindowsAttribute) as? [AXUIElement]) ?? [] { walk(window, 0) }
+        return lines
+    }
+
+    private func recordShape(_ walked: [String]) {
+        let lines = ["\(Date().formatted(date: .omitted, time: .standard)) events=\(eventCount)"] + walked
         let shape = lines.dropFirst().joined(separator: "\n")
         if shapes.last.map({ $0.split(separator: "\n").dropFirst().joined(separator: "\n") }) != shape {
             shapes.append(lines.joined(separator: "\n"))
@@ -364,30 +430,31 @@ public final class NotificationMirrorWatcher {
 
     // MARK: Accessibility helpers
 
-    private func attribute(_ element: AXUIElement, _ name: String) -> AnyObject? {
+    nonisolated private static func attribute(_ element: AXUIElement, _ name: String) -> AnyObject? {
         var value: AnyObject?
         return AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success ? value : nil
     }
 
-    private func actionNames(_ element: AXUIElement) -> [String] {
+    nonisolated private static func actionNames(_ element: AXUIElement) -> [String] {
         var names: CFArray?
         guard AXUIElementCopyActionNames(element, &names) == .success else { return [] }
         return (names as? [String]) ?? []
     }
 
-    private func label(of element: AXUIElement) -> String? {
+    nonisolated private static func label(of element: AXUIElement) -> String? {
         for name in [kAXTitleAttribute, kAXDescriptionAttribute] {
             if let s = attribute(element, name) as? String, !s.isEmpty { return s }
         }
         return nil
     }
 
-    private func descendants(of element: AXUIElement, role: String, depth: Int) -> [AXUIElement] {
-        guard depth > 0 else { return [] }
+    nonisolated private static func descendants(of element: AXUIElement, role: String, depth: Int,
+                                                deadline: UInt64 = .max) -> [AXUIElement] {
+        guard depth > 0, DispatchTime.now().uptimeNanoseconds < deadline else { return [] }
         var out: [AXUIElement] = []
         for child in (attribute(element, kAXChildrenAttribute) as? [AXUIElement]) ?? [] {
             if (attribute(child, kAXRoleAttribute) as? String) == role { out.append(child) }
-            out += descendants(of: child, role: role, depth: depth - 1)
+            out += descendants(of: child, role: role, depth: depth - 1, deadline: deadline)
         }
         return out
     }

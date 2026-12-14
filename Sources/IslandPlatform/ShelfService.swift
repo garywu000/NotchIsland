@@ -50,11 +50,12 @@ public final class ShelfService {
         [.fileURL] + NSFilePromiseReceiver.readableDraggedTypes.map { NSPasteboard.PasteboardType($0) }
         + [.png, .tiff, .string, .URL]
 
-    public init(store: ShelfStore = ShelfStore(), defaults: UserDefaults = .standard) {
+    public init(store: ShelfStore = ShelfStore(), defaults: UserDefaults = .standard, resolveInBackground: Bool = false) {
         self.store = store
         self.defaults = defaults
         removeAfterDragOut = defaults.bool(forKey: "ShelfRemoveAfterDragOut")
-        shelf.add(store.load())
+        shelf.add(store.load(resolveFiles: !resolveInBackground))
+        if resolveInBackground { refreshMissingInBackground() }
     }
 
     public func flush() { store.flush() }
@@ -574,6 +575,40 @@ public final class ShelfService {
         guard !removed.isEmpty else { return }
         for item in removed { invalidateThumbnail(item.id) }
         store.deferDeletion(of: removed, remaining: shelf.items)
+    }
+
+    @ObservationIgnored private var refreshTask: Task<Void, Never>?
+    /// Bookmark resolution and existence checks can block on a stalled network share, so the app runs them on a
+    /// background queue, one pass at a time, and applies a result only to an entry that hasn't changed meanwhile
+    /// (Codex 0.9.0 sweep #10).
+    public func refreshMissingInBackground() {
+        guard refreshTask == nil else { return }
+        let jobs = shelf.items.map { (item: $0, bookmark: store.bookmark(for: $0.id)) }
+        guard !jobs.isEmpty else { return }
+        refreshTask = Task { [weak self] in
+            let results = await withCheckedContinuation { continuation in
+                DispatchQueue.global(qos: .utility).async {
+                    continuation.resume(returning: jobs.map { ShelfStore.resolved($0.item, bookmark: $0.bookmark) })
+                }
+            }
+            guard let self else { return }
+            self.refreshTask = nil
+            var changed = false
+            for (job, result) in zip(jobs, results) {
+                guard let current = self.shelf.items.first(where: { $0.id == job.item.id }), current.url == job.item.url else { continue }
+                if job.item.kind == .file, result.bookmark != job.bookmark, self.store.bookmark(for: job.item.id) == job.bookmark {
+                    self.store.setBookmark(result.bookmark, for: job.item.id)
+                    changed = true
+                }
+                if current.url != result.item.url || current.isMissing != result.item.isMissing {
+                    changed = true
+                    self.invalidateThumbnail(current.id)
+                    self.shelf.updateURL(current.id, result.item.url)
+                    self.shelf.markMissing(current.id, result.item.isMissing)
+                }
+            }
+            if changed { self.store.save(self.shelf.items) }
+        }
     }
 
     public func refreshMissing() {
