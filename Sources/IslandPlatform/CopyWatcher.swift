@@ -17,6 +17,7 @@ public final class CopyWatcher {
     private var poll: Task<Void, Never>?
     private var sequence = 0
     var changeCount: () -> Int = { NSPasteboard.general.changeCount }
+    var clock: () -> Date = { .now }
 
     public init() {}
 
@@ -49,14 +50,14 @@ public final class CopyWatcher {
 
     /// The app copies after the key or click is delivered, so check the clipboard every 50 ms until it changes
     /// or the window ends (a cheap counter read; nothing runs between gestures).
-    func copyPressed(now: Date = .now) {
-        detector.copyPressed(changeCount: changeCount(), at: now)
+    func copyPressed() {
+        detector.copyPressed(changeCount: changeCount(), at: clock())
         poll?.cancel()
         poll = Task { @MainActor [weak self] in
             while let self, self.detector.isWaiting, !Task.isCancelled {
                 do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
                 guard !Task.isCancelled else { return }
-                if self.detector.check(changeCount: self.changeCount(), at: .now) {
+                if self.detector.check(changeCount: self.changeCount(), at: self.clock()) {
                     self.sequence &+= 1
                     self.stream.continuation.yield(.copied(sequence: self.sequence))
                 }
