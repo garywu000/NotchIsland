@@ -13,7 +13,15 @@ import IslandPlatform
     static let shared = LiveWaveform()
 
     /// Settings → Now Playing → Live waveform.
-    var enabled = true { didSet { reconcile() } }
+    /// Turning it off stops listening at once (no grace period), so macOS's purple dot goes away with the switch.
+    var enabled = true {
+        didSet {
+            guard enabled != oldValue else { reconcile(); return }
+            if enabled { reconcile() } else { stop() }
+            NotificationCenter.default.post(name: Self.enabledChanged, object: nil)
+        }
+    }
+    static let enabledChanged = Notification.Name("LiveWaveformEnabledChanged")
     /// The Now Playing app and whether it plays; the hub sets this.
     private(set) var source: (bundleID: String?, playing: Bool) = (nil, false)
 

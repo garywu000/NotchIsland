@@ -549,7 +549,13 @@ private struct CompactActivity: View {
         case let .agent(session)?: AgentCompactView(session: session, style: style, notchWidth: notchWidth) { dots(usage) }
         case let .external(info)?: ExternalActivityCompactView(info: info, style: style, notchWidth: notchWidth) { dots(usage) }
         case nil:
-            if usage.isEmpty { Color.clear } else { PrivacyCompactView(usage: usage, style: style, notchWidth: notchWidth) }
+            if !usage.isEmpty {
+                PrivacyCompactView(usage: usage, style: style, notchWidth: notchWidth)
+            } else if let wings = controller.hub.idleWingContent {
+                IdleWingsCompactView(content: wings, battery: controller.hub.batteryPercent, style: style, notchWidth: notchWidth)
+            } else {
+                Color.clear
+            }
         }
     }
 

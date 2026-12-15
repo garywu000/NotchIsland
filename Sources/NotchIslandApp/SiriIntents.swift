@@ -221,5 +221,10 @@ struct IslandShortcuts: AppShortcutsProvider {
             "How long is left on my \(.applicationName) timer",
             "How much time is left on my \(.applicationName) timer",
         ], shortTitle: "Check Timer", systemImageName: "hourglass")
+        AppShortcut(intent: SetIslandProfile(), phrases: [
+            "Switch \(.applicationName) to \(\.$profile)",
+            "Use the \(\.$profile) profile in \(.applicationName)",
+            "Switch \(.applicationName) profile",
+        ], shortTitle: "Set Profile", systemImageName: "person.crop.square")
     }
 }

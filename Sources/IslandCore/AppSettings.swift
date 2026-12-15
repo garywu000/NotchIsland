@@ -76,6 +76,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
     /// instead of the tabbed Now view.
     public var simpleLayout = false
     /// The Now Playing waveform follows the real audio (needs System Audio Recording, as per-app volume does).
+    /// Listening makes macOS show its purple dot; Settings says so and asks before turning this off.
     public var liveWaveform = true
     public var simpleTopWidget: SimpleWidget = .calendar
     public var simpleBottomWidget: SimpleWidget = .agents
@@ -97,6 +98,18 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public var hideSystemBanners = false
     /// Battery levels of connected AirPods, keyboards, mice and trackpads in the open island.
     public var deviceBatteries = true
+    /// 0.10.0: what the closed island's wings show when nothing else is on (off by default).
+    public var idleWings = IdleWings()
+    /// 0.10.0: how the island's springs feel.
+    public var motionFeel: MotionFeel = .natural
+    /// Trackpad taps when the island opens by click and when a swipe lands on a tab.
+    public var haptics = true
+    /// 0.10.0: Apple Shortcuts pinned to the Now tab.
+    public var shortcutTiles: [ShortcutTile] = []
+    /// 0.10.0: named looks, and which one is on (nil = Default, kept in `defaultLook` while another is on).
+    public var profiles: [LookProfile] = []
+    public var activeProfileID: UUID?
+    public var defaultLook: LookSnapshot?
 
     public init() {}
 
@@ -106,7 +119,8 @@ public struct AppSettings: Codable, Sendable, Equatable {
         case updateChecksEnabled, announcedUpdateVersion, autoInstallUpdates, screenshotsDesktopRestored, screenshotDesktopAccessRequested
         case dropActions, dropGridEnabled, trashOnDropGrid, didAddTrashTile, folderWatches, downloadsFolder
         case cameraNotesConfig, cameraNotesAutoPromoteInMeetings, cameraNotesStayOpen, perAppVolumeEnabled, rememberAppLevels
-        case simpleLayout, simpleTopWidget, simpleBottomWidget, hiddenStandardTabs, liveWaveform, mirrorNotifications, mirrorNotificationApps
+        case simpleLayout, simpleTopWidget, simpleBottomWidget, hiddenStandardTabs, mirrorNotifications, mirrorNotificationApps
+        case liveWaveform, idleWings, motionFeel, haptics, shortcutTiles, profiles, activeProfileID, defaultLook
         case hideSystemBanners, deviceBatteries, tabOrder, accent, customAccent, simpleWidgetRest
         case privacyIndicatorEnabled, quickControls, focusShortcutName, keepAwakeDefaultMinutes
         case version, hoverDelay, disabledPopups, nowPlayingEnabled, onboardingCompleted, externalPillEnabled
@@ -191,6 +205,15 @@ public struct AppSettings: Codable, Sendable, Equatable {
         simpleBottomWidget = (try? c.decodeIfPresent(SimpleWidget.self, forKey: .simpleBottomWidget)) ?? simpleBottomWidget
         simpleWidgetRest = (try? c.decodeIfPresent([String].self, forKey: .simpleWidgetRest)) ?? []
         normalizeSimpleWidgets()
+        // try?: everything 0.10.0 added falls back to its default rather than failing the file.
+        idleWings = (try? c.decodeIfPresent(IdleWings.self, forKey: .idleWings)) ?? idleWings
+        motionFeel = (try? c.decodeIfPresent(MotionFeel.self, forKey: .motionFeel)) ?? motionFeel
+        haptics = (try? c.decodeIfPresent(Bool.self, forKey: .haptics)) ?? haptics
+        shortcutTiles = Array(((try? c.decodeIfPresent([ShortcutTile].self, forKey: .shortcutTiles)) ?? []).prefix(ShortcutTile.limit))
+        profiles = (try? c.decodeIfPresent([LookProfile].self, forKey: .profiles)) ?? []
+        activeProfileID = try? c.decodeIfPresent(UUID.self, forKey: .activeProfileID)
+        if let id = activeProfileID, !profiles.contains(where: { $0.id == id }) { activeProfileID = nil }
+        defaultLook = try? c.decodeIfPresent(LookSnapshot.self, forKey: .defaultLook)
         clipboardLimit = min(100, max(10, clipboardLimit))
     }
 

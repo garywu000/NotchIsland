@@ -354,6 +354,11 @@ final class ActivityHub {
                 for island in hub.islands { island.send(.bluetoothBatteryUpdated(name: name, symbol: symbol, percent: percent)) }
             }
         }
+        power.onPercent = { [weak self] percent in
+            guard let self, self.batteryPercent != percent else { return }
+            self.batteryPercent = percent
+            if self.settings.idleWings.hasItems { self.changed() }
+        }
         power.start(); bluetooth.start(); inputSource.start()
         applyAlertSettings(settings)
         listen(calendar.updates) { hub, event in
@@ -447,6 +452,26 @@ final class ActivityHub {
     // MARK: Activities
 
     var primary: LiveActivity? { center.primary(now: .now, suppressNowPlaying: hidesNowPlayingForFocus) }
+    /// 0.10.0: turns a profile on (nil = Default) from the menus, Shortcuts or a Focus filter, and says so in the
+    /// island. Returns false for a profile that no longer exists.
+    @discardableResult
+    func switchProfile(to id: UUID?, announce: Bool = true) -> Bool {
+        guard let store = settingsStore else { return false }
+        if store.value.activeProfileID == id { return true }
+        var value = store.value
+        value.switchProfile(to: id)
+        guard value.activeProfileID == id else { return false }
+        store.value = value
+        if announce { island?.showTransient(.notice(title: "\(value.activeProfileName) profile", symbol: "person.crop.square.fill")) }
+        return true
+    }
+
+    /// The internal battery's charge (nil on a Mac without one), for the idle wings.
+    private(set) var batteryPercent: Int?
+    /// 0.10.0: what the closed island's wings show when no live activity is on (nil = nothing).
+    var idleWingContent: IdleWingContent? {
+        primary == nil ? IdleWingContent.resolve(settings.idleWings, batteryPercent: batteryPercent) : nil
+    }
     private var quickControlsVisible: Bool {
         islands.contains {
             if case .expanded(_, .now) = $0.presentation { return !$0.machine.isFullScreen }
@@ -525,7 +550,7 @@ final class ActivityHub {
         settings = value
         LiveWaveform.shared.enabled = value.liveWaveform
         if !value.privacyIndicatorEnabled || !value.shows(.privacy) { pendingCaptures.removeAll() }
-        if previous.siriGlowEnabled != value.siriGlowEnabled { changed() }
+        if previous.siriGlowEnabled != value.siriGlowEnabled || previous.idleWings != value.idleWings { changed() }
         agents.enabled = value.agentsEnabled
         updates.automaticInterval = value.autoInstallUpdates ? 6 * 60 * 60 : 24 * 60 * 60
         if value.updateChecksEnabled { updates.startAutomaticChecks() } else { updates.stopAutomaticChecks() }

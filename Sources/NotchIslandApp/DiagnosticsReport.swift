@@ -39,7 +39,10 @@ enum DiagnosticsReport {
             "Settings: layout=\(settings.simpleLayout ? "simple" : "standard"), accent=\(settings.accent.rawValue), "
                 + "customTabOrder=\(!settings.tabOrder.isEmpty), hiddenTabs=\(settings.hiddenStandardTabs.sorted()), "
                 + "externalPill=\(settings.externalPillEnabled), updateChecks=\(settings.updateChecksEnabled), "
-                + "autoInstall=\(settings.autoInstallUpdates), nowPlaying=\(settings.nowPlayingEnabled)",
+                + "autoInstall=\(settings.autoInstallUpdates), nowPlaying=\(settings.nowPlayingEnabled), "
+                + "idleWings=\(settings.idleWings.leading.rawValue)/\(settings.idleWings.trailing.rawValue), motion=\(settings.motionFeel.rawValue), "
+                + "haptics=\(settings.haptics), shortcutTiles=\(settings.shortcutTiles.count), profiles=\(settings.profiles.count), "
+                + "profileOn=\(settings.activeProfileID != nil)",
         ]
         return lines.joined(separator: "\n")
     }

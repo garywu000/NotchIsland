@@ -162,6 +162,27 @@ final class DebugBridge {
             let avg = island.hub.wallpaper.average.map { String(format: "%.2f,%.2f,%.2f", $0.r, $0.g, $0.b) } ?? "nil"
             let accent = island.hub.accentRGB.map { String(format: "%.2f,%.2f,%.2f", $0.r, $0.g, $0.b) } ?? "white"
             UserDefaults.standard.set("active=\(island.hub.wallpaper.active) ext=\(island.hub.wallpaper.lastURL?.pathExtension ?? "nil") us=\(island.hub.wallpaper.lastReadMicroseconds) avg=\(avg) accent=\(accent) tabs=\(island.machine.standardTabs.map(\.rawValue))", forKey: "LastWallpaper")
+        case "idle-wings":   // idle-wings:time,battery or idle-wings:off — same as Settings → Layout → Idle Wings
+            let items = (parts.dropFirst().first.map { String($0) } ?? "off").split(separator: ",").map { WingItem(rawValue: String($0)) ?? .none }
+            island.hub.settingsStore?.value.idleWings = IdleWings(leading: items.first ?? .none, trailing: items.dropFirst().first ?? .none)
+        case "motion":   // motion:snappy|natural|playful
+            if let feel = parts.dropFirst().first.flatMap({ MotionFeel(rawValue: String($0)) }) { island.hub.settingsStore?.value.motionFeel = feel }
+        case "profile":   // profile:<name> or profile:Default — switches like the menu
+            let name = parts.dropFirst().joined(separator: ":")
+            let match = island.hub.settings.profile(named: name)
+            if match.found { island.hub.switchProfile(to: match.id) }
+        case "profile-add":   // profile-add:<name> — saves the current look as a profile
+            _ = island.hub.settingsStore?.value.addProfile(named: parts.dropFirst().joined(separator: ":"))
+        case "profile-delete":   // profile-delete:<name>
+            if let id = island.hub.settings.profile(named: parts.dropFirst().joined(separator: ":")).id { island.hub.settingsStore?.value.deleteProfile(id) }
+        case "agents-hidden":   // agents-hidden:on|off — in memory only, until settings next change (idle-wings checks)
+            island.hub.agents.enabled = parts.last != "on"
+            island.hub.changed()
+        case "personal-state":   // the 0.10.0 settings and what the wings show (no personal content)
+            let s = island.hub.settings
+            UserDefaults.standard.set("profile=\(s.activeProfileName) profiles=\(s.profiles.map(\.name)) wings=\(s.idleWings.leading.rawValue),\(s.idleWings.trailing.rawValue) content=\(String(describing: island.hub.idleWingContent)) battery=\(String(describing: island.hub.batteryPercent)) motion=\(s.motionFeel.rawValue) haptics=\(s.haptics) tiles=\(s.shortcutTiles.count) accent=\(s.accent.rawValue) simple=\(s.simpleLayout) presentation=\(island.presentation) layout=\(island.machine.compactStyle)", forKey: "LastPersonalState")
+        case "render-personal":   // off-screen: ~/Library/Caches/NotchIsland/render-personal.png (idle wings and tiles)
+            renderPersonal()
         case "simple":   // simple:on|off — same as Settings → Layout
             island.hub.settingsStore?.value.simpleLayout = parts.last == "on"
         case "render-simple":   // off-screen, sample data only: ~/Library/Caches/NotchIsland/render-simple-<n>.png
@@ -644,6 +665,37 @@ final class DebugBridge {
         }
         .padding(20).background(Color(white: 0.82))
         save(frames, "render-simple-airpods.png")
+    }
+
+    private func renderPersonal() {
+        let notch = island.geometry.notchRect.width
+        func wing(_ w: CGFloat, _ l: WingItem, _ t: WingItem, battery: Int? = 84) -> some View {
+            IdleWingsCompactView(content: .items(leading: l, trailing: t), battery: battery,
+                                 style: .wings(leading: w, trailing: w), notchWidth: notch)
+                .frame(width: notch + 2 * w, height: 32).background(Capsule().fill(.black))
+        }
+        let tiles = [ShortcutTile(name: "Lights Off", symbol: "lightbulb.fill"), ShortcutTile(name: "Focus Music", symbol: "music.note"),
+                     ShortcutTile(name: "Send ETA", symbol: "car.fill")]
+        let view = VStack(alignment: .leading, spacing: 10) {
+            wing(28.5, .date, .time)
+            wing(28.5, .time, .battery)
+            wing(36, .time, .battery, battery: 8)
+            wing(44, .date, .time)
+            wing(44, .none, .time)
+            wing(67.5, .date, .battery)
+            ShortcutTilesRow(tiles: tiles) { _ in true }
+                .frame(width: 420).padding(10).background(RoundedRectangle(cornerRadius: 20).fill(.black))
+        }
+        .padding(20)
+        .background(Color(white: 0.85))
+        .environment(\.colorScheme, .dark)
+        let renderer = ImageRenderer(content: view.environment(\.islandAccent, IslandAccentStyle(rgb: island.hub.accentRGB)))
+        renderer.scale = 2
+        guard let image = renderer.nsImage, let tiff = image.tiffRepresentation,
+              let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) else { return }
+        let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("NotchIsland")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? png.write(to: dir.appendingPathComponent("render-personal.png"))
     }
 
     private func renderNarrow() {

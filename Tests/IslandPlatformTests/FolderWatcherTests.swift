@@ -274,3 +274,34 @@ func watchExecutionRejectsFilesReplacedOrResizedAfterClaim(replace: Bool) async 
     #expect(ready.withLock { $0.count } == 1)
     await watcher.configureDownloads(nil)
 }
+
+/// FSEvents runs its callback on another thread: one that was already running when the watch changed used to read a
+/// freed box and crash (found by repeating the suite, December 2026).
+@Test func changingWatchesWhileFilesChangeNeverTouchesAFreedWatcher() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("watch-race-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let writer = Task.detached {
+        var n = 0
+        while !Task.isCancelled {
+            try? Data("x".utf8).write(to: root.appendingPathComponent("f\(n % 20)"))
+            n += 1
+            try? await Task.sleep(for: .microseconds(200))
+        }
+    }
+    defer { writer.cancel() }
+    let watch = FolderWatch(folder: root.path, actionID: "shelf")
+    await withTaskGroup(of: Void.self) { group in
+        for lane in 0..<16 {
+            group.addTask {
+                for n in 0..<40 {
+                    let watcher = FolderWatcher { _ in }
+                    await watcher.configure([watch])
+                    try? await Task.sleep(for: .milliseconds((n + lane) % 30))
+                    await watcher.configure([watch])
+                    await watcher.configure([])
+                }
+            }
+        }
+    }
+}

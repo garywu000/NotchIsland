@@ -239,10 +239,14 @@ private func permitsLoopback() throws -> Bool {
 
 @Suite @MainActor struct CopyWatcherTests {
     /// ⌘C then the clipboard changes: one confirmation. ⌘C with nothing copied: none.
-    @Test func confirmsOnlyARealCopy() async throws {
+    /// Its own clock: on a busy machine the real 1 s window could pass before the first check, and the test then waited
+    /// forever for an event (a stuck CI run, December 2026).
+    @Test(.timeLimit(.minutes(1))) func confirmsOnlyARealCopy() async throws {
         let watcher = CopyWatcher()
         var count = 3
         watcher.changeCount = { count }
+        var now = Date(timeIntervalSince1970: 1_000)
+        watcher.clock = { now }
         var events = watcher.events.makeAsyncIterator()
         watcher.copyPressed()
         count = 4
@@ -250,7 +254,8 @@ private func permitsLoopback() throws -> Bool {
         #expect(first == .copied(sequence: 1))
 
         watcher.copyPressed()   // clipboard unchanged this time
-        try await Task.sleep(for: .milliseconds(1200))
+        try await Task.sleep(for: .milliseconds(120))
+        now += 1.2   // the window runs out
         watcher.copyPressed()
         count = 5
         let second = await events.next()

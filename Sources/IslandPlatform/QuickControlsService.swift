@@ -504,6 +504,12 @@ public final class QuickControlsService {
         }
     }
 
+    /// 0.10.0: runs one of the pinned Shortcuts tiles. False if the shortcut is missing or failed.
+    public func runShortcut(_ name: String) async -> Bool {
+        guard !sample else { return true }
+        return await Self.run("/usr/bin/shortcuts", Self.shortcutArguments(name)).succeeded
+    }
+
     public func availableShortcuts() async -> [String] {
         let result = await Self.run("/usr/bin/shortcuts", ["list"])
         return result.succeeded ? result.output.split(whereSeparator: \.isNewline).map(String.init) : []

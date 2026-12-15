@@ -24,6 +24,7 @@ enum SettingsSection: String, Hashable, Sendable {
     case activityAPI
     case cameraMirror
     case menuBar
+    case profiles
     case permissions
     case about
 
@@ -31,6 +32,7 @@ enum SettingsSection: String, Hashable, Sendable {
     var page: SettingsPage {
         switch self {
         case .layout, .menuBar: .layout
+        case .profiles: .profiles
         case .interaction: .general
         case .media: .media
         case .popups: .popups
@@ -49,7 +51,7 @@ enum SettingsSection: String, Hashable, Sendable {
 
 /// The pages in the Settings sidebar, in order. Search matches the title and the keywords.
 enum SettingsPage: String, CaseIterable, Identifiable, Hashable, Sendable {
-    case general, layout, popups, notifications, media, quickControls, clipboard, screenshots, calendar, privacy, agents
+    case general, layout, profiles, popups, notifications, media, quickControls, clipboard, screenshots, calendar, privacy, agents
     case permissions, about
 
     var id: String { rawValue }
@@ -58,6 +60,7 @@ enum SettingsPage: String, CaseIterable, Identifiable, Hashable, Sendable {
         switch self {
         case .general: "General"
         case .layout: "Layout"
+        case .profiles: "Profiles"
         case .popups: "Pop-ups"
         case .notifications: "Notifications"
         case .media: "Now Playing & Sound"
@@ -76,6 +79,7 @@ enum SettingsPage: String, CaseIterable, Identifiable, Hashable, Sendable {
         switch self {
         case .general: "gearshape.fill"
         case .layout: "rectangle.topthird.inset.filled"
+        case .profiles: "person.crop.square.fill"
         case .popups: "rectangle.on.rectangle"
         case .notifications: "bell.badge.fill"
         case .media: "music.note"
@@ -94,6 +98,7 @@ enum SettingsPage: String, CaseIterable, Identifiable, Hashable, Sendable {
         switch self {
         case .general, .about: .gray
         case .layout: .blue
+        case .profiles: .mint
         case .popups: .orange
         case .notifications, .calendar: .red
         case .media: .pink
@@ -109,15 +114,16 @@ enum SettingsPage: String, CaseIterable, Identifiable, Hashable, Sendable {
     private var keywords: String {
         switch self {
         case .general: "mode simple standard hover delay shortcut keyboard login startup external display pill menu bar"
-        case .layout: "tabs simple standard widgets menu bar tuck divider icons battery airpods devices keyboard mouse trackpad order rearrange reorder drag accent color colour tint wallpaper highlight theme"
+        case .layout: "tabs simple standard widgets menu bar tuck divider icons battery airpods devices keyboard mouse trackpad order rearrange reorder drag accent color colour tint wallpaper highlight theme wings idle clock time date battery motion snappy natural playful bounce spring animation haptics trackpad"
+        case .profiles: "profiles profile focus work personal evening look theme switch shortcuts"
         case .popups: "volume brightness battery charging airpods bluetooth caps lock copy input source timer desktop space hud alerts hot memory cpu"
         case .notifications: "messages wechat banner hide duplicate group calls facetime accept decline"
-        case .media: "music waveform focus siri app volume audio"
-        case .quickControls: "focus dark mode mute keep awake shortcuts"
+        case .media: "music waveform focus siri app volume audio purple dot recording"
+        case .quickControls: "focus dark mode mute keep awake shortcuts tiles buttons run automation"
         case .clipboard: "history paste pin exclude shelf drop actions folders watch files"
         case .screenshots: "inbox tidy desktop folder"
         case .calendar: "meetings join zoom calendars alert"
-        case .privacy: "camera microphone indicator mirror notes teleprompter screen sharing"
+        case .privacy: "camera microphone indicator mirror notes teleprompter screen sharing purple dot audio recording waveform top right"
         case .agents: "claude codex hooks api command line cli scripts"
         case .permissions: "accessibility calendar bluetooth desktop camera focus audio allow"
         case .about: "version update uninstall quit welcome tour diagnostics bug report"
@@ -188,6 +194,10 @@ struct SettingsView: View {
     @State private var codexHookStatus: HookStatus = .notInstalled
     private let hooks = AgentHookInstaller()
     @State private var availableShortcuts: [String] = []
+    @State private var newProfileName = ""
+    @State private var confirmingWaveformOff = false
+    @State private var renamingProfile: UUID?
+    @State private var renameText = ""
     @State private var showShortcutGuide = false
     @State private var focusAuth = INFocusStatusCenter.default.authorizationStatus
     @State private var mirrorAppsText: String?
@@ -318,14 +328,15 @@ struct SettingsView: View {
         switch page {
         case .general: modeSection; generalSection
         case .layout: layoutSection; menuBarSection
+        case .profiles: profilesSection
         case .popups: popupsSection; alertsSection
         case .notifications: notificationsSection
         case .media: nowPlayingSection; appVolumeSection; siriSection
-        case .quickControls: quickControlsSection
+        case .quickControls: quickControlsSection; shortcutTilesSection
         case .clipboard: clipboardSection; shelfSections
         case .screenshots: screenshotsSection
         case .calendar: calendarSection
-        case .privacy: privacySection; cameraMirrorSection; cameraNotesSection
+        case .privacy: privacySection; purpleDotSection; cameraMirrorSection; cameraNotesSection
         case .agents: agentsSection
         case .permissions: permissionsSection
         case .about: aboutSection.id(SettingsSection.about)
@@ -432,6 +443,31 @@ struct SettingsView: View {
         } footer: {
             Text("Used for the selected tab, volume and brightness bars, meters and selection outlines. The ones after the line change by themselves. Camera, microphone and battery warnings keep their own colors.")
         }
+        Section {
+            Picker("Left wing", selection: $store.value.idleWings.leading) {
+                ForEach(WingItem.allCases) { item in Label(item.title, systemImage: item.symbol).tag(item) }
+            }
+            Picker("Right wing", selection: $store.value.idleWings.trailing) {
+                ForEach(WingItem.allCases) { item in Label(item.title, systemImage: item.symbol).tag(item) }
+            }
+        } header: {
+            Text("Idle Wings")
+        } footer: {
+            Text("What the closed island shows beside the notch when nothing is playing or counting down. Music, timers, meetings and Keep Awake still take the wings when they're on. Hidden in full screen.")
+        }
+        Section {
+            Picker("Feel", selection: $store.value.motionFeel) {
+                ForEach(MotionFeel.allCases) { Text($0.title).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            Text(store.value.motionFeel.detail).font(.caption).foregroundStyle(.secondary)
+            Toggle("Trackpad haptics", isOn: $store.value.haptics)
+                .help("A light tap when you click the island open, swipe between tabs or hover a drop action")
+        } header: {
+            Text("Motion")
+        } footer: {
+            Text(reduceMotion ? "Reduce Motion is on in Accessibility settings, so the island fades instead of springing." : "How the island springs open and tucks away.")
+        }
     }
 
     /// Simple or Standard: the first choice in General, since it decides what the open island looks like.
@@ -513,24 +549,10 @@ struct SettingsView: View {
                 Toggle("Show Now Playing", isOn: $store.value.nowPlayingEnabled)
             }
             VStack(alignment: .leading, spacing: 4) {
-                Toggle("Live waveform", isOn: $store.value.liveWaveform)
-                    .disabled(!store.value.nowPlayingEnabled)
-                Text("The bars follow the music, like on iPhone. Measured on your Mac with System Audio Recording, the permission App Volume uses; nothing is recorded or sent anywhere.")
+                liveWaveformToggle
+                Text("The bars follow the music, like on iPhone. Measured on your Mac with System Audio Recording, the permission App Volume uses; nothing is recorded or sent anywhere. While it listens, macOS shows a purple dot at the top right of the screen. Off, nothing listens and the bars use a built-in animation.")
                     .font(.caption).foregroundStyle(.secondary)
-                if store.value.liveWaveform && !LiveWaveform.shared.permitted {
-                    // macOS asks the moment the waveform first listens, so the button waits for music to be playing:
-                    // the system prompt then follows the click, never a later launch (Codex 0.9.0 sweep #6).
-                    let playing = hub.liveNowPlaying?.isPlaying == true
-                    HStack {
-                        Button("Allow Audio Access…") {
-                            UserDefaults.standard.set(true, forKey: LiveWaveform.consentKey)
-                            LiveWaveform.shared.enabled = store.value.liveWaveform
-                        }
-                        .controlSize(.small)
-                        .disabled(!playing)
-                        if !playing { Text("Play some music first.").font(.caption).foregroundStyle(.secondary) }
-                    }
-                }
+                waveformAccessButton
             }
             VStack(alignment: .leading, spacing: 4) {
                 Toggle("Hide Now Playing during Focus", isOn: $store.value.hideNowPlayingDuringFocus)
@@ -563,6 +585,39 @@ struct SettingsView: View {
         .id(SettingsSection.media)
     }
 
+    /// Turning it off asks first (user request): the bars stop following the music, and the purple dot goes away.
+    private var liveWaveformToggle: some View {
+        Toggle("Live waveform", isOn: Binding(
+            get: { store.value.liveWaveform },
+            set: { if $0 { store.value.liveWaveform = true } else { confirmingWaveformOff = true } }))
+            .disabled(!store.value.nowPlayingEnabled)
+            .alert("Turn off Live waveform?", isPresented: $confirmingWaveformOff) {
+                Button("Turn Off") { store.value.liveWaveform = false }
+                Button("Keep On", role: .cancel) {}
+            } message: {
+                Text("The bars will stop following your music and use a simple animation instead. They no longer listen to your Mac's sound, so they won't cause the purple dot in the menu bar. Nothing is recorded either way.")
+            }
+    }
+
+    /// Live waveform is on but macOS hasn't been asked yet.
+    @ViewBuilder private var waveformAccessButton: some View {
+        if store.value.liveWaveform && !LiveWaveform.shared.permitted {
+            // macOS asks the moment the waveform first listens, so the button waits for music to be playing:
+            // the system prompt then follows the click, never a later launch (Codex 0.9.0 sweep #6).
+            let playing = hub.liveNowPlaying?.isPlaying == true
+            HStack {
+                Button("Allow Audio Access…") {
+                    UserDefaults.standard.set(true, forKey: LiveWaveform.consentKey)
+                    LiveWaveform.shared.enabled = store.value.liveWaveform
+                    NotificationCenter.default.post(name: LiveWaveform.enabledChanged, object: nil)
+                }
+                .controlSize(.small)
+                .disabled(!playing)
+                if !playing { Text("Play some music first.").font(.caption).foregroundStyle(.secondary) }
+            }
+        }
+    }
+
     @ViewBuilder private var cameraNotesSection: some View {
         Section("Camera Notes") {
             Toggle("Promote Notes during meetings", isOn: $store.value.cameraNotesAutoPromoteInMeetings)
@@ -574,7 +629,7 @@ struct SettingsView: View {
 
     @ViewBuilder private var appVolumeSection: some View {
         Section("App Volume") {
-            described("A volume slider for each app that's playing sound. macOS asks for System Audio Recording the first time.") {
+            described("A volume slider for each app that's playing sound. macOS asks for System Audio Recording the first time, and shows its purple dot while an app plays at a level you changed.") {
                 Toggle("Enable per-app volume", isOn: $store.value.perAppVolumeEnabled)
             }
             described("Each app goes back to the level you set last time.") {
@@ -734,6 +789,27 @@ struct SettingsView: View {
         .id(SettingsSection.privacy)
     }
 
+    /// "What is that dot and how do I turn it off?" (a user's question): macOS's own system-audio indicator, which the
+    /// live waveform and changed app volumes set off. No app can hide it, so the switch is to stop listening.
+    @ViewBuilder private var purpleDotSection: some View {
+        Section("Purple Dot in the Menu Bar") {
+            described("macOS shows this dot at the top right while any app listens to your Mac's sound. With Live waveform on, Notch Island listens so the bars follow your music; nothing is recorded. Off, it doesn't listen and the bars use a built-in animation.") {
+                liveWaveformToggle
+            }
+            waveformAccessButton
+            if hub.appVolume.hasAdjustedLevels {
+                HStack {
+                    Text("You changed an app's volume. That shows the dot too, while that app plays.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Reset App Volumes") { hub.appVolume.resetAll() }.controlSize(.small)
+                }
+            }
+            Text("Still there? Another app is listening. Open Control Center to see which one.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
     @ViewBuilder private var siriSection: some View {
         Section("Siri") {
             Toggle("Glow while Siri is listening", isOn: $store.value.siriGlowEnabled)
@@ -831,6 +907,151 @@ struct SettingsView: View {
             }
         }
         .id(SettingsSection.quickControls)
+    }
+
+    /// 0.10.0: named looks — layout, accent, wings, motion and pop-ups — switched here, from the island's
+    /// right-click menu, from Shortcuts, or by a macOS Focus.
+    @ViewBuilder private var profilesSection: some View {
+        Section {
+            profileRow(id: nil, name: "Default")
+            ForEach(store.value.profiles) { profile in profileRow(id: profile.id, name: profile.name) }
+            HStack {
+                TextField("New profile name", text: $newProfileName, prompt: Text("Work, Evening, Presenting…"))
+                    .onSubmit(addProfile)
+                Button("Save Current Look", action: addProfile)
+                    .disabled(newProfileName.trimmingCharacters(in: .whitespaces).isEmpty
+                              || store.value.isProfileNameTaken(newProfileName)
+                              || store.value.profiles.count >= LookProfile.limit)
+            }
+            if store.value.isProfileNameTaken(newProfileName) && !newProfileName.trimmingCharacters(in: .whitespaces).isEmpty {
+                Text("There's already a profile with that name.").font(.caption).foregroundStyle(.orange)
+            }
+        } header: {
+            Text("Profiles")
+        } footer: {
+            Text("A profile remembers the layout, tabs, accent color, idle wings, motion and which pop-ups show. Changes you make while a profile is on are kept in that profile. Everything else, like clipboard and screenshots, is shared.")
+        }
+        Section {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("1. Open System Settings → Focus and choose a Focus, like Work.")
+                Text("2. Under Focus Filters, click Add Filter and choose Notch Island.")
+                Text("3. Pick a profile. When the Focus ends, the island goes back to Default.")
+                Button("Open Focus Settings") {
+                    if let url = URL(string: "x-apple.systempreferences:com.apple.Focus-Settings.extension") { NSWorkspace.shared.open(url) }
+                }
+                .controlSize(.small).padding(.top, 2)
+            }
+            .font(.callout)
+        } header: {
+            Text("Switch with a Focus")
+        } footer: {
+            Text("You can also switch from the island's right-click menu, the menu bar icon, or Shortcuts (“Set Notch Island Profile”).")
+        }
+    }
+
+    private func profileRow(id: UUID?, name: String) -> some View {
+        let active = store.value.activeProfileID == id
+        return HStack(spacing: 10) {
+            Image(systemName: active ? "checkmark.circle.fill" : "circle")
+                .foregroundStyle(active ? Color.accentColor : Color.secondary.opacity(0.6))
+            if let id, renamingProfile == id {
+                TextField("Name", text: $renameText)
+                    .onSubmit { store.value.renameProfile(id, to: renameText); renamingProfile = nil }
+                    .onExitCommand { renamingProfile = nil }
+            } else {
+                Text(name)
+                if id == nil { Text("your look with no profile on").font(.caption).foregroundStyle(.secondary) }
+            }
+            Spacer()
+            if !active {
+                Button("Switch") { hub.switchProfile(to: id, announce: false) }.controlSize(.small)
+            } else {
+                Text("On").font(.callout).foregroundStyle(.secondary)
+            }
+            if let id {
+                Menu {
+                    Button("Rename…") { renameText = name; renamingProfile = id }
+                    Button("Delete", role: .destructive) { store.value.deleteProfile(id) }
+                } label: { Image(systemName: "ellipsis.circle") }
+                    .menuStyle(.borderlessButton).fixedSize()
+                    .accessibilityLabel("More for \(name)")
+            }
+        }
+        .contentShape(Rectangle())
+    }
+
+    private func addProfile() {
+        if store.value.addProfile(named: newProfileName) != nil { newProfileName = "" }
+    }
+
+    /// 0.10.0: Apple Shortcuts pinned to the Now tab, one click each.
+    @ViewBuilder private var shortcutTilesSection: some View {
+        Section {
+            ForEach(store.value.shortcutTiles) { tile in
+                HStack(spacing: 10) {
+                    Menu {
+                        ForEach(ShortcutTile.symbols, id: \.self) { symbol in
+                            Button { updateTile(tile.id) { $0.symbol = symbol } } label: { Label(symbol, systemImage: symbol) }
+                        }
+                    } label: {
+                        Image(systemName: tile.symbol).frame(width: 20)
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                    .help("Choose an icon")
+                    .accessibilityLabel("Icon for \(tile.name)")
+                    Text(tile.name)
+                    if !availableShortcuts.isEmpty && !availableShortcuts.contains(tile.name) {
+                        Text("Not found").font(.caption).foregroundStyle(.orange)
+                    }
+                    Spacer()
+                    Button { moveTile(tile.id, by: -1) } label: { Image(systemName: "chevron.up") }
+                        .buttonStyle(.borderless).disabled(store.value.shortcutTiles.first?.id == tile.id)
+                        .accessibilityLabel("Move \(tile.name) left")
+                    Button { moveTile(tile.id, by: 1) } label: { Image(systemName: "chevron.down") }
+                        .buttonStyle(.borderless).disabled(store.value.shortcutTiles.last?.id == tile.id)
+                        .accessibilityLabel("Move \(tile.name) right")
+                    Button { store.value.shortcutTiles.removeAll { $0.id == tile.id } } label: { Image(systemName: "minus.circle.fill") }
+                        .buttonStyle(.borderless).foregroundStyle(.secondary)
+                        .accessibilityLabel("Remove \(tile.name)")
+                }
+            }
+            HStack {
+                Menu("Add Shortcut") {
+                    let pinned = Set(store.value.shortcutTiles.map(\.name))
+                    let choices = availableShortcuts.filter { !pinned.contains($0) }
+                    if choices.isEmpty { Text(availableShortcuts.isEmpty ? "No shortcuts found" : "All shortcuts are pinned") }
+                    ForEach(choices, id: \.self) { name in
+                        Button(name) { store.value.addShortcutTile(name) }
+                    }
+                }
+                .disabled(store.value.shortcutTiles.count >= ShortcutTile.limit)
+                .fixedSize()
+                Button { refreshShortcuts() } label: { Image(systemName: "arrow.clockwise") }
+                    .buttonStyle(.borderless)
+                    .help("Refresh shortcuts list")
+                    .accessibilityLabel("Refresh shortcuts list")
+                Spacer()
+                Button("Open Shortcuts") { openShortcutsApp() }.controlSize(.small)
+            }
+        } header: {
+            Text("Shortcuts")
+        } footer: {
+            Text("Up to \(ShortcutTile.limit) of your shortcuts as buttons in the Now tab. In the Shortcuts app, the “Show on Notch Island” action puts a message on the island, and “Set Notch Island Profile” switches profiles.")
+        }
+        .onAppear { if availableShortcuts.isEmpty { refreshShortcuts() } }
+    }
+
+    private func updateTile(_ id: UUID, _ change: (inout ShortcutTile) -> Void) {
+        guard let index = store.value.shortcutTiles.firstIndex(where: { $0.id == id }) else { return }
+        change(&store.value.shortcutTiles[index])
+    }
+
+    private func moveTile(_ id: UUID, by offset: Int) {
+        guard let from = store.value.shortcutTiles.firstIndex(where: { $0.id == id }) else { return }
+        let to = from + offset
+        guard store.value.shortcutTiles.indices.contains(to) else { return }
+        store.value.shortcutTiles.swapAt(from, to)
     }
 
     @ViewBuilder private var clipboardSection: some View {
