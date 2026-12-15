@@ -42,6 +42,14 @@ struct PersonalizationTests {
         #expect(IdleWingContent.text(.time, now: evening, batteryPercent: nil, calendar: calendar, locale: twentyFour) == "18:41")
     }
 
+    @Test func twelveHourTimeHasNoLeadingZeroOnAnyMacOS() {
+        #expect(IdleWingContent.clockText("09:41", locale: us) == "9:41")
+        #expect(IdleWingContent.clockText("9:41", locale: us) == "9:41")
+        #expect(IdleWingContent.clockText("10:05", locale: us) == "10:05")
+        #expect(IdleWingContent.clockText("0:41", locale: us) == "0:41")
+        #expect(IdleWingContent.clockText("09:41", locale: Locale(identifier: "en_GB")) == "09:41")
+    }
+
     // MARK: Motion
 
     @Test func naturalIsTheOriginalTuning() {

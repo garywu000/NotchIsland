@@ -71,7 +71,7 @@ public enum IdleWingContent: Sendable, Equatable {
                                          timeZone: calendar.timeZone)
             // "9:41", not "9:41 AM": the wing is about 40 pt wide.
             style = style.hour(.defaultDigits(amPM: .omitted)).minute(.twoDigits)
-            return now.formatted(style)
+            return clockText(now.formatted(style), locale: locale)
         case .date:
             var style = Date.FormatStyle(locale: locale, calendar: calendar, timeZone: calendar.timeZone)
             style = narrow ? style.day(.defaultDigits) : style.weekday(.abbreviated).day(.defaultDigits)
@@ -79,6 +79,14 @@ public enum IdleWingContent: Sendable, Equatable {
         case .battery:
             return batteryPercent.map { narrow ? "\($0)" : "\($0)%" } ?? ""
         }
+    }
+
+    /// macOS 26 writes "09:41" where macOS 27 writes "9:41". On a 12-hour clock the zero goes, so the time is the same
+    /// (and as narrow) on both; 24-hour clocks keep what the system chose.
+    static func clockText(_ text: String, locale: Locale) -> String {
+        let twelveHour = [.oneToTwelve, .zeroToEleven].contains(locale.hourCycle)
+        guard twelveHour, text.first?.wholeNumberValue == 0, text.dropFirst().first?.isWholeNumber == true else { return text }
+        return String(text.dropFirst())
     }
 
     /// The battery icon for a narrow wing, by level.
