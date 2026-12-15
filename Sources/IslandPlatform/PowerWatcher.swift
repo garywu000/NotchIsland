@@ -75,6 +75,8 @@ public final class PowerWatcher {
     public var events: AsyncStream<TransientEvent> { stream.stream }
     private var source: CFRunLoopSource?
     private var transitions = PowerTransitions()
+    /// The internal battery's charge after each power change (nil on a Mac without one). For the idle wings.
+    public var onPercent: ((Int?) -> Void)?
 
     public init() {}
 
@@ -113,7 +115,9 @@ public final class PowerWatcher {
                                        isCharging: data[kIOPSIsChargingKey] as? Bool,
                                        isCharged: data[kIOPSIsChargedKey] as? Bool)
             for change in transitions.update(reading) { stream.continuation.yield(change) }
+            onPercent?(reading.percent)
             return
         }
+        onPercent?(nil)
     }
 }

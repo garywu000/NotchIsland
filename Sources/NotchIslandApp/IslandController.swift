@@ -191,6 +191,7 @@ final class IslandController: TrayHost {
         host.sizingOptions = []
         // Right-click anywhere on the island: Settings without the menu bar icon, which macOS hides behind the
         // notch when the menu bar is crowded (user report). Menus inside the island (shelf tiles…) still win.
+        IslandContextMenu.shared.hub = hub
         host.menu = IslandContextMenu.shared.menu
         panel.contentView = host
         if !fullScreen { panel.orderFrontRegardless() }
@@ -245,7 +246,7 @@ final class IslandController: TrayHost {
         if dropPreview != preview { dropPreview = preview }
         if !shelfDropAccepting {
             shelfDropAccepting = true
-            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+            if hub.settings.haptics { NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now) }
         }
         let configured = [DropAction(.shelf)] + hub.settings.dropActions.filter { $0.kind != .shelf }
         let actions = hub.settings.dropGridEnabled && !hub.dropActions.isRunning && geometry.screenFrame.width >= DropGridLayout.width
@@ -287,8 +288,8 @@ final class IslandController: TrayHost {
         guard dropHover != index else { return }
         dropHover = index
         if let index, dropActions.indices.contains(index) {
-            NSHapticFeedbackManager.defaultPerformer.perform(dropActions[index].kind == .trash ? .levelChange : .alignment,
-                                                            performanceTime: .now)
+            if hub.settings.haptics { NSHapticFeedbackManager.defaultPerformer.perform(dropActions[index].kind == .trash ? .levelChange : .alignment,
+                                                            performanceTime: .now) }
         }
     }
 
@@ -374,7 +375,7 @@ final class IslandController: TrayHost {
         }
         let expanded = IslandPresentation.expanded(.pinned, .shelf)
         motion = Self.motion(from: dropInterface == nil ? presentation : expanded,
-                             to: value == nil ? presentation : expanded, swiping: false, reduceMotion: reduceMotion)
+                             to: value == nil ? presentation : expanded, swiping: false, reduceMotion: reduceMotion, feel: hub.settings.motionFeel)
         transitionHitSpec = nil
         releasePress()
         withAnimation(motion.horizontal) { dropInterface = value }
@@ -488,9 +489,11 @@ final class IslandController: TrayHost {
         // Layout depends on the activity, and on privacy dots (they need a wider right wing).
         // The dot count, not just "any dots": two dots need a wider wing than one (Codex bug scan #2).
         let dots = Self.dotCount(hub.compactPrivacyUsage)
-        if kind != lastPrimaryKind || dots != lastDotCount {
+        let idle = wantsIdleWings
+        if kind != lastPrimaryKind || dots != lastDotCount || idle != lastWantsIdleWings {
             lastPrimaryKind = kind
             lastDotCount = dots
+            lastWantsIdleWings = idle
             applyMeasuredStyle()
         }
         // macOS adds its own microphone / camera / screen-recording indicator to the menu bar, which pushes the
@@ -506,13 +509,38 @@ final class IslandController: TrayHost {
         // A call with nothing else playing still shows the compact island so its privacy dots are visible.
         // While Siri listens the island steps back to exactly the hardware notch, and the glow traces it;
         // the activity returns when Siri is done.
-        let live = VoiceAssistant.showsCompactActivity(privacy: hub.compactPrivacyUsage, hasActivity: kind != nil,
+        updateLiveness()
+        updateExpandedHeight()
+    }
+
+    @ObservationIgnored private var lastWantsIdleWings = false
+
+    /// 0.10.0: the idle wings are wanted (nothing else on, no privacy dots, something chosen).
+    private var wantsIdleWings: Bool {
+        hub.primary == nil && Self.dotCount(hub.compactPrivacyUsage) == 0 && hub.idleWingContent != nil
+    }
+
+    /// The idle wings are always on, so unlike a passing activity they never drop below the menu bar (the chin
+    /// would cover the top of every window). Narrow symmetric wings when the menu bar is crowded; none at all when
+    /// even those don't fit beside the frontmost app's menus.
+    private func idleWingStyle() -> CompactStyle {
+        if geometry.isFloating { return .wings(leading: 50, trailing: 50) }
+        let g = geometry
+        let right = measuredRightMinX ?? .some(MenuBarLayout.uncertainRightBoundary(readable: [], geometry: g))
+        let leftMaxX = measuredLeftMaxX ?? g.notchRect.minX
+        return MenuBarLayout.narrowWings(geometry: g, leftMaxX: leftMaxX, rightMinX: right, minimum: 28, maximum: 67.5) ?? .chin
+    }
+
+    /// Whether the closed island shows something: an activity, privacy dots, or idle wings that fit.
+    private func updateLiveness() {
+        var idleFits = false
+        if wantsIdleWings, case let .wings(l, t) = idleWingStyle(), l > 0, t > 0 { idleFits = true }
+        let live = VoiceAssistant.showsCompactActivity(privacy: hub.compactPrivacyUsage, hasActivity: hub.primary != nil || idleFits,
                                                       glow: hub.siriListening)
         if live != machine.hasLiveActivity {
             send(.activityChanged(isLive: live))
             refreshMenuBarLayout()   // starts/stops periodic re-measuring
         }
-        updateExpandedHeight()
     }
 
     /// Pop-ups: shown by the state machine; announced for VoiceOver because they replace system HUDs.
@@ -704,9 +732,10 @@ final class IslandController: TrayHost {
         let h = machine.lastTab == .mirror ? 300
             : min(96 + Self.expandedContentBudget, max(simple ? 120 : 176, (content + chrome).rounded()))   // tighter chrome (QA #3)
         guard abs(h - machine.expandedHeight) > 0.5 else { return }
+        let tuned = hub.settings.motionFeel.tune(response: 0.34, damping: 0.82)
         let animation: Animation = reduceMotion ? .easeOut(duration: 0.18)
-            : .spring(response: 0.34, dampingFraction: 0.82)
-        if reduceMotion { motion = Self.motion(from: presentation, to: presentation, swiping: false, reduceMotion: true) }
+            : .spring(response: tuned.response, dampingFraction: tuned.damping)
+        if reduceMotion { motion = Self.motion(from: presentation, to: presentation, swiping: false, reduceMotion: true, feel: hub.settings.motionFeel) }
         withAnimation(animation) { machine.expandedHeight = h }
     }
 
@@ -812,7 +841,7 @@ final class IslandController: TrayHost {
         let swiping = next.stretch != machine.stretch
         // Pointer and battery updates must not replace the timing of a morph already in flight.
         if next.presentation != before || next.compactStyle != machine.compactStyle || swiping {
-            motion = Self.motion(from: before, to: next.presentation, swiping: swiping, reduceMotion: reduceMotion)
+            motion = Self.motion(from: before, to: next.presentation, swiping: swiping, reduceMotion: reduceMotion, feel: hub.settings.motionFeel)
         }
         // Motion is scoped to visible changes. A pointer update still records
         // dwell and velocity state without starting a SwiftUI transaction.
@@ -868,8 +897,8 @@ final class IslandController: TrayHost {
             timers[id]?.cancel()
             timers[id] = nil
         case let .haptic(kind):
-            NSHapticFeedbackManager.defaultPerformer.perform(kind == .alignment ? .alignment : .levelChange,
-                                                             performanceTime: .now)
+            if hub.settings.haptics { NSHapticFeedbackManager.defaultPerformer.perform(kind == .alignment ? .alignment : .levelChange,
+                                                             performanceTime: .now) }
         }
     }
 
@@ -911,7 +940,13 @@ final class IslandController: TrayHost {
         if panel.ignoresMouseEvents != ignore { panel.ignoresMouseEvents = ignore }
     }
 
-    static func motion(from: IslandPresentation, to: IslandPresentation, swiping: Bool, reduceMotion: Bool) -> Motion {
+    static func motion(from: IslandPresentation, to: IslandPresentation, swiping: Bool, reduceMotion: Bool,
+                       feel: MotionFeel = .natural) -> Motion {
+        // 0.10.0: every spring here goes through the chosen feel (Natural leaves them as they were).
+        func spring(_ response: Double, _ damping: Double) -> Animation {
+            let t = feel.tune(response: response, damping: damping)
+            return .spring(response: t.response, dampingFraction: t.damping)
+        }
         if reduceMotion {
             let e = Animation.easeOut(duration: 0.18)
             return Motion(horizontal: e, vertical: e, veil: e)
@@ -921,48 +956,48 @@ final class IslandController: TrayHost {
             return Motion(horizontal: s, vertical: s, veil: .easeOut(duration: 0.2))
         }
         if to == .transient(.privacy) || (from == .transient(.privacy) && (to == .idle || to == .compact)) {
-            let settled = Animation.spring(response: 0.34, dampingFraction: 0.96)
+            let settled = spring(0.34, 0.96)
             return Motion(horizontal: settled, vertical: settled, veil: settled)
         }
         // The action grid blooms like the open island: width leads, height follows with a little flex.
         if to == .dropTarget && from != .dropTarget {
-            return Motion(horizontal: .spring(response: 0.32, dampingFraction: 0.78),
-                          vertical: .spring(response: 0.36, dampingFraction: 0.74),
-                          veil: .spring(response: 0.32, dampingFraction: 0.9))
+            return Motion(horizontal: spring(0.32, 0.78),
+                          vertical: spring(0.36, 0.74),
+                          veil: spring(0.32, 0.9))
         }
         if to == .transient(.bluetooth) && !from.isExpanded {
             // The shallow shell, its edges and the veil should settle together.
-            let inMotion = Animation.spring(response: 0.33, dampingFraction: 0.91)
+            let inMotion = spring(0.33, 0.91)
             return Motion(horizontal: inMotion, vertical: inMotion, veil: inMotion)
         }
         // The ⌘C check is a small sideways bloom like the AirPods one: quick out, soft back.
         if to == .transient(.copied) && !from.isExpanded {
-            let out = Animation.spring(response: 0.36, dampingFraction: 0.74)
+            let out = spring(0.36, 0.74)
             return Motion(horizontal: out, vertical: out, veil: out)
         }
         if from == .transient(.copied) && !to.isExpanded {
-            let back = Animation.spring(response: 0.42, dampingFraction: 0.88)
+            let back = spring(0.42, 0.88)
             return Motion(horizontal: back, vertical: back, veil: .easeOut(duration: 0.25))
         }
         if from == .transient(.bluetooth) && (to == .idle || to == .compact) {
-            let outMotion = Animation.spring(response: 0.36, dampingFraction: 0.94)
+            let outMotion = spring(0.36, 0.94)
             return Motion(horizontal: outMotion, vertical: outMotion, veil: outMotion)
         }
         switch (from.isExpanded, to.isExpanded) {
         case (false, true):   // springs out of the notch, overshooting a little; height lags width slightly
-            return Motion(horizontal: .spring(response: 0.33, dampingFraction: 0.76),
-                          vertical: .spring(response: 0.38, dampingFraction: 0.72),
-                          veil: .spring(response: 0.33, dampingFraction: 0.9))
+            return Motion(horizontal: spring(0.33, 0.76),
+                          vertical: spring(0.38, 0.72),
+                          veil: spring(0.33, 0.9))
         case (true, false) where to == .compact:   // tucks back into the wings with a visible squish
-            return Motion(horizontal: .spring(response: 0.38, dampingFraction: 0.72),
-                          vertical: .spring(response: 0.38, dampingFraction: 0.72),
+            return Motion(horizontal: spring(0.38, 0.72),
+                          vertical: spring(0.38, 0.72),
                           veil: .easeOut(duration: 0.3))
         case (true, false):   // tucks into the bare notch: sides pull in first, no rebound (it would hide behind the bezel)
-            return Motion(horizontal: .spring(response: 0.28, dampingFraction: 0.88),
-                          vertical: .spring(response: 0.34, dampingFraction: 0.84),
+            return Motion(horizontal: spring(0.28, 0.88),
+                          vertical: spring(0.34, 0.84),
                           veil: .easeOut(duration: 0.3))
         default:              // anticipation, compact changes, tabs
-            let s = Animation.spring(response: 0.25, dampingFraction: 0.85)
+            let s = spring(0.25, 0.85)
             return Motion(horizontal: s, vertical: s, veil: .easeOut(duration: 0.25))
         }
     }
@@ -1212,6 +1247,7 @@ final class IslandController: TrayHost {
     /// 15 pt wide), so it still fits beside the « button on a crowded menu bar (user request).
     /// Everything else uses the general rules (≥ 36 pt wings, or one ≥ 56 pt wing; the chin only when neither side has room).
     private func measuredStyle() -> CompactStyle {
+        if wantsIdleWings { return idleWingStyle() }
         let kind = hub.primary?.kind
         let dots = Self.dotCount(hub.compactPrivacyUsage)
         if geometry.isFloating {
@@ -1262,6 +1298,8 @@ final class IslandController: TrayHost {
         guard compactOverride == nil else { return }
         let style = measuredStyle()
         if style != machine.compactStyle { send(.compactStyleChanged(style)) }
+        // A new measurement can make the idle wings fit, or stop fitting.
+        if lastWantsIdleWings { updateLiveness() }
     }
 
     @ObservationIgnored private var leftReadToken = 0
@@ -1389,13 +1427,26 @@ extension CGRect {
 }
 
 
-/// The island's own right-click menu.
-@MainActor final class IslandContextMenu: NSObject {
+/// The island's own right-click menu. Rebuilt as it opens so the Profile list is current.
+@MainActor final class IslandContextMenu: NSObject, NSMenuDelegate {
     static let shared = IslandContextMenu()
     let menu = NSMenu()
+    weak var hub: ActivityHub?
 
     private override init() {
         super.init()
+        menu.delegate = self
+        menuNeedsUpdate(menu)
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        if let hub, let profiles = ProfileMenu.make(hub: hub) {
+            let item = NSMenuItem(title: "Profile", action: nil, keyEquivalent: "")
+            item.submenu = profiles
+            menu.addItem(item)
+            menu.addItem(.separator())
+        }
         for (title, action) in [("Settings…", #selector(openSettings)), ("Take the Tour…", #selector(openTour))] {
             let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
             item.target = self
@@ -1407,4 +1458,30 @@ extension CGRect {
 
     @objc private func openSettings() { NotificationCenter.default.post(name: .notchIslandOpenSettings, object: nil) }
     @objc private func openTour() { NotificationCenter.default.post(name: .notchIslandStartTour, object: nil) }
+}
+
+/// 0.10.0: Default plus each profile, the one that's on checked. Nil when there are no profiles yet.
+@MainActor final class ProfileMenu: NSObject {
+    private static let target = ProfileMenu()
+    private weak var hub: ActivityHub?
+
+    static func make(hub: ActivityHub) -> NSMenu? {
+        let settings = hub.settings
+        guard !settings.profiles.isEmpty else { return nil }
+        target.hub = hub
+        let menu = NSMenu()
+        let entries: [(UUID?, String)] = [(nil, "Default")] + settings.profiles.map { ($0.id, $0.name) }
+        for (id, name) in entries {
+            let item = NSMenuItem(title: name, action: #selector(choose(_:)), keyEquivalent: "")
+            item.target = target
+            item.representedObject = id?.uuidString
+            item.state = settings.activeProfileID == id ? .on : .off
+            menu.addItem(item)
+        }
+        return menu
+    }
+
+    @objc private func choose(_ item: NSMenuItem) {
+        hub?.switchProfile(to: (item.representedObject as? String).flatMap(UUID.init(uuidString:)))
+    }
 }

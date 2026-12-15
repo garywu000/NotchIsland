@@ -278,6 +278,14 @@ struct NowTabView: View {
                 .padding(.top, 2)
             }
 
+            if let controller, !controller.hub.settings.shortcutTiles.isEmpty {
+                ShortcutTilesRow(tiles: controller.hub.settings.shortcutTiles) { tile in
+                    actions.interacted()
+                    return await controller.hub.quickControls.runShortcut(tile.name)
+                }
+                .padding(.top, 2)
+            }
+
             if let stats = systemStats ?? controller.flatMap({ $0.hub.settings.systemStatsEnabled ? $0.hub.systemStats : nil }) {
                 SystemStatsStrip(service: stats)
                     .padding(.top, 2)

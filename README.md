@@ -42,7 +42,7 @@ Notch Island grows out of the notch with springy, interruptible motion, shows wh
 ## Features
 
 **Live in the notch**
-- **Now Playing** for any browser or music app, with artwork, a live waveform and a full player with scrubbing and AirPlay.
+- **Now Playing** for any browser or music app, with artwork, an animated waveform (it can follow the real sound, if you turn that on) and a full player with scrubbing and AirPlay.
 - **Timers**, started in the island or with the Notch Island timer actions in Shortcuts.
 - **Next meeting**, with a one-click Join for Zoom, Meet, Teams, Webex and Slack huddles.
 - **Coding agents**: Claude Code and Codex show *working*, *waiting for approval* or *done*.

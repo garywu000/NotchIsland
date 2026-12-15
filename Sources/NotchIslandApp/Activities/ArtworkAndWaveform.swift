@@ -176,16 +176,22 @@ private struct WaveformBars: NSViewRepresentable {
         private var link: CADisplayLink?
         private var showingLive = false
         private var occlusionObserver: NSObjectProtocol?
+        private var enabledObserver: NSObjectProtocol?
 
         override init(frame: NSRect) {
             super.init(frame: frame)
             wantsLayer = true
             bars.forEach { layer?.addSublayer($0) }
+            // Settings → Live waveform: switch between live and built-in bars right away, mid-song.
+            enabledObserver = NotificationCenter.default.addObserver(forName: LiveWaveform.enabledChanged, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.reconcileLive() }
+            }
         }
         required init?(coder: NSCoder) { nil }
         isolated deinit {
             link?.invalidate()
             if let occlusionObserver { NotificationCenter.default.removeObserver(occlusionObserver) }
+            if let enabledObserver { NotificationCenter.default.removeObserver(enabledObserver) }
             LiveWaveform.shared.removeViewer(ObjectIdentifier(self))
         }
         override func hitTest(_ point: NSPoint) -> NSView? { nil }

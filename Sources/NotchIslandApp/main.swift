@@ -274,6 +274,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         add(menu, "Camera Notes", #selector(openCameraNotes), "", enabled: hasNotch)
         add(menu, "Reset App Volumes", #selector(resetAppVolumes), "", enabled: true)
         add(menu, "Settings…", #selector(openSettings), ",", enabled: true)
+        if let profiles = ProfileMenu.make(hub: hub) {
+            let item = NSMenuItem(title: "Profile: \(hub.settings.activeProfileName)", action: nil, keyEquivalent: "")
+            item.submenu = profiles
+            menu.addItem(item)
+        }
         add(menu, "Take the Tour…", #selector(startTour), "", enabled: hub.island != nil)
         add(menu, "Setup Guide…", #selector(openOnboarding), "", enabled: true)
         if DebugBridge.isEnabled {
