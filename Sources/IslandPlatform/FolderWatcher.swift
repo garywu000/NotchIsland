@@ -89,6 +89,8 @@ public actor FolderWatcher {
     /// walk the whole tree every 2 s all day (Codex 0.9.0 sweep #17). Without a stream they fall back to polling.
     private var eventStream: FSEventStreamRef?
     private var eventsBox: EventsBox?
+    /// Serial, so stopping the stream here can't overlap a callback that still reads the box.
+    private let eventsQueue = DispatchQueue(label: "dev.notchisland.folder-events", qos: .utility)
     private final class EventsBox: @unchecked Sendable {
         weak var watcher: FolderWatcher?
         init(_ watcher: FolderWatcher) { self.watcher = watcher }
@@ -131,13 +133,20 @@ public actor FolderWatcher {
         else { schedulePoll(after: .seconds(2)) }
     }
 
-    private func restartEvents() {
+    /// Waits for a running callback, then ends the stream; only after that may the box go. The callback never waits for
+    /// this actor, so it can't deadlock. (On a concurrent queue a late callback could read a freed box and crash.)
+    private func stopEvents() {
         if let stream = eventStream {
-            FSEventStreamStop(stream); FSEventStreamInvalidate(stream); FSEventStreamRelease(stream)
+            eventsQueue.sync { FSEventStreamStop(stream); FSEventStreamInvalidate(stream); FSEventStreamRelease(stream) }
             eventStream = nil
         }
+        eventsBox = nil
+    }
+
+    private func restartEvents() {
+        stopEvents()
         let paths = Array(Set(states.values.map(\.root.path))).sorted()
-        guard !paths.isEmpty else { eventsBox = nil; return }
+        guard !paths.isEmpty else { return }
         let box = EventsBox(self)
         eventsBox = box
         var context = FSEventStreamContext(version: 0, info: Unmanaged.passUnretained(box).toOpaque(),
@@ -150,7 +159,7 @@ public actor FolderWatcher {
         let flags = FSEventStreamCreateFlags(kFSEventStreamCreateFlagNoDefer | kFSEventStreamCreateFlagWatchRoot)
         guard let stream = FSEventStreamCreate(nil, callback, &context, paths as CFArray,
                                                FSEventStreamEventId(kFSEventStreamEventIdSinceNow), 0.3, flags) else { return }
-        FSEventStreamSetDispatchQueue(stream, DispatchQueue.global(qos: .utility))
+        FSEventStreamSetDispatchQueue(stream, eventsQueue)
         guard FSEventStreamStart(stream) else { FSEventStreamInvalidate(stream); FSEventStreamRelease(stream); return }
         eventStream = stream
     }
@@ -364,6 +373,6 @@ public actor FolderWatcher {
     isolated deinit {
         directorySource?.cancel()
         timer?.cancel()
-        if let stream = eventStream { FSEventStreamStop(stream); FSEventStreamInvalidate(stream); FSEventStreamRelease(stream) }
+        stopEvents()
     }
 }
