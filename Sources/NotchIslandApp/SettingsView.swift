@@ -195,6 +195,7 @@ struct SettingsView: View {
     private let hooks = AgentHookInstaller()
     @State private var availableShortcuts: [String] = []
     @State private var newProfileName = ""
+    @State private var confirmingWaveformOff = false
     @State private var renamingProfile: UUID?
     @State private var renameText = ""
     @State private var showShortcutGuide = false
@@ -548,8 +549,7 @@ struct SettingsView: View {
                 Toggle("Show Now Playing", isOn: $store.value.nowPlayingEnabled)
             }
             VStack(alignment: .leading, spacing: 4) {
-                Toggle("Live waveform", isOn: $store.value.liveWaveform)
-                    .disabled(!store.value.nowPlayingEnabled)
+                liveWaveformToggle
                 Text("The bars follow the music, like on iPhone. Measured on your Mac with System Audio Recording, the permission App Volume uses; nothing is recorded or sent anywhere. While it listens, macOS shows a purple dot at the top right of the screen. Off, nothing listens and the bars use a built-in animation.")
                     .font(.caption).foregroundStyle(.secondary)
                 waveformAccessButton
@@ -583,6 +583,20 @@ struct SettingsView: View {
             }
         }
         .id(SettingsSection.media)
+    }
+
+    /// Turning it off asks first (user request): the bars stop following the music, and the purple dot goes away.
+    private var liveWaveformToggle: some View {
+        Toggle("Live waveform", isOn: Binding(
+            get: { store.value.liveWaveform },
+            set: { if $0 { store.value.liveWaveform = true } else { confirmingWaveformOff = true } }))
+            .disabled(!store.value.nowPlayingEnabled)
+            .alert("Turn off Live waveform?", isPresented: $confirmingWaveformOff) {
+                Button("Turn Off") { store.value.liveWaveform = false }
+                Button("Keep On", role: .cancel) {}
+            } message: {
+                Text("The bars will stop following your music and use a simple animation instead. They no longer listen to your Mac's sound, so they won't cause the purple dot in the menu bar. Nothing is recorded either way.")
+            }
     }
 
     /// Live waveform is on but macOS hasn't been asked yet.
@@ -780,8 +794,7 @@ struct SettingsView: View {
     @ViewBuilder private var purpleDotSection: some View {
         Section("Purple Dot in the Menu Bar") {
             described("macOS shows this dot at the top right while any app listens to your Mac's sound. With Live waveform on, Notch Island listens so the bars follow your music; nothing is recorded. Off, it doesn't listen and the bars use a built-in animation.") {
-                Toggle("Live waveform", isOn: $store.value.liveWaveform)
-                    .disabled(!store.value.nowPlayingEnabled)
+                liveWaveformToggle
             }
             waveformAccessButton
             if hub.appVolume.hasAdjustedLevels {

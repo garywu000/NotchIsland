@@ -43,7 +43,7 @@ The feature freeze opened once more for customization; 0.10.x release candidates
 - Motion (Settings → Layout): Snappy, Natural (the original) or Playful springs, and a switch for trackpad haptics.
 - Shortcuts tiles (Settings → Quick Controls): up to six Apple Shortcuts as one-click buttons in the Now tab. Shortcuts actions: "Show on Notch Island" (a short message) and "Set Notch Island Profile".
 - Profiles (new Settings page): named looks — layout, tabs, accent, idle wings, motion and pop-ups — switched from Settings, the right-click and menu bar menus, Shortcuts, Siri, or a macOS Focus filter (System Settings → Focus → Focus Filters → Notch Island). Edits made while a profile is on stay in it.
-- The purple dot (a user's question): macOS's own system-audio indicator, shown while the live waveform listens or an app plays at a changed volume. Settings → Camera & Privacy explains it and has the switch. Live waveform is now off by default, also for people updating (the bars use the built-in animation until it is turned on); turning it off stops listening at once.
+- The purple dot (a user's question): macOS's own system-audio indicator, shown while the live waveform listens or an app plays at a changed volume. Settings → Camera & Privacy explains it and has the switch. Live waveform stays on by default; turning it off asks first, saying what changes, and stops listening at once.
 - Keep Awake and mic mute were already quick controls, and Keep Awake already shows its cup and time left in the wings, so nothing new was needed there.
 
 ## 1.0.0

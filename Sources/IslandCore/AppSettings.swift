@@ -76,9 +76,8 @@ public struct AppSettings: Codable, Sendable, Equatable {
     /// instead of the tabbed Now view.
     public var simpleLayout = false
     /// The Now Playing waveform follows the real audio (needs System Audio Recording, as per-app volume does).
-    /// Off by default since 0.10.0: listening makes macOS show its purple dot. Stored under a new key, so the old
-    /// default saved by earlier versions doesn't keep it on.
-    public var liveWaveform = false
+    /// Listening makes macOS show its purple dot; Settings says so and asks before turning this off.
+    public var liveWaveform = true
     public var simpleTopWidget: SimpleWidget = .calendar
     public var simpleBottomWidget: SimpleWidget = .agents
     public var hiddenStandardTabs: Set<String> = []
@@ -121,8 +120,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
         case dropActions, dropGridEnabled, trashOnDropGrid, didAddTrashTile, folderWatches, downloadsFolder
         case cameraNotesConfig, cameraNotesAutoPromoteInMeetings, cameraNotesStayOpen, perAppVolumeEnabled, rememberAppLevels
         case simpleLayout, simpleTopWidget, simpleBottomWidget, hiddenStandardTabs, mirrorNotifications, mirrorNotificationApps
-        case liveWaveform = "liveWaveformOptIn"
-        case idleWings, motionFeel, haptics, shortcutTiles, profiles, activeProfileID, defaultLook
+        case liveWaveform, idleWings, motionFeel, haptics, shortcutTiles, profiles, activeProfileID, defaultLook
         case hideSystemBanners, deviceBatteries, tabOrder, accent, customAccent, simpleWidgetRest
         case privacyIndicatorEnabled, quickControls, focusShortcutName, keepAwakeDefaultMinutes
         case version, hoverDelay, disabledPopups, nowPlayingEnabled, onboardingCompleted, externalPillEnabled

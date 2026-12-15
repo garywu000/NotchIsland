@@ -150,13 +150,13 @@ struct PersonalizationTests {
         #expect(s.activeProfileID == nil && s.accent == .teal)
     }
 
-    @Test func liveWaveformIsOffUntilChosenEvenWhenAnOlderVersionSavedItOn() throws {
-        #expect(!AppSettings().liveWaveform)
-        let old = try AppSettings.decode(Data(#"{"version":1,"liveWaveform":true}"#.utf8))
-        #expect(!old.liveWaveform)
-        var s = old
-        s.liveWaveform = true
-        #expect(try AppSettings.decode(JSONEncoder().encode(s)).liveWaveform)
+    @Test func liveWaveformIsOnUnlessTurnedOffAndTheChoiceIsKept() throws {
+        #expect(AppSettings().liveWaveform)
+        #expect(try AppSettings.decode(Data(#"{"version":1}"#.utf8)).liveWaveform)
+        #expect(try !AppSettings.decode(Data(#"{"version":1,"liveWaveform":false}"#.utf8)).liveWaveform)
+        var s = AppSettings()
+        s.liveWaveform = false
+        #expect(try !AppSettings.decode(JSONEncoder().encode(s)).liveWaveform)
     }
 
     @Test func newSettingsRoundTripAndOldFilesLoad() throws {
